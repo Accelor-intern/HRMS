@@ -60,7 +60,7 @@ useEffect(() => {
         api.get(`/leaves?fromDate=${today.toISOString().split('T')[0]}&toDate=${today.toISOString().split('T')[0]}&status=Pending`).catch(() => ({ data: [] })),
         api.get(`/od?status=Pending`).catch(() => ({ data: { odRecords: [] } })),
         api.get(`/punch-missed?status=Pending`).catch(() => ({ data: { punchMissedForms: [] } })),
-        api.get('/dashboard/attendance', { params: { date: todayDateStr } }).catch(() => ({ data: [] })),
+        api.get('/dashboard/attendance', { params: { date: todayDateStr } }).catch(() => ({ data: [] })), 
       ]);
 
       const statsData = statsRes.data || {};
