@@ -49,6 +49,7 @@ const leaveSchema = new mongoose.Schema({
   },
 
   remarks: { type: String, default: 'N/A' },
+  approvedDays: { type: Number, default: null }, // Added for approved days count
   approvedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'forenoon', 'afternoon'] } }],
   rejectedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'forenoon', 'afternoon'] } }]
 

@@ -15,6 +15,10 @@ import { processPunchLogAttendance } from './utils/processAttendance.js';
 import { processLateArrivalStatus } from './utils/processAttendance.js';
 import { updateAttendanceWithShift } from './utils/processAttendance.js';
 import { updateAttendanceWithLeaves } from './utils/processAttendance.js';
+import webPush from 'web-push' ;
+import PushSubscription from './models/PushSubscription.js';
+
+
 
 
 dotenv.config();
@@ -46,6 +50,13 @@ app.use(cors({
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
+// Set VAPID details
+webPush.setVapidDetails(
+  process.env.VAPID_SUBJECT,
+  process.env.VAPID_PUBLIC_KEY,
+  process.env.VAPID_PRIVATE_KEY
+);
+
 const io = new Server(server, {
   cors: {
     origin: (origin, callback) => {
@@ -74,6 +85,7 @@ import odRouter from './routes/od.js';
 import punchMissedRouter from './routes/punchMissed.js';
 import payrollRouter from './routes/payroll.js';
 import holidaysRouter from './routes/holidays.js';
+import pushRouter from './routes/push.js';
 
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
@@ -87,6 +99,7 @@ app.use('/api/od', odRouter);
 app.use('/api/punch-missed', punchMissedRouter);
 app.use('/api/payroll', payrollRouter);
 app.use('/api/holidays', holidaysRouter);
+app.use('/api/push' , pushRouter);
 
 // Reusable ESSL sync function
 async function syncESSLAttendance() {

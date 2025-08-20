@@ -1,0 +1,8 @@
+{
+  "name": "HRMS App",
+  "short_name": "HRMS",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#007bff"
+}

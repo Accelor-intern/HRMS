@@ -9,10 +9,9 @@ import Department from "../models/Department.js";
 import { upload, uploadToGridFS, gfsReady } from "../middleware/fileupload.js";
 import { getGfs } from "../utils/gridfs.js";
 import generateNextCompositeLeaveId from "../utils/generateCompositeLeaveId.js";
+import {sendPushNotification} from './push.js' ;
 
 const router = express.Router();
-
-
 
 router.post(
   "/",
@@ -1312,24 +1311,33 @@ router.get("/", auth, async (req, res) => {
   }
 });
 
-// Approve Leave final one jha partial rejection bhi hota hai 
 router.put(
   "/:id/approve",
   auth,
   role(["HOD", "CEO", "Admin"]),
   async (req, res) => {
     try {
+      console.log('Starting leave approval for ID:', req.params.id);
       const leave = await Leave.findById(req.params.id)
         .populate("employee")
         .populate("chargeGivenTo");
 
-      if (!leave) return res.status(404).json({ message: "Leave request not found" });
+     if (!leave) {
+        console.log('Leave not found:', req.params.id);
+        return res.status(404).json({ message: "Leave request not found" });
+      }
+
+      console.log('Fetching user with ID:', req.user.id);
 
       const user = await Employee.findById(req.user.id);
-      if (!user) return res.status(404).json({ message: "User not found" });
+      if (!user) {
+        console.log('User not found:', req.user.id);
+        return res.status(404).json({ message: "User not found" });
+      }
 
       const { status, remarks, adjustments, approvedDays, approvedDates, rejectedDates } = req.body;
       const currentStage = req.user.role.toLowerCase();
+      console.log('Processing approval:', { status, currentStage, approvedDays, approvedDates, rejectedDates }); 
       const validStatuses =
         req.user.role === "Admin" ? ["Acknowledged"] : ["Approved", "Rejected"];
 
@@ -1367,67 +1375,150 @@ router.put(
 
       leave.status[currentStage] = status;
 
-      const isComposite = leave.composite && Array.isArray(leave.leaves);
+      const isComposite = leave.composite && Array.isArray(leave.leaves); // Will be false if not in schema
 
       // Handle non-composite leaves
       if (!isComposite) {
         if (approvedDays !== undefined) {
           leave.approvedDays = approvedDays;
         }
-        if (approvedDates) {
-          leave.approvedDates = approvedDates;
+        if (Array.isArray(approvedDates)) {
+          leave.approvedDates = approvedDates.map(item => {
+            let dateStr = item.date;
+            if (typeof dateStr === 'object' && dateStr !== null) {
+              // Handle nested object (e.g., client sent full subdocument as date)
+              dateStr = dateStr.date || (dateStr._doc && dateStr._doc.date ? dateStr._doc.date.toISOString().split('T')[0] : dateStr.toISOString().split('T')[0]);
+            }
+            const date = new Date(`${dateStr}T00:00:00Z`);
+            if (isNaN(date.getTime())) {
+              throw new Error(`Invalid date format for approvedDates: ${JSON.stringify(item.date)}`);
+            }
+            return {
+              date,
+              duration: item.duration || 'full' // Default to 'full' if undefined
+            };
+          });
         }
-        if (rejectedDates) {
-          leave.rejectedDates = rejectedDates;
+        if (Array.isArray(rejectedDates)) {
+          leave.rejectedDates = rejectedDates.map(item => {
+            let dateStr = item.date;
+            if (typeof dateStr === 'object' && dateStr !== null) {
+              // Same handling for rejectedDates
+              dateStr = dateStr.date || (dateStr._doc && dateStr._doc.date ? dateStr._doc.date.toISOString().split('T')[0] : dateStr.toISOString().split('T')[0]);
+            }
+            const date = new Date(`${dateStr}T00:00:00Z`);
+            if (isNaN(date.getTime())) {
+              throw new Error(`Invalid date format for rejectedDates: ${JSON.stringify(item.date)}`);
+            }
+            return {
+              date,
+              duration: item.duration || 'full' // Default to 'full' if undefined
+            };
+          });
         }
         if (remarks && remarks.trim() !== "") {
           leave.remarks = remarks;
         }
       }
 
-      // Handle composite leaves
+      // Handle composite leaves (kept for completeness; unused without schema changes)
       if (isComposite && Array.isArray(adjustments)) {
         for (const segment of leave.leaves) {
           const matchingAdjustment = adjustments.find((a) => a.leaveId === segment._id.toString());
           if (matchingAdjustment) {
-            segment.approvedDates = matchingAdjustment.approvedDates || [];
-            segment.rejectedDates = matchingAdjustment.rejectedDates || []; // Add rejectedDates for composite
+            segment.approvedDates = Array.isArray(matchingAdjustment.approvedDates)
+              ? matchingAdjustment.approvedDates.map(item => {
+                  let dateStr = item.date;
+                  if (typeof dateStr === 'object' && dateStr !== null) {
+                    dateStr = dateStr.date || (dateStr._doc && dateStr._doc.date ? dateStr._doc.date.toISOString().split('T')[0] : dateStr.toISOString().split('T')[0]);
+                  }
+                  const date = new Date(`${dateStr}T00:00:00Z`);
+                  if (isNaN(date.getTime())) {
+                    throw new Error(`Invalid date format for approvedDates in adjustment: ${JSON.stringify(item.date)}`);
+                  }
+                  return {
+                    date,
+                    duration: item.duration || 'full'
+                  };
+                })
+              : [];
+            segment.rejectedDates = Array.isArray(matchingAdjustment.rejectedDates)
+              ? matchingAdjustment.rejectedDates.map(item => {
+                  let dateStr = item.date;
+                  if (typeof dateStr === 'object' && dateStr !== null) {
+                    dateStr = dateStr.date || (dateStr._doc && dateStr._doc.date ? dateStr._doc.date.toISOString().split('T')[0] : dateStr.toISOString().split('T')[0]);
+                  }
+                  const date = new Date(`${dateStr}T00:00:00Z`);
+                  if (isNaN(date.getTime())) {
+                    throw new Error(`Invalid date format for rejectedDates in adjustment: ${JSON.stringify(item.date)}`);
+                  }
+                  return {
+                    date,
+                    duration: item.duration || 'full'
+                  };
+                })
+              : [];
             segment.adjustedDays = matchingAdjustment.adjustedDays || 0;
             if (matchingAdjustment.remarks) segment.remarks = matchingAdjustment.remarks;
           }
         }
       }
 
-      // Rest of the logic remains the same...
       if (["Approved", "Submitted"].includes(status) && currentStage === "hod") {
         leave.status.ceo = "Pending";
+        console.log('Attempting to notify CEO');
         const ceo = await Employee.findOne({ loginType: "CEO" });
         if (ceo) {
+          console.log('CEO found:', ceo.employeeId, ceo._id.toString());
           await Notification.create({
             userId: ceo.employeeId,
             message: `Leave request from ${leave.name} awaiting your approval`,
           });
+          console.log('CEO Notification created');
           if (global._io) {
             global._io.to(ceo.employeeId).emit("notification", {
               message: `Leave request from ${leave.name} awaiting your approval`,
             });
+            console.log('Socket.io notification sent to CEO:', ceo.employeeId);
           }
+         const sent = await sendPushNotification(ceo.employeeId, {
+            title: 'New Leave Approval Request',
+            body: `Leave request from ${leave.name} awaiting your approval`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: '/login?redirect=/ceo/approve-leaves' },
+          });
+       console.log(`Push notification to CEO (${ceo.employeeId}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
+        } else {
+          console.log('CEO not found');
         }
       }
 
       if (status === "Approved" && currentStage === "ceo") {
         leave.status.admin = "Pending";
+        console.log('Attempting to notify Admin');
         const admin = await Employee.findOne({ loginType: "Admin" });
         if (admin) {
+          console.log('Admin found:', admin.employeeId, admin._id.toString());
           await Notification.create({
             userId: admin.employeeId,
             message: `Leave request from ${leave.name} awaiting your acknowledgment`,
           });
+          console.log('Admin Notification created');
           if (global._io) {
             global._io.to(admin.employeeId).emit("notification", {
               message: `Leave request from ${leave.name} awaiting your acknowledgment`,
             });
+            console.log('Socket.io notification sent to Admin:', admin.employeeId);
           }
+       const sent = await sendPushNotification(admin.employeeId, {
+            title: 'New Leave Acknowledgment Request',
+            body: `Leave request from ${leave.name} awaiting your acknowledgment`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: '/login?redirect=/ceo/approve-leaves' },
+          });
+       console.log(`Push notification to Admin (${admin.employeeId}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
+        } else {
+          console.log('Admin not found');
         }
       }
 
@@ -1461,17 +1552,24 @@ router.put(
         leave.status.hod = "Rejected";
         leave.status.ceo = "N/A";
         leave.status.admin = "N/A";
-
+console.log('Notifying employee of rejection:', leave.employee.employeeId);
         await Notification.create({
           userId: leave.employee.employeeId,
           message: `Your ${leave.leaveType} leave request was rejected by ${currentStage.toUpperCase()}`,
         });
-
+console.log('Employee rejection Notification created');
         if (global._io) {
           global._io.to(leave.employee.employeeId).emit("notification", {
             message: `Your ${leave.leaveType} leave request was rejected by ${currentStage.toUpperCase()}`,
           });
+       console.log('Socket.io rejection notification sent to employee:', leave.employee.employeeId);
         }
+       const sent = await sendPushNotification(leave.employee._id.toString(), {
+          title: 'Leave Request Rejected',
+          body: `Your ${leave.leaveType} leave request was rejected by ${currentStage.toUpperCase()}`,
+          data: { url: '/login?redirect=/leaves' },
+        });
+        console.log(`Push notification to employee (${leave.employee._id.toString()}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
 
         if (leave.chargeGivenTo) {
           const dateRangeStr = `from ${new Date(leave.fullDay.from).toISOString().split("T")[0]}${
@@ -1479,40 +1577,62 @@ router.put(
           }${new Date(leave.fullDay.to) ? ` to ${new Date(leave.fullDay.to).toISOString().split("T")[0]}${
             leave.fullDay.toDuration === "half" ? ` (${leave.fullDay.toSession})` : ""
           }` : ""}`;
+       console.log('Notifying chargeGivenTo:', leave.chargeGivenTo.employeeId);
           await Notification.create({
             userId: leave.chargeGivenTo.employeeId,
             message: `You are no longer assigned as Charge Given To for ${leave.name}'s leave ${dateRangeStr} due to rejection by ${currentStage.toUpperCase()}. You can now apply for non-Emergency leaves during this period.`,
           });
 
+         console.log('ChargeGivenTo rejection Notification created');
           if (global._io) {
             global._io.to(leave.chargeGivenTo.employeeId).emit("notification", {
               message: `You are no longer assigned as Charge Given To for ${leave.name}'s leave ${dateRangeStr} due to rejection by ${currentStage.toUpperCase()}. You can now apply for non-Emergency leaves.`,
             });
+            console.log('Socket.io rejection notification sent to chargeGivenTo:', leave.chargeGivenTo.employeeId);
           }
+         const sentCharge = await sendPushNotification(leave.chargeGivenTo.employeeId, {
+            title: 'Charge Assignment Removed',
+            body: `You are no longer assigned as Charge Given To for ${leave.name}'s leave ${dateRangeStr} due to rejection by ${currentStage.toUpperCase()}.`,
+            data: { url: '/login?redirect=/leaves' },
+          });
+          console.log(`Push notification to chargeGivenTo (${leave.chargeGivenTo.employeeId}) ${sentCharge ? 'sent' : 'not sent (no subscription)'}`);
         }
       }
 
+      console.log('Saving leave document');
       await leave.save();
+      console.log('Leave saved successfully');
 
+      console.log('Creating audit log for user:', user.employeeId);
       await Audit.create({
         user: user.employeeId,
         action: `${status} Leave`,
         details: `${status} leave request for ${leave.name}`,
       });
+     console.log('Audit log created');
 
       const employee = await Employee.findById(leave.employee);
       if (employee && status !== "Rejected") {
+        console.log('Notifying employee of approval:', employee.employeeId);
         await Notification.create({
           userId: employee.employeeId,
           message: `Your leave request has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}`,
         });
+        console.log('Employee approval Notification created');
         if (global._io) {
           global._io.to(employee.employeeId).emit("notification", {
             message: `Your leave request has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}`,
           });
+          console.log('Socket.io approval notification sent to employee:', employee.employeeId);
         }
+       const sent = await sendPushNotification(employee.employeeId, {
+          title: 'Leave Request Updated',
+          body: `Your leave request has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}`,
+          data: { url: '/login?redirect=/leaves' },
+        });
+        console.log(`Push notification to employee (${employee.employeeId}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
       }
-
+     console.log('Returning leave response');
       res.json(leave);
     } catch (err) {
       console.error("Leave approval error:", err.stack);
