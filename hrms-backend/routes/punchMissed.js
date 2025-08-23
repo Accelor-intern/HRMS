@@ -110,6 +110,13 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
             message: `New Punch Missed Form submitted by ${employee.name} (${employee.employeeId}) for ${punchMissedDate}.`,
           });
         }
+        const sentHod = await sendPushNotification(hod.employeeId, {
+          title: 'Accelor Microsystems - HRMS \n New Punch Missed Form',
+          body: `New Punch Missed Form submitted by ${employee.name} (${employee.employeeId}) for ${punchMissedDate}.`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to HOD (${hod.employeeId}) ${sentHod ? 'sent' : 'not sent (no subscription)'}`);
       }
     } else if (["Approved", "Submitted"].includes(status.hod) && status.admin === 'Pending') {
       const admin = await Employee.findOne({ loginType: 'Admin' });
@@ -123,6 +130,13 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
             message: `Punch Missed Form by ${employee.name} (${employee.employeeId}) awaits your approval for ${punchMissedDate}.`,
           });
         }
+        const sentAdmin = await sendPushNotification(admin.employeeId, {
+          title: 'Accelor Microsystems - HRMS \n New Punch Missed Form',
+          body: `Punch Missed Form by ${employee.name} (${employee.employeeId}) awaits your approval for ${punchMissedDate}.`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to Admin (${admin.employeeId}) ${sentAdmin ? 'sent' : 'not sent (no subscription)'}`);
       }
     } else if (["Approved", "Submitted"].includes(status.hod) && status.admin === 'Approved' && status.ceo === 'Pending') {
       const ceo = await Employee.findOne({ loginType: 'CEO' });
@@ -136,6 +150,13 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
             message: `Punch Missed Form by ${employee.name} (${employee.employeeId}) awaits your approval for ${punchMissedDate}.`,
           });
         }
+        const sentCeo = await sendPushNotification(ceo.employeeId, {
+          title: 'Accelor Microsystems - HRMS \n New Punch Missed Form',
+          body: `Punch Missed Form by ${employee.name} (${employee.employeeId}) awaits your approval for ${punchMissedDate}.`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to CEO (${ceo.employeeId}) ${sentCeo ? 'sent' : 'not sent (no subscription)'}`);
       }
     }
 
@@ -283,6 +304,13 @@ router.put(
       if (global._io) {
         global._io.to(employee.employeeId).emit('notification', { message: notificationMessage });
       }
+      const sentEmployee = await sendPushNotification(employee.employeeId, {
+        title: 'Accelor Microsystems - HRMS: Punch Missed Form Update',
+        body: notificationMessage,
+        icon: 'http://localhost:3000/assets/logo1.png',
+        data: { url: 'http://localhost:3000/' },
+      });
+      console.log(`Push notification to employee (${employee.employeeId}) ${sentEmployee ? 'sent' : 'not sent (no subscription)'}`);
 
       // Notify next stage if approved
       if (status === 'Approved') {
@@ -298,6 +326,13 @@ router.put(
                 message: `Punch Missed Form by ${employee.name} (${employee.employeeId}) approved by HOD for ${punchMissed.punchMissedDate}.`,
               });
             }
+            const sentAdmin = await sendPushNotification(admin.employeeId, {
+              title: 'Accelor Microsystems - HRMS: New Punch Missed Form',
+              body: `Punch Missed Form by ${employee.name} (${employee.employeeId}) approved by HOD for ${punchMissed.punchMissedDate}.`,
+              icon: 'http://localhost:3000/assets/logo1.png',
+              data: { url: 'http://localhost:3000/' },
+            });
+            console.log(`Push notification to Admin (${admin.employeeId}) ${sentAdmin ? 'sent' : 'not sent (no subscription)'}`);
           }
         } else if (currentStage === 'admin') {
           const ceo = await Employee.findOne({ loginType: 'CEO' });
@@ -311,6 +346,13 @@ router.put(
                 message: `Punch Missed Form by ${employee.name} (${employee.employeeId}) approved by Admin for ${punchMissed.punchMissedDate}.`,
               });
             }
+            const sentCeo = await sendPushNotification(ceo.employeeId, {
+              title: 'Accelor Microsystems - HRMS: New Punch Missed Form',
+              body: `Punch Missed Form by ${employee.name} (${employee.employeeId}) approved by Admin for ${punchMissed.punchMissedDate}.`,
+              icon: 'http://localhost:3000/assets/logo1.png',
+              data: { url: 'http://localhost:3000/' },
+            });
+            console.log(`Push notification to CEO (${ceo.employeeId}) ${sentCeo ? 'sent' : 'not sent (no subscription)'}`);
           }
         } else if (currentStage === 'ceo') {
           // Update attendance
@@ -356,7 +398,6 @@ router.put(
     }
   }
 );
-
 router.put('/:id', auth, role(['Admin']), async (req, res) => {
   try {
     const { adminInput } = req.body;

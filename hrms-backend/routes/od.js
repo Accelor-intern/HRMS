@@ -73,12 +73,26 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
       if (admin) {
         await Notification.create({ userId: admin.employeeId, message: `New OD request from ${user.name} awaiting Admin acknowledgment` });
         if (global._io) global._io.to(admin.employeeId).emit('notification', { message: `New OD request from ${user.name} awaiting Admin acknowledgment` });
+     const sent = await sendPushNotification(admin.employeeId, {
+          title: 'Accelor Microsystems - HRMS \n New OD Request',
+          body: `New OD request from ${user.name} awaiting Admin acknowledgment`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to Admin (${admin.employeeId}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
       }
     } else {
       const hod = await Employee.findOne({ department: user.department, loginType: 'HOD' });
       if (hod) {
         await Notification.create({ userId: hod.employeeId, message: `New OD request from ${user.name} awaiting initial approval` });
         if (global._io) global._io.to(hod.employeeId).emit('notification', { message: `New OD request from ${user.name} awaiting initial approval` });
+     const sent = await sendPushNotification(hod.employeeId, {
+          title: 'Accelor Microsystems - HRMS: New OD Request',
+          body: `New OD request from ${user.name} awaiting initial approval`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to HOD (${hod.employeeId}) ${sent ? 'sent' : 'not sent (no subscription)'}`);
       }
     }
 
@@ -559,15 +573,15 @@ router.put(
       }
 
       const { status, reason } = req.body;
-     let currentStage = req.user.role.toLowerCase();
+      let currentStage = req.user.role.toLowerCase();
 
-if (req.user.role === "Admin") {
-  if (od.status.admin === "Pending" && od.initialStatus === "Allowed") {
-    currentStage = "admin";
-  } else if (od.status.finalAdmin === "Pending" && od.status.ceo === "Approved") {
-    currentStage = "finalAdmin";
-  }
-}
+      if (req.user.role === "Admin") {
+        if (od.status.admin === "Pending" && od.initialStatus === "Allowed") {
+          currentStage = "admin";
+        } else if (od.status.finalAdmin === "Pending" && od.status.ceo === "Approved") {
+          currentStage = "finalAdmin";
+        }
+      }
 
       const validStatuses = {
         hod: ["Allowed", "Denied", "Approved", "Rejected"],
@@ -682,6 +696,13 @@ if (req.user.role === "Admin") {
             message: `Your OD request has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}. Reason: ${reason || "No reason provided"}`
           });
         }
+        const sentEmployee = await sendPushNotification(employee.employeeId, {
+          title: 'Accelor Microsystems - HRMS: OD Request Update',
+          body: `Your OD request has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}. Reason: ${reason || "No reason provided"}`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to employee (${employee.employeeId}) ${sentEmployee ? 'sent' : 'not sent (no subscription)'}`);
       }
 
       // Notify admin for HOD initial allow
@@ -697,6 +718,13 @@ if (req.user.role === "Admin") {
               message: `OD request from ${od.name} awaiting Admin permission`
             });
           }
+          const sentAdmin = await sendPushNotification(admin.employeeId, {
+            title: 'Accelor Microsystems - HRMS: New OD Request',
+            body: `OD request from ${od.name} awaiting Admin permission`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: 'http://localhost:3000/' },
+          });
+          console.log(`Push notification to Admin (${admin.employeeId}) ${sentAdmin ? 'sent' : 'not sent (no subscription)'}`);
         }
       }
 
@@ -713,6 +741,13 @@ if (req.user.role === "Admin") {
               message: `OD request from ${od.name} awaiting HOD approval`
             });
           }
+          const sentHod = await sendPushNotification(hod.employeeId, {
+            title: 'Accelor Microsystems - HRMS: New OD Request',
+            body: `OD request from ${od.name} awaiting HOD approval`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: 'http://localhost:3000/' },
+          });
+          console.log(`Push notification to HOD (${hod.employeeId}) ${sentHod ? 'sent' : 'not sent (no subscription)'}`);
         }
       }
 
@@ -729,6 +764,13 @@ if (req.user.role === "Admin") {
               message: `OD request from ${od.name} awaiting CEO approval`
             });
           }
+          const sentCeo = await sendPushNotification(ceo.employeeId, {
+            title: 'Accelor Microsystems - HRMS: New OD Request',
+            body: `OD request from ${od.name} awaiting CEO approval`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: 'http://localhost:3000/' },
+          });
+          console.log(`Push notification to CEO (${ceo.employeeId}) ${sentCeo ? 'sent' : 'not sent (no subscription)'}`);
         }
       }
 
@@ -745,6 +787,13 @@ if (req.user.role === "Admin") {
               message: `OD request from ${od.name} awaiting final Admin acknowledgment`
             });
           }
+          const sentAdmin = await sendPushNotification(admin.employeeId, {
+            title: 'Accelor Microsystems - HRMS: New OD Request',
+            body: `OD request from ${od.name} awaiting final Admin acknowledgment`,
+            icon: 'http://localhost:3000/assets/logo1.png',
+            data: { url: 'http://localhost:3000/' },
+          });
+          console.log(`Push notification to Admin (${admin.employeeId}) ${sentAdmin ? 'sent' : 'not sent (no subscription)'}`);
         }
       }
 
@@ -760,6 +809,13 @@ if (req.user.role === "Admin") {
             message: `OD request status for ${od.name} changed to ${status} by ${currentStage.toUpperCase()}. Reason: ${reason || "No reason provided"}`
           });
         }
+        const sentAdmin = await sendPushNotification(admin.employeeId, {
+          title: 'Accelor Microsystems - HRMS: OD Request Update',
+          body: `OD request status for ${od.name} changed to ${status} by ${currentStage.toUpperCase()}. Reason: ${reason || "No reason provided"}`,
+          icon: 'http://localhost:3000/assets/logo1.png',
+          data: { url: 'http://localhost:3000/' },
+        });
+        console.log(`Push notification to Admin (${admin.employeeId}) ${sentAdmin ? 'sent' : 'not sent (no subscription)'}`);
       }
 
       res.json(od);

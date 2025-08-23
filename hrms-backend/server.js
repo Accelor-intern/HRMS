@@ -33,6 +33,8 @@ const allowedOrigins = [
   'http://192.168.59.225:5001',
   'https://hrms-rho-brown.vercel.app',
   'https://hrms-0fcn.onrender.com',
+  'https://*.ngrok-free.app',
+  'https://f7e7aff5ad48.ngrok-free.app',
 ];
 
 app.use(cors({
@@ -321,7 +323,7 @@ mongoose.connect(process.env.MONGO_URI)
   .then(() => {
     console.log('MongoDB connected');
     const PORT = process.env.PORT || 5000;
-    server.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+   server.listen(PORT, '0.0.0.0', () => console.log(`Server running on http://0.0.0.0:${PORT}`));
 
     const checkGridFS = setInterval(() => {
       if (gfsReady()) {
@@ -349,7 +351,7 @@ mongoose.connect(process.env.MONGO_URI)
   .catch(err => {
     console.error('MongoDB connection error:', err);
     const PORT = process.env.PORT || 5000;
-    server.listen(PORT, () => console.log(`Server running on port ${PORT} with MongoDB error`));
+    server.listen(PORT, '0.0.0.0', () => console.log(`Server running on http://0.0.0.0:${PORT} with MongoDB error`));
   });
 
   
