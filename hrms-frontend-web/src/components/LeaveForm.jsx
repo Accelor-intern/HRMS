@@ -90,8 +90,6 @@ const getMinDate = (leaveType) => {
   const [isFormFilled, setIsFormFilled] = useState(false);
 
   const RH_OPTIONS = [
-    { value: "2025-08-09", label: "Raksha Bandhan — 09/08/2025" },
-    { value: "2025-08-16", label: "Janmashtami — 16/08/2025" },
     { value: "2025-10-09", label: "Karva Chauth — 09/10/2025" },
     { value: "2025-12-25", label: "Christmas — 25/12/2025" },
   ];

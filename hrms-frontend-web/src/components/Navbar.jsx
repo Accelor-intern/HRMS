@@ -147,7 +147,7 @@ function Navbar() {
 
   useEffect(() => {
     if (!socketRef.current) {
-      socketRef.current = io("http://localhost:5000", {
+      socketRef.current = io("http://ec2-13-203-215-133.ap-south-1.compute.amazonaws.com:5000", {
         withCredentials: true,
       });
     }

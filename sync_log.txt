@@ -1,0 +1,197 @@
+2025-08-26 12:14:55,161 - MainThread - awscli.clidriver - DEBUG - CLI version: aws-cli/2.28.16 Python/3.13.7 Windows/11 exe/AMD64
+2025-08-26 12:14:55,161 - MainThread - awscli.clidriver - DEBUG - Arguments entered to CLI: ['s3', 'sync', 'dist/', 's3://hrms-frontend-static', '--delete', '--debug']
+2025-08-26 12:14:55,238 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function add_s3 at 0x000001942946BC40>
+2025-08-26 12:14:55,238 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function add_ddb at 0x0000019429245620>
+2025-08-26 12:14:55,238 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <bound method BasicCommand.add_command of <class 'awscli.customizations.configure.configure.ConfigureCommand'>>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function change_name at 0x00000194291B4680>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function change_name at 0x00000194291B5620>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function alias_opsworks_cm at 0x00000194293B3560>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function add_history_commands at 0x00000194293904A0>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <bound method BasicCommand.add_command of <class 'awscli.customizations.devcommands.CLIDevCommand'>>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <function add_waiters at 0x00000194294A0400>
+2025-08-26 12:14:55,239 - MainThread - botocore.hooks - DEBUG - Event building-command-table.main: calling handler <bound method AliasSubCommandInjector.on_building_command_table of <awscli.alias.AliasSubCommandInjector object at 0x000001942943B380>>
+2025-08-26 12:14:55,240 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\data\cli.json
+2025-08-26 12:14:55,242 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <function resolve_types at 0x0000019429357BA0>
+2025-08-26 12:14:55,242 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <function no_sign_request at 0x0000019429357EC0>
+2025-08-26 12:14:55,242 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <function resolve_verify_ssl at 0x0000019429357E20>
+2025-08-26 12:14:55,243 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <function resolve_cli_read_timeout at 0x0000019429374040>
+2025-08-26 12:14:55,243 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <function resolve_cli_connect_timeout at 0x0000019429357F60>
+2025-08-26 12:14:55,243 - MainThread - botocore.hooks - DEBUG - Event top-level-args-parsed: calling handler <built-in method update of dict object at 0x0000019429509C00>
+2025-08-26 12:14:55,244 - MainThread - awscli.clidriver - DEBUG - CLI version: aws-cli/2.28.16 Python/3.13.7 Windows/11 exe/AMD64
+2025-08-26 12:14:55,244 - MainThread - awscli.clidriver - DEBUG - Arguments entered to CLI: ['s3', 'sync', 'dist/', 's3://hrms-frontend-static', '--delete', '--debug']
+2025-08-26 12:14:55,244 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function add_timestamp_parser at 0x000001942947EFC0>
+2025-08-26 12:14:55,244 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function register_uri_param_handler at 0x00000194284E8220>
+2025-08-26 12:14:55,244 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function add_binary_formatter at 0x0000019428D854E0>
+2025-08-26 12:14:55,245 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function no_pager_handler at 0x0000019428CFF880>
+2025-08-26 12:14:55,245 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function inject_assume_role_provider_cache at 0x0000019428D84A40>
+2025-08-26 12:14:55,247 - MainThread - botocore.utils - DEBUG - IMDS ENDPOINT: http://169.254.169.254/
+2025-08-26 12:14:55,249 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function attach_history_handler at 0x0000019429376D40>
+2025-08-26 12:14:55,249 - MainThread - botocore.hooks - DEBUG - Event session-initialized: calling handler <function inject_json_file_cache at 0x0000019429237D80>
+2025-08-26 12:14:55,250 - MainThread - botocore.hooks - DEBUG - Event building-command-table.s3: calling handler <function add_waiters at 0x00000194294A0400>
+2025-08-26 12:14:55,250 - MainThread - botocore.hooks - DEBUG - Event building-command-table.s3: calling handler <bound method AliasSubCommandInjector.on_building_command_table of <awscli.alias.AliasSubCommandInjector object at 0x000001942943B380>>
+2025-08-26 12:14:55,250 - MainThread - botocore.hooks - DEBUG - Event building-command-table.s3_sync: calling handler <function register_sync_strategies at 0x000001942946B9C0>
+2025-08-26 12:14:55,251 - MainThread - botocore.hooks - DEBUG - Event building-command-table.s3_sync: calling handler <function add_waiters at 0x00000194294A0400>
+2025-08-26 12:14:55,251 - MainThread - botocore.hooks - DEBUG - Event building-command-table.s3_sync: calling handler <bound method AliasSubCommandInjector.on_building_command_table of <awscli.alias.AliasSubCommandInjector object at 0x000001942943B380>>
+2025-08-26 12:14:55,251 - MainThread - botocore.hooks - DEBUG - Event building-arg-table.s3_sync: calling handler <bound method BaseSync.add_sync_argument of <awscli.customizations.s3.syncstrategy.sizeonly.SizeOnlySync object at 0x0000019429569D30>>
+2025-08-26 12:14:55,251 - MainThread - botocore.hooks - DEBUG - Event building-arg-table.s3_sync: calling handler <bound method BaseSync.add_sync_argument of <awscli.customizations.s3.syncstrategy.exacttimestamps.ExactTimestampsSync object at 0x0000019429569E80>>
+2025-08-26 12:14:55,251 - MainThread - botocore.hooks - DEBUG - Event building-arg-table.s3_sync: calling handler <bound method BaseSync.add_sync_argument of <awscli.customizations.s3.syncstrategy.delete.DeleteSync object at 0x0000019429569FD0>>
+2025-08-26 12:14:55,253 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.paths: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,253 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.dryrun: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,253 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,253 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.quiet: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,253 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.anonymous: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.acl: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.follow-symlinks: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.anonymous: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse-c: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse-c-key: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse-kms-key-id: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse-c-copy-source: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.sse-c-copy-source-key: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,254 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.storage-class: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.grants: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.website-redirect: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.content-type: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.cache-control: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.content-disposition: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.content-encoding: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.content-language: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.expires: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.source-region: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.only-show-errors: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.anonymous: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.page-size: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.ignore-glacier-warnings: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,255 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.force-glacier-transfer: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.request-payer: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.checksum-mode: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.checksum-algorithm: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.metadata: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.copy-props: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.metadata-directive: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.size-only: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.exact-timestamps: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event load-cli-arg.custom.sync.delete: calling handler <awscli.paramfile.URIArgumentHandler object at 0x000001942943BE00>
+2025-08-26 12:14:55,256 - MainThread - botocore.hooks - DEBUG - Event process-cli-arg.custom.sync: calling handler <awscli.argprocess.ParamShorthandParser object at 0x00000194294396A0>
+2025-08-26 12:14:55,257 - MainThread - botocore.credentials - DEBUG - Looking for credentials via: env
+2025-08-26 12:14:55,257 - MainThread - botocore.credentials - DEBUG - Looking for credentials via: assume-role
+2025-08-26 12:14:55,257 - MainThread - botocore.credentials - DEBUG - Looking for credentials via: assume-role-with-web-identity
+2025-08-26 12:14:55,257 - MainThread - botocore.credentials - DEBUG - Looking for credentials via: sso
+2025-08-26 12:14:55,257 - MainThread - botocore.credentials - DEBUG - Looking for credentials via: shared-credentials-file
+2025-08-26 12:14:55,258 - MainThread - botocore.credentials - INFO - Found credentials in shared credentials file: ~/.aws/credentials
+2025-08-26 12:14:55,260 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\endpoints.json
+2025-08-26 12:14:55,289 - MainThread - botocore.hooks - DEBUG - Event choose-service-name: calling handler <function handle_service_name_alias at 0x000001942839D300>
+2025-08-26 12:14:55,346 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\s3\2006-03-01\service-2.json
+2025-08-26 12:14:55,360 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\s3\2006-03-01\service-2.sdk-extras.json
+2025-08-26 12:14:55,428 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\s3\2006-03-01\endpoint-rule-set-1.json
+2025-08-26 12:14:55,434 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\partitions.json
+2025-08-26 12:14:55,436 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_post at 0x0000019428305300>
+2025-08-26 12:14:55,436 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_url at 0x0000019428305080>
+2025-08-26 12:14:55,436 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_service
+2025-08-26 12:14:55,436 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_global
+2025-08-26 12:14:55,436 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_service
+2025-08-26 12:14:55,436 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_global
+2025-08-26 12:14:55,437 - MainThread - botocore.configprovider - DEBUG - No configured endpoint found.
+2025-08-26 12:14:55,439 - MainThread - botocore.endpoint - DEBUG - Setting s3 timeout as (60, 60)
+2025-08-26 12:14:55,442 - MainThread - botocore.utils - DEBUG - Registering S3 region redirector handler
+2025-08-26 12:14:55,442 - MainThread - botocore.utils - DEBUG - Registering S3Express Identity Resolver
+2025-08-26 12:14:55,443 - MainThread - botocore.hooks - DEBUG - Event choose-service-name: calling handler <function handle_service_name_alias at 0x000001942839D300>
+2025-08-26 12:14:55,444 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_post at 0x0000019428305300>
+2025-08-26 12:14:55,444 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_url at 0x0000019428305080>
+2025-08-26 12:14:55,444 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_service
+2025-08-26 12:14:55,444 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_global
+2025-08-26 12:14:55,444 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_service
+2025-08-26 12:14:55,445 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_global
+2025-08-26 12:14:55,445 - MainThread - botocore.configprovider - DEBUG - No configured endpoint found.
+2025-08-26 12:14:55,448 - MainThread - botocore.endpoint - DEBUG - Setting s3 timeout as (60, 60)
+2025-08-26 12:14:55,450 - MainThread - botocore.utils - DEBUG - Registering S3 region redirector handler
+2025-08-26 12:14:55,450 - MainThread - botocore.utils - DEBUG - Registering S3Express Identity Resolver
+2025-08-26 12:14:55,451 - MainThread - botocore.hooks - DEBUG - Event choose-service-name: calling handler <function handle_service_name_alias at 0x000001942839D300>
+2025-08-26 12:14:55,469 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_post at 0x0000019428305300>
+2025-08-26 12:14:55,469 - MainThread - botocore.hooks - DEBUG - Event creating-client-class.s3: calling handler <function add_generate_presigned_url at 0x0000019428305080>
+2025-08-26 12:14:55,469 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_service
+2025-08-26 12:14:55,469 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: environment_global
+2025-08-26 12:14:55,469 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_service
+2025-08-26 12:14:55,470 - MainThread - botocore.configprovider - DEBUG - Looking for endpoint for s3 via: config_global
+2025-08-26 12:14:55,470 - MainThread - botocore.configprovider - DEBUG - No configured endpoint found.
+2025-08-26 12:14:55,472 - MainThread - botocore.endpoint - DEBUG - Setting s3 timeout as (60, 60)
+2025-08-26 12:14:55,475 - MainThread - botocore.utils - DEBUG - Registering S3 region redirector handler
+2025-08-26 12:14:55,475 - MainThread - botocore.utils - DEBUG - Registering S3Express Identity Resolver
+2025-08-26 12:14:55,476 - MainThread - awscli.customizations.s3.factory - DEBUG - S3 CRT client optimized for system: False
+2025-08-26 12:14:55,476 - MainThread - awscli.customizations.s3.factory - DEBUG - Auto resolved s3 transfer client to: classic
+2025-08-26 12:14:55,476 - MainThread - awscli.customizations.s3.factory - DEBUG - Using a multipart threshold of 8388608 and a part size of 8388608
+2025-08-26 12:14:55,477 - MainThread - botocore.hooks - DEBUG - Event choosing-s3-sync-strategy: calling handler <bound method BaseSync.use_sync_strategy of <awscli.customizations.s3.syncstrategy.sizeonly.SizeOnlySync object at 0x0000019429569D30>>
+2025-08-26 12:14:55,477 - MainThread - botocore.hooks - DEBUG - Event choosing-s3-sync-strategy: calling handler <bound method BaseSync.use_sync_strategy of <awscli.customizations.s3.syncstrategy.exacttimestamps.ExactTimestampsSync object at 0x0000019429569E80>>
+2025-08-26 12:14:55,477 - MainThread - botocore.hooks - DEBUG - Event choosing-s3-sync-strategy: calling handler <bound method BaseSync.use_sync_strategy of <awscli.customizations.s3.syncstrategy.delete.DeleteSync object at 0x0000019429569FD0>>
+2025-08-26 12:14:55,555 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\s3\2006-03-01\paginators-1.json
+2025-08-26 12:14:55,555 - MainThread - botocore.loaders - DEBUG - Loading JSON file: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\data\s3\2006-03-01\paginators-1.sdk-extras.json
+2025-08-26 12:14:55,556 - MainThread - botocore.hooks - DEBUG - Event provide-client-params.s3.ListObjectsV2: calling handler <function base64_decode_input_blobs at 0x0000019428D85580>
+2025-08-26 12:14:55,556 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <function set_list_objects_encoding_type_url at 0x000001942839ED40>
+2025-08-26 12:14:55,556 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <function validate_bucket_name at 0x000001942839D8A0>
+2025-08-26 12:14:55,556 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <function remove_bucket_from_url_paths_from_model at 0x000001942839FA60>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <bound method S3RegionRedirectorv2.annotate_request_context of <botocore.utils.S3RegionRedirectorv2 object at 0x000001942B0DDD10>>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <bound method S3ExpressIdentityResolver.inject_signing_cache_key of <botocore.utils.S3ExpressIdentityResolver object at 0x000001942B0DDE50>>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <function generate_idempotent_uuid at 0x000001942839D6C0>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-parameter-build.s3.ListObjectsV2: calling handler <function _handle_request_validation_mode_member at 0x00000194283BC0E0>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-endpoint-resolution.s3: calling handler <function customize_endpoint_resolver_builtins at 0x000001942839FC40>
+2025-08-26 12:14:55,557 - MainThread - botocore.hooks - DEBUG - Event before-endpoint-resolution.s3: calling handler <bound method S3RegionRedirectorv2.redirect_from_cache of <botocore.utils.S3RegionRedirectorv2 object at 0x000001942B0DDD10>>
+2025-08-26 12:14:55,557 - MainThread - botocore.regions - DEBUG - Calling endpoint provider with parameters: {'Bucket': 'hrms-frontend-static', 'Region': 'ap-south-1', 'UseFIPS': False, 'UseDualStack': False, 'ForcePathStyle': False, 'Accelerate': False, 'UseGlobalEndpoint': False, 'Prefix': '', 'DisableMultiRegionAccessPoints': False, 'UseArnRegion': True}
+2025-08-26 12:14:55,558 - MainThread - botocore.regions - DEBUG - Endpoint provider result: https://hrms-frontend-static.s3.ap-south-1.amazonaws.com
+2025-08-26 12:14:55,559 - MainThread - botocore.regions - DEBUG - Selecting from endpoint provider's list of auth schemes: "sigv4". User selected auth scheme is: "None"
+2025-08-26 12:14:55,559 - MainThread - botocore.regions - DEBUG - Selected auth type "v4" as "v4" with signing context params: {'region': 'ap-south-1', 'signing_name': 's3', 'disableDoubleEncoding': True}
+2025-08-26 12:14:55,559 - MainThread - botocore.hooks - DEBUG - Event before-call.s3.ListObjectsV2: calling handler <function add_expect_header at 0x000001942839DC60>
+2025-08-26 12:14:55,559 - MainThread - botocore.hooks - DEBUG - Event before-call.s3.ListObjectsV2: calling handler <bound method S3ExpressIdentityResolver.apply_signing_cache_key of <botocore.utils.S3ExpressIdentityResolver object at 0x000001942B0DDE50>>
+2025-08-26 12:14:55,559 - MainThread - botocore.hooks - DEBUG - Event before-call.s3.ListObjectsV2: calling handler <function inject_api_version_header_if_needed at 0x000001942839F1A0>
+2025-08-26 12:14:55,559 - MainThread - botocore.endpoint - DEBUG - Making request for OperationModel(name=ListObjectsV2) with params: {'url_path': '?list-type=2', 'query_string': {'prefix': '', 'encoding-type': 'url'}, 'method': 'GET', 'headers': {'User-Agent': 'aws-cli/2.28.16 md/awscrt#0.27.5 ua/2.1 os/windows#11 md/arch#amd64 lang/python#3.13.7 md/pyimpl#CPython m/b,E,C,G,Z cfg/retry-mode#standard md/installer#exe md/prompt#off md/command#s3.sync'}, 'body': b'', 'auth_path': '/hrms-frontend-static?list-type=2', 'url': 'https://hrms-frontend-static.s3.ap-south-1.amazonaws.com/?list-type=2&prefix=&encoding-type=url', 'context': {'client_region': 'ap-south-1', 'client_config': <botocore.config.Config object at 0x000001942AFFBD90>, 'has_streaming_input': False, 'auth_type': 'v4', 'unsigned_payload': None, 'auth_options': ['aws.auth#sigv4'], 'encoding_type_auto_set': True, 's3_redirect': {'redirected': False, 'bucket': 'hrms-frontend-static', 'params': {'Bucket': 'hrms-frontend-static', 'Prefix': '', 'EncodingType': 'url'}}, 'S3Express': {'bucket_name': 'hrms-frontend-static'}, 'signing': {'region': 'ap-south-1', 'signing_name': 's3', 'disableDoubleEncoding': True}, 'endpoint_properties': {'authSchemes': [{'disableDoubleEncoding': True, 'name': 'sigv4', 'signingName': 's3', 'signingRegion': 'ap-south-1'}]}}}
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event request-created.s3.ListObjectsV2: calling handler <function signal_not_transferring at 0x0000019428EC0540>
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event request-created.s3.ListObjectsV2: calling handler <bound method RequestSigner.handler of <botocore.signers.RequestSigner object at 0x000001942AFF9450>>
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event choose-signer.s3.ListObjectsV2: calling handler <function set_operation_specific_signer at 0x000001942839D4E0>
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event before-sign.s3.ListObjectsV2: calling handler <function remove_arn_from_signing_path at 0x000001942839FBA0>
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event before-sign.s3.ListObjectsV2: calling handler <function _set_extra_headers_for_unsigned_request at 0x00000194283BC360>
+2025-08-26 12:14:55,560 - MainThread - botocore.hooks - DEBUG - Event before-sign.s3.ListObjectsV2: calling handler <bound method S3ExpressIdentityResolver.resolve_s3express_identity of <botocore.utils.S3ExpressIdentityResolver object at 0x000001942B0DDE50>>
+2025-08-26 12:14:55,561 - MainThread - botocore.auth - DEBUG - Calculating signature using v4 auth.
+2025-08-26 12:14:55,561 - MainThread - botocore.auth - DEBUG - CanonicalRequest:
+GET
+/
+encoding-type=url&list-type=2&prefix=
+host:hrms-frontend-static.s3.ap-south-1.amazonaws.com
+x-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+x-amz-date:20250826T064455Z
+
+host;x-amz-content-sha256;x-amz-date
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+2025-08-26 12:14:55,561 - MainThread - botocore.auth - DEBUG - StringToSign:
+AWS4-HMAC-SHA256
+20250826T064455Z
+20250826/ap-south-1/s3/aws4_request
+77d0a1b85bca98c276ce916c2f68c569ce1c5e22221efa8eebcd99b06a6c05fa
+2025-08-26 12:14:55,561 - MainThread - botocore.auth - DEBUG - Signature:
+4b70f103b8e39892752631a3d236505ed67867809b12329f1738e7d228b482b0
+2025-08-26 12:14:55,561 - MainThread - botocore.hooks - DEBUG - Event request-created.s3.ListObjectsV2: calling handler <bound method UserAgentString.rebuild_and_replace_user_agent_handler of <botocore.useragent.UserAgentString object at 0x000001942AFFC9E0>>
+2025-08-26 12:14:55,561 - MainThread - botocore.hooks - DEBUG - Event request-created.s3.ListObjectsV2: calling handler <function signal_transferring at 0x0000019428EC05E0>
+2025-08-26 12:14:55,561 - MainThread - botocore.endpoint - DEBUG - Sending http request: <AWSPreparedRequest stream_output=False, method=GET, url=https://hrms-frontend-static.s3.ap-south-1.amazonaws.com/?list-type=2&prefix=&encoding-type=url, headers={'User-Agent': b'aws-cli/2.28.16 md/awscrt#0.27.5 ua/2.1 os/windows#11 md/arch#amd64 lang/python#3.13.7 md/pyimpl#CPython m/b,E,C,G,Z cfg/retry-mode#standard md/installer#exe md/prompt#off md/command#s3.sync', 'X-Amz-Date': b'20250826T064455Z', 'X-Amz-Content-SHA256': b'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'Authorization': b'AWS4-HMAC-SHA256 Credential=AKIAT5OXJHR2BZKN3P3Y/20250826/ap-south-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=4b70f103b8e39892752631a3d236505ed67867809b12329f1738e7d228b482b0'}>
+2025-08-26 12:14:55,562 - MainThread - botocore.httpsession - DEBUG - Certificate path: C:\Program Files\Amazon\AWSCLIV2\awscli\botocore\cacert.pem
+2025-08-26 12:14:55,562 - MainThread - urllib3.connectionpool - DEBUG - Starting new HTTPS connection (1): hrms-frontend-static.s3.ap-south-1.amazonaws.com:443
+2025-08-26 12:14:56,473 - MainThread - urllib3.connectionpool - DEBUG - https://hrms-frontend-static.s3.ap-south-1.amazonaws.com:443 "GET /?list-type=2&prefix=&encoding-type=url HTTP/1.1" 200 None
+2025-08-26 12:14:56,474 - MainThread - botocore.hooks - DEBUG - Event before-parse.s3.ListObjectsV2: calling handler <function _handle_200_error at 0x000001942839FEC0>
+2025-08-26 12:14:56,475 - MainThread - botocore.hooks - DEBUG - Event before-parse.s3.ListObjectsV2: calling handler <function handle_expires_header at 0x000001942839FCE0>
+2025-08-26 12:14:56,475 - MainThread - botocore.parsers - DEBUG - Response headers: {'x-amz-id-2': 'pM0nb0Zz79mmAF6VLNHszeqBgRBQ8bl4sqwxeGVIaJ01WIzFUXMfSLaLmQljYBM0WYyJ7TIVnWDzl8je0rnijw==', 'x-amz-request-id': 'HNHV6KQV1199C1PV', 'Date': 'Tue, 26 Aug 2025 06:44:57 GMT', 'x-amz-bucket-region': 'ap-south-1', 'Content-Type': 'application/xml', 'Transfer-Encoding': 'chunked', 'Server': 'AmazonS3'}
+2025-08-26 12:14:56,475 - MainThread - botocore.parsers - DEBUG - Response body:
+b'<?xml version="1.0" encoding="UTF-8"?>\n<ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>hrms-frontend-static</Name><Prefix></Prefix><KeyCount>11</KeyCount><MaxKeys>1000</MaxKeys><EncodingType>url</EncodingType><IsTruncated>false</IsTruncated><Contents><Key>50x.html</Key><LastModified>2025-08-26T05:36:05.000Z</LastModified><ETag>&quot;5a719a793405561b1a13e6cb1f403d88&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>497</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/html2canvas.esm-CBrSDip1.js</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;9f7a6f3253ff960324a674ef838012f2&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>202301</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/index-BQATfUtn.css</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;a99ddaa7fd5fef2fc6c370ce01aaec3a&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>81379</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/index-DFxZmGOV.js</Key><LastModified>2025-08-26T05:36:05.000Z</LastModified><ETag>&quot;7abc901840ee8bb895490c22a4b17f49&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>1938944</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/index.es-BYs07g1y.js</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;2fdc6eb1dfe8c07e5db1202464a35191&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>158837</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/logo-xny_KTMr.png</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;4994dc4a54e33a581cf8e4b75a108afe&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>6251</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/logo1.png</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;1300e783df2b35adc4292c7451121835&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>1699</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>assets/purify.es-CQJ0hv7W.js</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;63786d1b39a20022f785a76dd46526f3&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>21819</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>index.html</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;7e229e2ccee98d683f0303e7a9ef2573&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>529</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>manifest.json</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;7c4f41d2488d88b004a71a20d358f117&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>156</Size><StorageClass>STANDARD</StorageClass></Contents><Contents><Key>sw.js</Key><LastModified>2025-08-26T05:36:09.000Z</LastModified><ETag>&quot;53010b5e4a428332f74046f075877450&quot;</ETag><ChecksumAlgorithm>CRC64NVME</ChecksumAlgorithm><ChecksumType>FULL_OBJECT</ChecksumType><Size>1732</Size><StorageClass>STANDARD</StorageClass></Contents></ListBucketResult>'
+2025-08-26 12:14:56,478 - MainThread - botocore.hooks - DEBUG - Event needs-retry.s3.ListObjectsV2: calling handler <function _update_status_code at 0x00000194283BC040>
+2025-08-26 12:14:56,479 - MainThread - botocore.hooks - DEBUG - Event needs-retry.s3.ListObjectsV2: calling handler <bound method RetryHandler.needs_retry of <botocore.retries.standard.RetryHandler object at 0x000001942B0DDBD0>>
+2025-08-26 12:14:56,479 - MainThread - botocore.retries.standard - DEBUG - Not retrying request.
+2025-08-26 12:14:56,479 - MainThread - botocore.hooks - DEBUG - Event needs-retry.s3.ListObjectsV2: calling handler <bound method S3RegionRedirectorv2.redirect_from_error of <botocore.utils.S3RegionRedirectorv2 object at 0x000001942B0DDD10>>
+2025-08-26 12:14:56,479 - MainThread - botocore.hooks - DEBUG - Event after-call.s3.ListObjectsV2: calling handler <function decode_list_object_v2 at 0x000001942839EE80>
+2025-08-26 12:14:56,479 - MainThread - botocore.hooks - DEBUG - Event after-call.s3.ListObjectsV2: calling handler <function enhance_error_msg at 0x000001942946BF60>
+2025-08-26 12:14:56,479 - MainThread - botocore.hooks - DEBUG - Event after-call.s3.ListObjectsV2: calling handler <bound method RetryQuotaChecker.release_retry_quota of <botocore.retries.standard.RetryQuotaChecker object at 0x000001942B0DCCD0>>
+2025-08-26 12:14:56,485 - Thread-1 - awscli.customizations.s3.results - DEBUG - Shutdown request received in result processing thread, shutting down result thread.

@@ -2,6 +2,8 @@ FROM node:18-alpine
 
 WORKDIR /app
 
+ENV TZ=Asia/Kolkata
+
 COPY package.json package-lock.json ./
 RUN npm install
 

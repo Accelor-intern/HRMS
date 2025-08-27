@@ -6,7 +6,8 @@ import io from 'socket.io-client' ;
 import { toast, ToastContainer } from 'react-toastify';
 import 'react-toastify/dist/ReactToastify.css';
 
-const socket = io('http://localhost:5000');
+// const socket = io('http://localhost:5000');
+const socket = io('http://ec2-13-203-215-133.ap-south-1.compute.amazonaws.com:5000');
 
 // Convert base64 VAPID key to Uint8Array
 const urlBase64ToUint8Array = (base64String) => {
