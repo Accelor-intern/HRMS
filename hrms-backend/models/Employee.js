@@ -56,7 +56,7 @@ const employeeSchema = new mongoose.Schema({
   loginType: { type: String, enum: ['Employee', 'HOD', 'Admin', 'CEO'] },
   designation: String,
   location: String,
-  department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department' },
+  department: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Department' }],
   panNumber: { type: String, match: /^[A-Z0-9]{10}$/ },
   pfNumber: { type: String, match: /^\d{18}$/, sparse: true },
   uanNumber: { type: String, match: /^\d{12}$/, sparse: true },

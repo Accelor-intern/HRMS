@@ -178,12 +178,21 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
       return res.status(400).json({ message: 'Invalid user ID format' });
     }
     const user = await Employee.findById(id).populate('department');
-    if (!user?.department?._id) {
+    // Check if department array exists and has at least one valid department
+    if (!user || !user.department || user.department.length === 0) {
       return res.status(400).json({ message: 'User department not found' });
     }
 
+    // Extract all department IDs
+    const departmentIds = user.department
+      .filter(d => mongoose.Types.ObjectId.isValid(d._id))
+      .map(d => d._id);
+    if (departmentIds.length === 0) {
+      return res.status(400).json({ message: 'No valid department IDs found for user' });
+    }
+
     const query = {
-      department: user.department._id,
+      department: { $in: departmentIds }, // Match any of the user's departments
       _id: { $ne: id }, // Exclude logged-in user
     };
     if (loginType === 'Employee') {
@@ -272,7 +281,7 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
     const employees = await Employee.find(query)
       .select('_id name employeeId gender department')
       .populate('department', 'name');
-    console.log('Fetching department employees for:', loginType, user.department._id);
+    console.log('Fetching department employees for:', loginType, departmentIds);
     console.log('Employees found:', employees.length);
     res.json(employees);
   } catch (err) {
@@ -281,7 +290,7 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
   }
 });
 
-// Get all departments
+// Get all departments (unchanged, included for context)
 router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
   try {
     const departments = await Department.find({}, '_id name');
@@ -292,7 +301,6 @@ router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
 // Get single employee by ID
 router.get('/:id', auth, async (req, res) => {
   try {
@@ -1396,41 +1404,39 @@ router.post('/generate-letter', auth, role(['Admin']), async (req, res) => {
   }
 });
 
-router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), async (req, res) => {
+// In employees.js, update GET '/by-department/:departmentId' route
+router.get('/by-department', auth, role(['HOD', 'Admin', 'CEO']), async (req, res) => {
   try {
-    const { departmentId } = req.params;
-    const { id, loginType } = req.user;
-
-    // Validate departmentId
-    if (!mongoose.Types.ObjectId.isValid(departmentId)) {
-      return res.status(400).json({ message: 'Invalid department ID format' });
+    const { departmentIds } = req.query; // Expect comma-separated IDs
+    if (!departmentIds) {
+      return res.status(400).json({ message: 'departmentIds query parameter is required' });
     }
+    const idArray = departmentIds.split(',').map(id => mongoose.Types.ObjectId(id.trim()));
 
     // Fetch the authenticated user
-    const user = await Employee.findById(id).populate('department');
-    if (!user?.department?._id) {
+    const user = await Employee.findById(req.user.id).populate('department');
+    if (!user?.department?.length) {
       return res.status(400).json({ message: 'User department not found' });
     }
 
     // Authorization check for HOD
-    if (loginType === 'HOD' && user.department._id.toString() !== departmentId) {
-      console.log(`Access denied: HOD ${user.employeeId} attempted to access department ${departmentId}`);
-      return res.status(403).json({ message: 'Not authorized to access employees from this department' });
+    if (req.user.loginType === 'HOD' && !idArray.every(id => user.department.some(dep => dep._id.equals(id)))) {
+      return res.status(403).json({ message: 'Not authorized to access employees from these departments' });
     }
 
-    // Verify department exists
-    const departmentExists = await Department.findById(departmentId);
-    if (!departmentExists) {
-      return res.status(404).json({ message: 'Department not found' });
+    // Verify departments exist
+    const departmentsExist = await Department.find({ _id: { $in: idArray } });
+    if (departmentsExist.length !== idArray.length) {
+      return res.status(404).json({ message: 'One or more departments not found' });
     }
 
-    // Fetch employees in the specified department
+    // Fetch employees in the specified departments
     const employees = await Employee.find({ 
-      department: departmentId,
-      loginType: { $nin: ['CEO', 'Admin'] } // Exclude CEO and Admin
-    }).select('name employeeId');
+      department: { $in: idArray },
+      loginType: { $nin: ['CEO', 'Admin'] }
+    }).select('name employeeId department');
 
-    console.log(`Fetched ${employees.length} employees for department ${departmentId} by ${loginType} user ${user.employeeId}`);
+    console.log(`Fetched ${employees.length} employees for departments ${departmentIds} by ${req.user.loginType} user ${req.user.employeeId}`);
     res.json(employees);
   } catch (err) {
     console.error('Error fetching employees by department:', err);

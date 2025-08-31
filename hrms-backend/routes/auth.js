@@ -81,6 +81,12 @@ router.get('/me', authenticateToken, async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'Employee not found' });
     }
+    // Normalize department to an array, preserving populated data
+    const department = Array.isArray(user.department)
+      ? user.department
+      : user.department
+      ? [user.department]
+      : [];
     res.json({
       id: user._id,
       loginType: user.loginType,
@@ -88,11 +94,10 @@ router.get('/me', authenticateToken, async (req, res) => {
       email: user.email,
       employeeId: user.employeeId,
       gender: user.gender,
-      department: user.department ? { _id: user.department._id, name: user.department.name } : null,
+      department: department, // Return as array, even for single department
       designation: user.designation,
       employeeType: user.employeeType,
-      loginType: user.loginType, // Added role
-      profilePicture: user.profilePicture, //Added Profile Picture
+      profilePicture: user.profilePicture,
     });
   } catch (err) {
     console.error('Error fetching user:', err);

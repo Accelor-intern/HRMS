@@ -13,10 +13,10 @@ import 'react-clock/dist/Clock.css';
 function EmployeeDashboard() {
   const { user } = useContext(AuthContext);
   const [data, setData] = useState({
-    paidLeavesRemaining: { monthly: 0, yearly: 0 },
+    paidLeavesRemaining: 0, // Simplified to a single value for remaining CL
     unpaidLeavesTaken: 0,
-    medicalLeaves: 0,
     restrictedHolidays: 0,
+    medicalLeaves: 0,
     compensatoryLeaves: 0,
     compensatoryAvailable: [],
     leaveRecords: [],
@@ -86,12 +86,19 @@ function EmployeeDashboard() {
       const istNow = new Date(now.getTime() + istOffsetMs);
       const todayDateStr = istNow.toISOString().split('T')[0];
 
-      const [employeesRes] = await Promise.all([
+      const [employeesRes, employeeInfoRes, leaveRecordsRes, otClaimRecordsRes, odRecordsRes] = await Promise.all([
         api.get('/employees').catch(() => ({ data: [] })),
+        api.get('/dashboard/employee-info').catch(() => ({ data: {} })),
+        api.get('/leaves/my-leaves').catch(() => ({ data: [] })),
+        api.get('/ot/claims/my-claims').catch(() => ({ data: { otClaimRecords: [] } })),
+        api.get('/od/my-od').catch(() => ({ data: { odRecords: [] } })),
       ]);
 
       const employees = Array.isArray(employeesRes.data) ? employeesRes.data : [];
-      console.log('Employees data:', employees);
+      const employeeInfo = employeeInfoRes.data || {};
+      const leaveRecords = leaveRecordsRes.data || [];
+      const otClaimRecords = otClaimRecordsRes.data.otClaimRecords || [];
+      const odRecords = odRecordsRes.data.odRecords || [];
 
       const birthdayEmployees = employees.filter(emp => {
         if (!emp.dateOfBirth) {
@@ -169,26 +176,29 @@ function EmployeeDashboard() {
         setTimeout(() => setShowHolidayMessage(false), 7000);
       }
 
-      setData((prevData) => ({
+      const unclaimedOTRecords = otClaimRecords.filter(record => record.status === 'Unclaimed');
+      const claimedOTRecords = otClaimRecords.filter(record => record.status !== 'Unclaimed');
+
+      setData(prevData => ({
         ...prevData,
-        paidLeavesRemaining: { monthly: prevData.paidLeavesRemaining.monthly, yearly: prevData.paidLeavesRemaining.yearly },
-        unpaidLeavesTaken: prevData.unpaidLeavesTaken,
-        medicalLeaves: prevData.medicalLeaves,
-        restrictedHolidays: prevData.restrictedHolidays,
-        compensatoryLeaves: prevData.compensatoryLeaves,
-        compensatoryAvailable: prevData.compensatoryAvailable,
-        leaveRecords: prevData.leaveRecords,
-        overtimeHours: prevData.overtimeHours,
-        otClaimRecords: prevData.otClaimRecords,
-        unclaimedOTRecords: prevData.unclaimedOTRecords,
-        claimedOTRecords: prevData.claimedOTRecords,
-        unclaimedCompRecords: prevData.unclaimedCompRecords,
-        claimedCompRecords: prevData.claimedCompRecords,
-        odRecords: prevData.odRecords,
-        birthdayMessage: personalBirthdayMessage || birthdayMessage,
-        workAnniversaryMessage: personalAnniversaryMessage || anniversaryMessage,
+        paidLeavesRemaining: employeeInfo.paidLeaves || 0, // Direct mapping to remaining CL
+        unpaidLeavesTaken: employeeInfo.unpaidLeavesTaken || 0,
+        restrictedHolidays: employeeInfo.restrictedHolidays || 0,
+        medicalLeaves: employeeInfo.medicalLeaves || 0,
+        compensatoryLeaves: employeeInfo.compensatoryLeaves || 0,
+        compensatoryAvailable: employeeInfo.compensatoryAvailable || prevData.compensatoryAvailable,
+        leaveRecords,
+        overtimeHours: employeeInfo.overtimeHours || prevData.overtimeHours,
+        otClaimRecords,
+        unclaimedOTRecords,
+        claimedOTRecords,
+        odRecords,
+        birthdayMessage: personalBirthdayMessage || prevData.birthdayMessage,
+        workAnniversaryMessage: personalAnniversaryMessage || prevData.workAnniversaryMessage,
         companyAnnouncements: [...new Set([...prevData.companyAnnouncements, ...companyAnnouncements])].slice(-5),
       }));
+
+      setIsEligible(unclaimedOTRecords.length > 0 || claimedOTRecords.length > 0);
     } catch (err) {
       console.error('Dashboard fetch error:', err.response ? err.response.data : err.message);
       setError(err.response?.data?.message || 'Failed to fetch dashboard data. Please try again.');
@@ -203,12 +213,15 @@ function EmployeeDashboard() {
     return () => clearInterval(interval);
   }, [fetchData]);
 
-  useEffect(() => {
-    const now = new Date();
-    const istOffsetMs = 5.5 * 60 * 60 * 1000;
-    const today = new Date(now.getTime() + istOffsetMs);
-    const hour = today.getHours();
-    setGreeting(hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Evening' : 'Good Afternoon');
+useEffect(() => {
+  const now = new Date();
+  const hour = now.getHours();
+
+  setGreeting(
+    hour < 12 ? "Good Morning" :
+    hour < 17 ? "Good Afternoon" :
+    "Good Evening"
+  );
 
     const quotes = [
       'Fall in love with the process ❤️‍🔥✨',
@@ -263,22 +276,33 @@ function EmployeeDashboard() {
           )}
         </div>
 
-        <div className="w-full max-w-7xl bg-gradient-to-r from-blue-50 to-blue-100 p-4 sm:p-6 rounded-lg mb-6 text-center shadow-lg relative">
-          {data.birthdayMessage && (
-            <p className="text-lg sm:text-xl text-blue-600 font-semibold mt-2">{data.birthdayMessage}</p>
-          )}
-          {data.workAnniversaryMessage && (
-            <p className="text-lg sm:text-xl text-blue-600 font-semibold mt-2">{data.workAnniversaryMessage}</p>
-          )}
-          {data.companyAnnouncements.length > 0 && (
-            <div className="mt-4">
-              <h3 className="text-xl sm:text-2xl md:text-3xl font-semibold text-red-700">Company Announcements</h3>
-              {data.companyAnnouncements.map((announcement, index) => (
-                <p key={index} className="text-sm sm:text-md font-semibold text-indigo-700">{announcement}</p>
-              ))}
-            </div>
-          )}
-        </div>
+  {(data.birthdayMessage || data.workAnniversaryMessage || data.companyAnnouncements.length > 0) && (
+  <div className="w-full max-w-7xl bg-gradient-to-r from-blue-50 to-blue-100 p-4 sm:p-6 rounded-lg mb-6 text-center shadow-lg relative">
+    {data.birthdayMessage && (
+      <p className="text-lg sm:text-xl text-blue-600 font-semibold mt-2">
+        {data.birthdayMessage}
+      </p>
+    )}
+    {data.workAnniversaryMessage && (
+      <p className="text-lg sm:text-xl text-blue-600 font-semibold mt-2">
+        {data.workAnniversaryMessage}
+      </p>
+    )}
+    {data.companyAnnouncements.length > 0 && (
+      <div className="mt-4">
+        <h3 className="text-xl sm:text-2xl md:text-3xl font-semibold text-red-700">
+          Company Announcements
+        </h3>
+        {data.companyAnnouncements.map((announcement, index) => (
+          <p key={index} className="text-sm sm:text-md font-semibold text-indigo-700">
+            {announcement}
+          </p>
+        ))}
+      </div>
+    )}
+  </div>
+)}
+
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4 sm:gap-6 w-full max-w-7xl mb-8">
           {/* Casual Leave */}
@@ -289,15 +313,23 @@ function EmployeeDashboard() {
             <CardContent className="p-3 sm:p-4 text-center">
               {user.employeeType === 'Confirmed' ? (
                 <>
-                  <p className="text-xl sm:text-2xl font-bold text-blue-700">Availed: {data.paidLeavesRemaining.monthly}</p>
+                  <p className="text-xl sm:text-2xl font-bold text-blue-700">
+                    Availed: {12 - (data.paidLeavesRemaining || 0)}
+                  </p>
                   <p className="text-sm sm:text-md text-blue-700">Allowed: 12</p>
-                  <p className="text-sm sm:text-md text-blue-600">Balance: {data.paidLeavesRemaining.monthly}/12</p>
+                  <p className="text-sm sm:text-md text-blue-600">
+                    Balance: {data.paidLeavesRemaining || 0}/12
+                  </p>
                 </>
               ) : (
                 <>
-                  <p className="text-xl sm:text-2xl font-bold text-blue-700">Availed: {data.paidLeavesRemaining.monthly}</p>
+                  <p className="text-xl sm:text-2xl font-bold text-blue-700">
+                    Availed: {1 - (data.paidLeavesRemaining || 0)}
+                  </p>
                   <p className="text-sm sm:text-md text-blue-600">Allowed: 1</p>
-                  <p className="text-sm sm:text-md text-blue-600">Balance: {data.paidLeavesRemaining.monthly}/1</p>
+                  <p className="text-sm sm:text-md text-blue-600">
+                    Balance: {data.paidLeavesRemaining || 0}/1
+                  </p>
                 </>
               )}
             </CardContent>
@@ -310,28 +342,28 @@ function EmployeeDashboard() {
                 <CardTitle className="text-base sm:text-lg font-semibold text-green-900">Medical Leave</CardTitle>
               </CardHeader>
               <CardContent className="p-3 sm:p-4 text-center">
-                <p className="text-xl sm:text-2xl font-bold text-green-700">Availed: {data.medicalLeaves}</p>
-                <p className="text-sm smევ
-
-System: text-md sm:text-md text-green-600">Allowed: [3, 4, 7]</p>
+                <p className="text-xl sm:text-2xl font-bold text-green-700">Availed: {7 - data.medicalLeaves}</p>
+                <p className="text-sm sm:text-md text-green-600">Allowed: [3, 4, 7]</p>
                 <p className="text-sm sm:text-md text-green-600">Balance: {data.medicalLeaves}/7</p>
               </CardContent>
             </Card>
           )}
 
-          {/* Restricted Holiday (only if Confirmed) */}
-          {user.employeeType === 'Confirmed' && (
-            <Card className="w-full bg-gradient-to-br from-yellow-100 to-yellow-200 shadow-md hover:shadow-lg transition-shadow">
-              <CardHeader className="p-3 sm:p-4">
-                <CardTitle className="text-base sm:text-lg font-semibold text-yellow-900">Restricted Holiday</CardTitle>
-              </CardHeader>
-              <CardContent className="p-3 sm:p-4 text-center">
-                <p className="text-xl sm:text-2xl font-bold text-yellow-700">Availed: {data.restrictedHolidays}</p>
-                <p className="text-sm sm:text-md text-yellow-600">Allowed: 1</p>
-                <p className="text-sm sm:text-md text-yellow-600">Balance: {data.restrictedHolidays}/1</p>
-              </CardContent>
-            </Card>
-          )}
+          {/* Restricted Holiday */}
+          <Card className="w-full bg-gradient-to-br from-yellow-100 to-yellow-200 shadow-md hover:shadow-lg transition-shadow">
+            <CardHeader className="p-3 sm:p-4">
+              <CardTitle className="text-base sm:text-lg font-semibold text-yellow-900">Restricted Holiday</CardTitle>
+            </CardHeader>
+            <CardContent className="p-3 sm:p-4 text-center">
+              <p className="text-xl sm:text-2xl font-bold text-yellow-700">
+                Availed: {1 - (data.restrictedHolidays || 0)}
+              </p>
+              <p className="text-sm sm:text-md text-yellow-600">Allowed: 1</p>
+              <p className="text-sm sm:text-md text-yellow-600">
+                Balance: {data.restrictedHolidays || 0}/1
+              </p>
+            </CardContent>
+          </Card>
 
           {/* Unpaid Leave */}
           <Card className="w-full bg-gradient-to-br from-purple-100 to-purple-200 shadow-md hover:shadow-lg transition-shadow">
@@ -339,7 +371,9 @@ System: text-md sm:text-md text-green-600">Allowed: [3, 4, 7]</p>
               <CardTitle className="text-base sm:text-lg font-semibold text-purple-900">Unpaid Leave (LWP)</CardTitle>
             </CardHeader>
             <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-purple-700">Availed: {data.unpaidLeavesTaken}</p>
+              <p className="text-xl sm:text-2xl font-bold text-purple-700">
+                Availed: {data.unpaidLeavesTaken || 0}
+              </p>
             </CardContent>
           </Card>
 
@@ -349,9 +383,9 @@ System: text-md sm:text-md text-green-600">Allowed: [3, 4, 7]</p>
               <CardTitle className="text-base sm:text-lg font-semibold text-teal-900">Compensatory Leave</CardTitle>
             </CardHeader>
             <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-teal-700">{`Availed: ${data.compensatoryLeaves}`}</p>
+              <p className="text-xl sm:text-2xl font-bold text-teal-700">Availed: 0</p>
               <p className="text-sm sm:text-md text-teal-600">
-                Balance: {(data.compensatoryAvailable?.length || 0)} entries
+                Balance: {(data.compensatoryLeaves|| 0)} entries
               </p>
             </CardContent>
           </Card>

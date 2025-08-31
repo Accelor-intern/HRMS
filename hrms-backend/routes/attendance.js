@@ -20,16 +20,17 @@ router.get('/', auth, async (req, res) => {
       filter = { employeeId: req.user.employeeId };
     } else if (req.user.loginType === 'HOD') {
       const user = await Employee.findById(req.user.id).populate('department');
-      if (!user.department?._id) {
+      if (!user.department || user.department.length === 0) {
         return res.status(400).json({ message: 'HOD department not found' });
       }
-      const employees = await Employee.find({ department: user.department._id }).select('employeeId');
+      const departmentIds = user.department.map(d => d._id);
+      const employees = await Employee.find({ department: { $in: departmentIds } }).select('employeeId');
       filter = { employeeId: { $in: employees.map(e => e.employeeId) } };
     }
 
     // Apply employeeId filter if provided
     if (req.query.employeeId) {
-      const employee = await Employee.findOne({ employeeId: req.query.employeeId });
+      const employee = await Employee.findOne({ employeeId: req.query.employeeId }).populate('department');
       if (!employee) {
         return res.status(404).json({ message: 'Employee ID not found' });
       }
@@ -38,7 +39,13 @@ router.get('/', auth, async (req, res) => {
         if (!department) {
           return res.status(400).json({ message: 'Invalid department ID' });
         }
-        if (!employee.department.equals(req.query.departmentId)) {
+        if (req.user.loginType === 'HOD') {
+          const user = await Employee.findById(req.user.id).populate('department');
+          if (!user.department.some(dep => dep._id.equals(req.query.departmentId))) {
+            return res.status(403).json({ message: 'Unauthorized: Department not assigned to you' });
+          }
+        }
+        if (!employee.department.some(dep => dep._id.equals(req.query.departmentId))) {
           return res.status(400).json({ message: 'Employee does not belong to the selected department' });
         }
       }
@@ -48,16 +55,65 @@ router.get('/', auth, async (req, res) => {
       if (!department) {
         return res.status(400).json({ message: 'Invalid department ID' });
       }
-      const deptEmployees = await Employee.find({ department: req.query.departmentId }).select('employeeId');
+      if (req.user.loginType === 'HOD') {
+        const user = await Employee.findById(req.user.id).populate('department');
+        if (!user.department.some(dep => dep._id.equals(req.query.departmentId))) {
+          return res.status(403).json({ message: 'Unauthorized: Department not assigned to you' });
+        }
+      }
+      const deptEmployees = await Employee.find({ department: { $in: [req.query.departmentId] } }).select('employeeId');
       if (deptEmployees.length === 0) {
         return res.status(404).json({ message: 'No employees found in the selected department' });
       }
       filter.employeeId = { $in: deptEmployees.map(e => e.employeeId) };
     }
 
-    // Apply name filter if provided
-    if (req.query.name) {
-      filter.name = { $regex: new RegExp(req.query.name, 'i') };
+    // Add combined search for name or employeeId
+    if (req.query.search) {
+      const employees = await Employee.find({
+        $or: [
+          { name: { $regex: new RegExp(req.query.search, 'i') } },
+          { employeeId: { $regex: new RegExp(req.query.search, 'i') } }
+        ]
+      }).select('employeeId');
+      if (req.user.loginType === 'HOD') {
+        const user = await Employee.findById(req.user.id).populate('department');
+        const departmentIds = user.department.map(d => d._id);
+        const deptEmployees = await Employee.find({
+          employeeId: { $in: employees.map(e => e.employeeId) },
+          department: { $in: departmentIds }
+        }).select('employeeId');
+        if (deptEmployees.length === 0) {
+          return res.json({ attendance: [], total: 0 });
+        }
+        filter.employeeId = { $in: deptEmployees.map(e => e.employeeId) };
+      } else {
+        if (employees.length === 0) {
+          return res.json({ attendance: [], total: 0 });
+        }
+        filter.employeeId = { $in: employees.map(e => e.employeeId) };
+      }
+    } else if (req.query.name) {
+      const employees = await Employee.find({
+        name: { $regex: new RegExp(req.query.name, 'i') }
+      }).select('employeeId');
+      if (req.user.loginType === 'HOD') {
+        const user = await Employee.findById(req.user.id).populate('department');
+        const departmentIds = user.department.map(d => d._id);
+        const deptEmployees = await Employee.find({
+          employeeId: { $in: employees.map(e => e.employeeId) },
+          department: { $in: departmentIds }
+        }).select('employeeId');
+        if (deptEmployees.length === 0) {
+          return res.json({ attendance: [], total: 0 });
+        }
+        filter.employeeId = { $in: deptEmployees.map(e => e.employeeId) };
+      } else {
+        if (employees.length === 0) {
+          return res.json({ attendance: [], total: 0 });
+        }
+        filter.employeeId = { $in: employees.map(e => e.employeeId) };
+      }
     }
 
     // Apply custom date range filter from frontend
@@ -66,7 +122,6 @@ router.get('/', auth, async (req, res) => {
       if (isNaN(fromDate)) {
         return res.status(400).json({ message: 'Invalid fromDate format' });
       }
-      // Convert to UTC equivalent of IST start of day
       const fromDateUTC = new Date(fromDate.getTime() - (5.5 * 60 * 60 * 1000));
       fromDateUTC.setUTCHours(0, 0, 0, 0);
       filter.logDate = { $gte: fromDateUTC };
@@ -76,7 +131,6 @@ router.get('/', auth, async (req, res) => {
       if (isNaN(toDate)) {
         return res.status(400).json({ message: 'Invalid toDate format' });
       }
-      // Convert to UTC equivalent of IST end of day
       const toDateUTC = new Date(toDate.getTime() - (5.5 * 60 * 60 * 1000));
       toDateUTC.setUTCHours(23, 59, 59, 999);
       filter.logDate = filter.logDate ? { ...filter.logDate, $lte: toDateUTC } : { $lte: toDateUTC };
@@ -88,32 +142,39 @@ router.get('/', auth, async (req, res) => {
     }
 
     console.log('Final filter being used:', JSON.stringify(filter, null, 2));
-    console.log('Status filter value:', req.query.status);
-    console.log('Date range:', {
-      fromDate: req.query.fromDate,
-      toDate: req.query.toDate || req.query.fromDate
-    });
-
     const attendance = await Attendance.find(filter).lean();
 
-    // Log duplicates for debugging
-    const keyCounts = {};
-    attendance.forEach((record) => {
-      const key = `${record.employeeId}-${new Date(record.logDate).toISOString().split('T')[0]}`;
-      keyCounts[key] = (keyCounts[key] || 0) + 1;
-      if (keyCounts[key] > 1) {
-        console.warn(`Duplicate attendance record found in backend for key: ${key}`, record);
+    // Fetch employee data to include department names
+    const employeeIds = [...new Set(attendance.map(a => a.employeeId))];
+    const employees = await Employee.find({ employeeId: { $in: employeeIds } })
+      .populate('department')
+      .lean();
+    const employeeMap = employees.reduce((map, emp) => {
+      map[emp.employeeId] = emp;
+      return map;
+    }, {});
+
+    // Enrich attendance with department data
+    const attendanceFiltered = attendance.map(record => {
+      if (record.timeOut) {
+        const [outHours, outMins] = record.timeOut.split(':').map(Number);
+        const totalMins = (outHours * 60) + outMins + (5.5 * 60); // Convert to IST minutes
+        if (totalMins < 600) { // 10:00 AM in minutes
+          record.timeOut = '-';
+        }
       }
+      const employee = employeeMap[record.employeeId];
+      record.department = employee ? employee.department : []; // Array of department objects
+      return record;
     });
 
-    console.log(`Fetched ${attendance.length} attendance records for filter:`, filter);
-    res.json({ attendance, total: attendance.length });
+    res.json({ attendance: attendanceFiltered, total: attendanceFiltered.length });
   } catch (err) {
     console.error('Error fetching attendance:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
+// In attendance.js, update GET '/absence-alerts' route
 router.get('/absence-alerts', auth, role(['Admin']), async (req, res) => {
   try {
     const today = new Date();
@@ -151,62 +212,44 @@ router.get('/absence-alerts', auth, role(['Admin']), async (req, res) => {
       // Create a map of approved leave/OD dates
       const approvedDates = new Set();
       leaves.forEach(leave => {
-        if (leave.halfDay?.date) {
-          approvedDates.add(new Date(leave.halfDay.date).toISOString().split('T')[0]);
-        } else if (leave.fullDay?.from && leave.fullDay?.to) {
-          let current = new Date(leave.fullDay.from);
-          const to = new Date(leave.fullDay.to);
-          while (current <= to) {
-            approvedDates.add(current.toISOString().split('T')[0]);
-            current.setDate(current.getDate() + 1);
+        if (leave.fullDay) {
+          let date = new Date(leave.fullDay.from);
+          const toDate = new Date(leave.fullDay.to);
+          while (date <= toDate) {
+            approvedDates.add(date.toISOString().split('T')[0]);
+            date = new Date(date.setDate(date.getDate() + 1));
           }
+        } else if (leave.halfDay) {
+          approvedDates.add(new Date(leave.halfDay.date).toISOString().split('T')[0]);
         }
       });
       ods.forEach(od => {
-        let current = new Date(od.dateOut);
-        const to = new Date(od.dateIn);
-        while (current <= to) {
-          approvedDates.add(current.toISOString().split('T')[0]);
-          current.setDate(current.getDate() + 1);
+        let date = new Date(od.dateOut);
+        const toDate = new Date(od.dateIn);
+        while (date <= toDate) {
+          approvedDates.add(date.toISOString().split('T')[0]);
+          date = new Date(date.setDate(date.getDate() + 1));
         }
       });
 
-      // Filter unapproved absences
       const unapprovedAbsences = attendanceRecords.filter(record => {
         const dateStr = new Date(record.logDate).toISOString().split('T')[0];
         return !approvedDates.has(dateStr);
       });
 
-      // Check for consecutive absences
-      let consecutiveDays = 0;
-      let lastDate = null;
-      for (const record of unapprovedAbsences) {
-        const currentDate = new Date(record.logDate);
-        currentDate.setHours(0, 0, 0, 0);
-        if (lastDate && (currentDate - lastDate) / (1000 * 60 * 60 * 24) === 1) {
-          consecutiveDays++;
-        } else {
-          consecutiveDays = 1;
-        }
-        lastDate = currentDate;
-      }
+      if (unapprovedAbsences.length >= 3) {
+        const consecutiveAbsences = unapprovedAbsences.filter(record => {
+          const prevDate = new Date(unapprovedAbsences[unapprovedAbsences.indexOf(record) - 1]?.logDate);
+          return new Date(record.logDate).getTime() - prevDate.getTime() === 86400000; // 1 day in ms
+        }).length;
 
-      // Check if a warning notification was already sent for 3-day absence
-      const warningSent = consecutiveDays >= 3 ? await Notification.findOne({
-        userId: employee.employeeId,
-        alertType: 'warning',
-        createdAt: { $gte: fiveDaysAgo },
-      }) : null;
-
-      if (consecutiveDays === 3 && !warningSent) {
         alerts.push({
           employeeId: employee.employeeId,
-          days: consecutiveDays,
-        });
-      } else if (consecutiveDays === 5) {
-        alerts.push({
-          employeeId: employee.employeeId,
-          days: consecutiveDays,
+          employeeName: employee.name,
+          department: employee.department,
+          consecutiveAbsences,
+          totalUnapprovedAbsences: unapprovedAbsences.length,
+          lastAbsenceDate: unapprovedAbsences[unapprovedAbsences.length - 1].logDate,
         });
       }
     }
@@ -574,73 +617,41 @@ router.post('/test', auth, async (req, res) => {
 //   }
 // });
 
-router.put('/:id', auth, async (req, res) => {
+// In attendance.js, update PATCH '/:id'
+router.patch('/:id', auth, role(['Admin', 'HOD']), async (req, res) => {
   try {
-    const { status, laApproval, laReason, approvalReason, rejectionReason } = req.body;
-    if (!status && !laApproval && !laReason && !approvalReason && !rejectionReason) {
-      return res.status(400).json({ message: 'At least one field (status, laApproval, laReason, approvalReason, or rejectionReason) is required' });
-    }
-
     const attendance = await Attendance.findById(req.params.id);
     if (!attendance) {
       return res.status(404).json({ message: 'Attendance record not found' });
     }
 
-    // Log user and attendance details for debugging
-    console.log('User:', req.user);
-    console.log('Attendance:', attendance);
+    const { status, laApproval, laReason, approvalReason, rejectionReason } = req.body;
 
-    // Authorization check
-    if (['Employee', 'Intern'].includes(req.user.loginType) && attendance.employeeId !== req.user.employeeId) {
-      return res.status(403).json({ message: 'Unauthorized: Employees and Interns can only update their own records' });
-    } else if (req.user.loginType === 'HOD') {
-      const user = await Employee.findById(req.user.id).populate('department');
-      const employee = await Employee.findOne({ employeeId: attendance.employeeId });
-      if (!employee || !employee.department || !user.department?._id.equals(employee.department)) {
-        return res.status(403).json({ message: 'Unauthorized: HOD can only update records in their department' });
-      }
-      // Restrict HOD from approving/rejecting their own late arrival
-      if (laApproval && ['Allowed', 'Denied'].includes(laApproval) && attendance.employeeId === req.user.employeeId) {
-        return res.status(403).json({ message: 'HOD cannot approve or reject their own late arrival request; please escalate to CEO' });
-      }
-    } else if (req.user.loginType === 'CEO') {
-      const employee = await Employee.findOne({ employeeId: attendance.employeeId });
-      if (employee && employee.loginType === 'HOD' && laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
-        // Allow CEO to approve/reject HOD late arrivals
-      } else if (laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
-        return res.status(403).json({ message: 'Only the CEO can approve or reject late arrival requests for HODs' });
-      }
-    } else if (!['Admin', 'Employee', 'Intern', 'HOD', 'CEO'].includes(req.user.loginType)) {
-      return res.status(403).json({ message: 'Unauthorized access' });
-    }
-
-    // Validate status if provided using the model
+    // Validate status if provided
     if (status) {
       const validStatuses = [
-        'Present', 'Absent', 'Half Day', 'Present (HD)', 'Present & Absent (HD)', 'Present(-)', 
-        'Present (HD: First Half)', 'Present (HD: Afternoon)', 'Present & Absent (HD: Afternoon)', 
-        'AWI', 'LA', 'FN: Late Arrival', 'AN: Late Arrival', 'FN: Present', 'FN: AWI & AN: LA', 
-        'FN: LA', 'Leave (Approved)', 'Leave (Approval Pending)', 'Leave (Approved) & Present (HD)', 
-        'Leave (Approval Pending) & Present (HD)', 'Leave (Approved) & Present (HD: Afternoon)', 
-        'Leave (Approval Pending) & Present (HD: Afternoon)', 'Present (OD: 9:00 to 5:30)', 
-        '- & OD: 09:15 to 13:54', 'OD: 13:00 to 17:30 & -', 'FN: Present & AN: AWI', 
-        'FN: Late Arrival & AN: Present', 'FN: Late Arrival & AN: AWI', 'FN: AWI & AN: Present', 
-        'FN: AWI & AN: Late Arrival', 'FN: AWI & AN: AWI', 'FN: Present & AN: Late Arrival', 
-        'FN: Late Arrival (Allowed)', 'FN: Late Arrival (Denied)', 'AN: Late Arrival (Allowed)', 
-        'AN: Late Arrival (Denied)', 'FN: Late Arrival (Allowed) & AN: Present', 
-        'FN: Late Arrival (Denied) & AN: Present', 'FN: Present & AN: Late Arrival (Allowed)', 
-        'FN: Present & AN: Late Arrival (Denied)', 'FN: Late Arrival (Allowed) & AN: AWI', 
-        'FN: Late Arrival (Denied) & AN: AWI', 'FN: AWI & AN: Late Arrival (Allowed)', 
-        'FN: AWI & AN: Late Arrival (Denied)', 'Leave (Approved) & FN: Present', 
-        'Leave (Approval Pending) & FN: Present', 'Leave (Approved) & AN: Present', 
-        'Leave (Approval Pending) & AN: Present', 'OD: 9:00 to 17:30 & FN: Present', 
-        'OD: 9:00 to 17:30 & AN: Present', 'FN: Late Arrival (Approval Pending) & AN: Present', 
-        'FN: LA(Paid)', 'Present (LA)', 'Present [LA: Approval Pending]', 'Present [LA: Allowed]', 
-        'Present [LA: Deducted(CL)]', 'FN: Present [LA: Allowed] & AN: -','Present [LA: Deducted(Compensatory)]', 'Present [LA: Deducted(Salary)]',
+        'Present', 'Absent', 'AWI', 'Leave (Approved)', 'Leave (Approval Pending)', 'Leave (Denied)', 
+        'OD', 'FN: Present & AN: Present', 'FN: Present & AN: Absent', 'FN: Present & AN: AWI', 
+        'FN: Absent & AN: Present', 'FN: AWI & AN: Present', 'FN: Absent & AN: Absent', 
+        'FN: AWI & AN: AWI', 'FN: Late Arrival (Allowed) & AN: Present', 'FN: Late Arrival (Denied) & AN: Present', 
+        'FN: Late Arrival (Allowed) & AN: Absent', 'FN: Late Arrival (Denied) & AN: Absent', 
+        'FN: Late Arrival (Allowed) & AN: AWI', 'FN: Late Arrival (Denied) & AN: AWI', 
+        'FN: Present & AN: Late Arrival (Allowed)', 'FN: Present & AN: Late Arrival (Denied)', 
+        'FN: Absent & AN: Late Arrival (Allowed)', 'FN: Absent & AN: Late Arrival (Denied)', 
+        'FN: AWI & AN: Late Arrival (Allowed)', 'FN: AWI & AN: Late Arrival (Denied)', 
+        'Leave (Approved) & FN: Present', 'Leave (Approval Pending) & FN: Present', 
+        'Leave (Approved) & AN: Present', 'Leave (Approval Pending) & AN: Present', 
+        'OD: 9:00 to 17:30 & FN: Present', 'OD: 9:00 to 17:30 & AN: Present', 
+        'FN: Late Arrival (Approval Pending) & AN: Present', 'FN: LA(Paid)', 
+        'Present (LA)', 'Present [LA: Approval Pending]', 'Present [LA: Allowed]', 
+        'Present [LA: Deducted(CL)]', 'FN: Present [LA: Allowed] & AN: -', 
+        'Present [LA: Deducted(Compensatory)]', 'Present [LA: Deducted(Salary)]', 
         'FN: Present (LA) & AN: Present', 'FN: Present [LA: Approval Pending] & AN: Present', 
-        'FN: Present [LA: Allowed] & AN: Present', 'FN: Present [LA: Approval Pending] & AN: -','FN: Present [LA: Approval Pending]' ,'FN: Present (LA) & AN: -','FN: Present [LA: Deducted(CL)] & AN: Present', 
-        'FN: Present [LA: Deducted(Compensatory)] & AN: Present', 'FN: Present [LA: Deducted(Salary)] & AN: Present',
-        'AN: Present (LA) & FN: Present','FN: Present (LA)' ,'AN: Present [LA: Approval Pending] & FN: Present', 
+        'FN: Present [LA: Allowed] & AN: Present', 'FN: Present [LA: Approval Pending] & AN: -', 
+        'FN: Present [LA: Approval Pending]', 'FN: Present (LA) & AN: -', 
+        'FN: Present [LA: Deducted(CL)] & AN: Present', 'FN: Present [LA: Deducted(Compensatory)] & AN: Present', 
+        'FN: Present [LA: Deducted(Salary)] & AN: Present', 'AN: Present (LA) & FN: Present', 
+        'FN: Present (LA)', 'AN: Present [LA: Approval Pending] & FN: Present', 
         'AN: Present [LA: Allowed] & FN: Present', 'AN: Present [LA: Deducted(CL)] & FN: Present', 
         'AN: Present [LA: Deducted(Compensatory)] & FN: Present', 'AN: Present [LA: Deducted(Salary)] & FN: Present'
       ];

@@ -1037,7 +1037,7 @@ if (isConfirmed) {
       },
       {
         type: "Compensatory",
-        availed: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
+        availed: "0",
         balance: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
         total: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
       },

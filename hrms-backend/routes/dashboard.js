@@ -591,7 +591,7 @@ router.get('/attendance', auth, async (req, res) => {
 
     const attendanceRecords = await Attendance.find({
       logDate: { $gte: startOfDayUTC, $lte: endOfDayUTC, $gte: twentyHoursAgo },
-    }).select('employeeId timeIn status logDate');
+    }).select('employeeId timeIn timeOut status logDate');
 
     const employeeDetails = await Employee.find({
       employeeId: { $in: attendanceRecords.map(record => record.employeeId) },
@@ -602,8 +602,9 @@ router.get('/attendance', auth, async (req, res) => {
       return {
         employeeId: record.employeeId,
         name: employee ? employee.name : 'Unknown',
-        department: employee?.department?.name || 'N/A',
+        department: employee?.department?.map(d => d.name).join(', ') || 'N/A',
         logInTime: record.timeIn,
+        logOutTime: record.timeOut,
         status: record.status,
         logDate: record.logDate,
       };
@@ -674,6 +675,157 @@ router.get('/attendance', auth, async (req, res) => {
 //     res.status(500).json({ message: 'Server error', error: err.message });
 //   }
 // });
+
+
+// Dedicated new route function to add to dashboard.js (import and add to router)
+
+// New route: POST /dashboard/import-employee-data
+router.post('/import-employee-data', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { employeeData } = req.body;
+
+    if (!Array.isArray(employeeData) || employeeData.length === 0) {
+      return res.status(400).json({ message: 'Invalid or empty employee data provided' });
+    }
+
+    const errors = [];
+    const successes = [];
+
+    for (const row of employeeData) {
+      const { employeeId, employeeType, serviceAgreement, probationPeriod, CL, ML, RH, LWP, compensatoryLeaves } = row;
+
+      if (!employeeId || !employeeType) {
+        errors.push(`Missing employeeId or employeeType for row: ${JSON.stringify(row)}`);
+        continue;
+      }
+
+      let employee = await Employee.findOne({ employeeId });
+
+      if (!employee) {
+        // If not found, create a new employee (minimal creation; assume other fields are set elsewhere or handle as needed)
+        // Note: This may not set all required fields; adjust if full creation is needed
+        employee = new Employee({
+          employeeId,
+          status: 'Working', // Default assumption
+          // Add other minimal/default fields if required (e.g., name, email, etc., but since not in Excel, skipping for now)
+        });
+      }
+
+      // Update employeeType
+      employee.employeeType = employeeType;
+
+      // Handle type-specific fields
+      if (employeeType === 'OJT' && serviceAgreement) {
+        employee.serviceAgreement = serviceAgreement;
+      } else if (employeeType !== 'OJT') {
+        employee.serviceAgreement = undefined; // Unset if not OJT
+      }
+
+      if (employeeType === 'Probation' && probationPeriod) {
+        employee.probationPeriod = probationPeriod;
+        if (employee.dateOfJoining) {
+          const confDate = new Date(employee.dateOfJoining);
+          confDate.setMonth(confDate.getMonth() + probationPeriod);
+          employee.confirmationDate = confDate;
+        } else {
+          errors.push(`Probation employee ${employeeId} missing dateOfJoining for confirmationDate calculation`);
+        }
+      } else if (employeeType !== 'Probation') {
+        employee.probationPeriod = undefined;
+        employee.confirmationDate = undefined;
+      }
+
+      // Update leave balances
+      employee.paidLeaves = CL || 0;
+      employee.restrictedHolidays = RH || 0;
+      employee.unpaidLeavesTaken = LWP || 0;
+      employee.compensatoryLeaves = compensatoryLeaves || 0;
+
+      // Medical leaves only for Confirmed
+      employee.medicalLeaves = (employeeType === 'Confirmed' && ML) ? ML : 0;
+
+      // Save to trigger middleware (pre-save hooks for resets, validations, etc.)
+      try {
+        await employee.save();
+        successes.push(employeeId);
+      } catch (saveErr) {
+        errors.push(`Failed to save employee ${employeeId}: ${saveErr.message}`);
+      }
+    }
+
+    res.json({
+      message: 'Employee data import processed',
+      successes: successes.length,
+      errors,
+    });
+  } catch (err) {
+    console.error('Error importing employee data:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get employee-specific dashboard info
+router.get('/dashboard/employee-info', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    const employee = await Employee.findOne({ employeeId }).select(
+      'paidLeaves restrictedHolidays unpaidLeavesTaken medicalLeaves compensatoryLeaves compensatoryAvailable overtimeHours'
+    );
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+    res.json({
+      paidLeaves: employee.paidLeaves || 0, // Remaining CL balance
+      restrictedHolidays: employee.restrictedHolidays || 0,
+      unpaidLeavesTaken: employee.unpaidLeavesTaken || 0,
+      medicalLeaves: employee.medicalLeaves || 0,
+      compensatoryLeaves: employee.compensatoryLeaves || 0,
+      compensatoryAvailable: employee.compensatoryAvailable || [],
+      overtimeHours: employee.overtimeHours || 0,
+    });
+  } catch (err) {
+    console.error('Error fetching employee info:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get employee-specific leave records (optional, for records display)
+router.get('/leaves/my-leaves', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    const leaves = await Leave.find({ employeeId }).sort({ createdAt: -1 });
+    res.json(leaves);
+  } catch (err) {
+    console.error('Error fetching leave records:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get employee-specific overtime claim records (optional, for records display)
+router.get('/ot/claims/my-claims', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    const otClaims = await OT.find({ employeeId }).sort({ createdAt: -1 });
+    const unclaimedOTRecords = otClaims.filter(record => record.status === 'Unclaimed');
+    const claimedOTRecords = otClaims.filter(record => record.status !== 'Unclaimed');
+    res.json({ otClaimRecords: otClaims, unclaimedOTRecords, claimedOTRecords });
+  } catch (err) {
+    console.error('Error fetching OT claims:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get employee-specific on-duty records (optional, for records display)
+router.get('/od/my-od', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    const odRecords = await OD.find({ employeeId }).sort({ createdAt: -1 });
+    res.json({ odRecords });
+  } catch (err) {
+    console.error('Error fetching OD records:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
 
 
 

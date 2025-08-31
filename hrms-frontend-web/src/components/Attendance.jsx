@@ -30,23 +30,26 @@ import {
   DialogTitle,
   DialogFooter,
 } from "../components/ui/dialog";
+import debounce from 'lodash/debounce' ;
 
 function Attendance() {
   const { user } = useContext(AuthContext);
-  const initialFilters = useMemo(
-    () => ({
-      employeeId: user?.loginType === "Employee" ? user?.employeeId || "" : "",
-      name: user?.loginType === "Employee" ? user?.name || "" : "",
-      departmentId:
-        user?.loginType === "HOD" && user?.department
-          ? user.department._id
-          : "all",
-      fromDate: new Date().toISOString().split("T")[0],
-      toDate: new Date().toISOString().split("T")[0],
-      status: "all",
-    }),
-    [user]
-  );
+
+const initialFilters = useMemo(
+  () => ({
+    search: "", // Add this line
+    employeeId: user?.loginType === 'Employee' ? user?.employeeId || "" : "",
+    name: user?.loginType === 'Employee' ? user?.name || "" : "",
+    departmentId:
+      user?.loginType === 'HOD' && user.department && user.department.length > 0
+        ? 'all'
+        : "all",
+    fromDate: new Date().toISOString().split("T")[0],
+    toDate: new Date().toISOString().split("T")[0],
+    status: "all",
+  }),
+  [user]
+);
   const [attendance, setAttendance] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
@@ -69,15 +72,21 @@ function Attendance() {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [apologyCounts, setApologyCounts] = useState({});
 
-  const fetchDepartments = useCallback(async () => {
-    try {
-      const res = await api.get("/departments");
-      setDepartments(res.data);
-    } catch (err) {
-      console.error("Error fetching departments:", err);
-      setError("Failed to load departments");
+const fetchDepartments = useCallback(async () => {
+  try {
+    if (user.loginType === 'HOD') {
+      const userRes = await api.get('/auth/me');
+      setDepartments(userRes.data.department || []);
+    } else if (['Admin', 'CEO'].includes(user.loginType)) {
+      const res = await api.get('/employees/departments');  // NEW: Use dedicated route for all depts
+      setDepartments(res.data || []);
     }
-  }, []);
+    // For Employee, no departments needed
+  } catch (err) {
+    console.error("Error fetching departments:", err);
+    setError("Failed to load departments");
+  }
+}, [user]);
 
 const formatDateDisplay = (dateStr) => {
   // Parse the input date as UTC
@@ -92,30 +101,30 @@ const formatDateDisplay = (dateStr) => {
   });
 };
 
-  const fetchAttendance = useCallback(async (filterParams) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const normalizedFilters = { ...filterParams };
-      if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
-        normalizedFilters.toDate = normalizedFilters.fromDate;
-      }
-      if (
-        normalizedFilters.fromDate &&
-        normalizedFilters.toDate &&
-        new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
-      ) {
-        setError("To Date cannot be earlier than From Date.");
-        setLoading(false);
-        return;
-      }
-      if (normalizedFilters.departmentId === "all") {
-        delete normalizedFilters.departmentId;
-      }
-      const res = await api.get("/attendance", { params: normalizedFilters });
-      const attendanceData = res.data.attendance || [];
-      setAttendance(attendanceData);
-      setTotal(res.data.total || 0);
+const fetchAttendance = useCallback(async (filterParams) => {
+  setLoading(true);
+  setError(null);
+  try {
+    const normalizedFilters = { ...filterParams };
+    if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
+      normalizedFilters.toDate = normalizedFilters.fromDate;
+    }
+    if (
+      normalizedFilters.fromDate &&
+      normalizedFilters.toDate &&
+      new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
+    ) {
+      setError("To Date cannot be earlier than From Date.");
+      setLoading(false);
+      return;
+    }
+    if (normalizedFilters.departmentId === "all") {
+      delete normalizedFilters.departmentId;
+    }
+    const res = await api.get("/attendance", { params: normalizedFilters });
+    const attendanceData = res.data.attendance || [];
+    setAttendance(attendanceData);
+    setTotal(res.data.total || 0);
 
       // Dynamically generate available statuses for employee
       if (user?.loginType === "Employee") {
@@ -168,18 +177,28 @@ const formatDateDisplay = (dateStr) => {
     }
   }, [user]);
 
-  const fetchEmployees = useCallback(async () => {
+// In Attendance.jsx, update fetchEmployees
+const fetchEmployees = useCallback(async () => {
   try {
-    const res = await api.get(`/employees/by-department/${user?.department?._id}`);
+    const user = await api.get('/auth/me');
+    const departmentIds = user.data.department.map(dep => dep._id).join(',');
+    const res = await api.get('/employees/by-department', { params: { departmentIds } });
     setEmployees(res.data);
   } catch (err) {
     console.error("Error fetching employees:", err);
     setError("Failed to load employees");
   }
-}, [user?.department?._id]);
+}, []);
+
+// In Attendance.jsx, update useEffect for departments and filters
+useEffect(() => {
+  fetchDepartments();
+  fetchAttendance(filters);
+}, [fetchAttendance, fetchDepartments, filters]);
 
 useEffect(() => {
-  if (user?.loginType === "HOD" && user?.department?._id) {
+  if (user?.loginType === "HOD" && user?.department && user.department.length > 0) {
+    setDepartments(user.department);
     fetchEmployees();
   }
 }, [user, fetchEmployees]);
@@ -223,9 +242,20 @@ useEffect(() => {
     fetchEmployeeRoles();
   }, [attendance, user, employeeRoles]);
 
-  const handleChange = (name, value) => {
-    setFilters({ ...filters, [name]: value });
-  };
+ const debouncedFetchAttendance = useCallback(
+  debounce((filterParams) => {
+    setCurrentPage(1);
+    fetchAttendance(filterParams);
+  }, 300), // 300ms delay
+  [fetchAttendance]
+);
+
+const handleChange = (name, value) => {
+  setFilters((prev) => ({ ...prev, [name]: value }));
+  if (name === 'search') {
+    debouncedFetchAttendance({ ...filters, [name]: value });
+  }
+};
 
   const handleFilter = () => {
     if (filters.employeeId && !/^[A-Za-z0-9]+$/.test(filters.employeeId)) {
@@ -530,12 +560,26 @@ const isLateArrivalEligible = (timeIn, logDate) => {
               {error}
             </div>
           )}
-    <motion.div
+<motion.div
+  className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4 mb-6"
   initial={{ opacity: 0, y: 20 }}
   animate={{ opacity: 1, y: 0 }}
   transition={{ duration: 0.5 }}
-  className="mb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4"
 >
+  {["Admin", "CEO", "HOD"].includes(user?.loginType) && (  // NEW: Show combined search for HR-like roles
+  <div className="flex-1 min-w-[200px]">
+  <Label htmlFor="search">Search (Name or ID)</Label>
+  <Input
+    id="search"
+    name="search"
+    value={filters.search}
+    onChange={(e) => handleChange("search", e.target.value)}
+    className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
+    placeholder="Search by name or employee ID"
+    disabled={loading}
+  />
+</div>
+  )}
   <div className="flex-1 min-w-[200px]">
     <Label htmlFor="employeeId">Employee ID</Label>
     {user?.loginType === "HOD" ? (
@@ -582,47 +626,26 @@ const isLateArrivalEligible = (timeIn, logDate) => {
       />
     )}
   </div>
-  <div className="flex-1 min-w-[200px]">
-    <Label htmlFor="departmentId">Department</Label>
-    {user?.loginType === "HOD" ? (
-      <Input
-        id="departmentId"
-        value={user?.department?.name || "Unknown"}
-        readOnly
-        className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-        placeholder="Your Department"
-      />
-    ) : user?.loginType === "Employee" ? (
-      <Input
-        id="departmentId"
-        value={user?.department?.name || "Unknown"}
-        readOnly
-        className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-        placeholder="Your Department"
-      />
-    ) : (
-      <Select
-        onValueChange={(value) => handleChange("departmentId", value)}
-        value={filters.departmentId}
-        disabled={loading}
-      >
-        <SelectTrigger
-          id="departmentId"
-          className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-        >
-          <SelectValue placeholder="All Departments" />
-        </SelectTrigger>
-        <SelectContent className="z-50">
-          <SelectItem value="all">All Departments</SelectItem>
-          {departments.map((dep) => (
-            <SelectItem key={dep._id} value={dep._id}>
-              {dep.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-    )}
-  </div>
+ 
+<div className="flex-1 min-w-[200px]">
+  <Label htmlFor="departmentId">Department</Label>
+  <Select
+    onValueChange={(value) => setFilters((prev) => ({ ...prev, departmentId: value }))}
+    value={filters.departmentId}
+  >
+    <SelectTrigger id="departmentId">
+      <SelectValue placeholder="All Departments" />
+    </SelectTrigger>
+    <SelectContent>
+      <SelectItem value="all">All Departments</SelectItem>
+      {departments.map((dep) => (
+        <SelectItem key={dep._id} value={dep._id}>
+          {dep.name}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+</div>
 <div className="flex-1 min-w-[200px]">
 {user?.loginType === "HOD" && (
   <div className="flex-1 min-w-[200px] relative">
@@ -656,7 +679,6 @@ const isLateArrivalEligible = (timeIn, logDate) => {
     </Select>
   </div>
 )}
-
 </div>
 <br></br>
   <div className="flex-1 min-w-[200px]">
@@ -759,6 +781,7 @@ const isLateArrivalEligible = (timeIn, logDate) => {
                   <TableHeader>
                     <TableRow className="border-b">
                       <TableHead className="font-semibold">Employee ID</TableHead>
+                      <TableHead className="font-semibold">Department</TableHead>
                       <TableHead className="font-semibold">Name</TableHead>
                       <TableHead className="font-semibold">Date</TableHead>
                       <TableHead className="font-semibold">Time IN</TableHead>
@@ -781,6 +804,12 @@ const isLateArrivalEligible = (timeIn, logDate) => {
                         className="hover:bg-gray-50"
                       >
                         <TableCell>{a.employeeId}</TableCell>
+                     
+<TableCell>
+  {a.department && a.department.length > 0 
+    ? a.department.map(d => d.name).join(', ') 
+    : a.department?.name || 'N/A'}
+</TableCell>
                         <TableCell>{a.name}</TableCell>
                         <TableCell>{formatDateDisplay(a.logDate)}</TableCell>
                         <TableCell>{a.timeIn || "-"}</TableCell>

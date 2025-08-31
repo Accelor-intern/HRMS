@@ -7,6 +7,7 @@ import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import Department from '../models/Department.js';
 const router = express.Router();
+import { sendPushNotification } from './push.js';
 
 // Submit OD
 router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {

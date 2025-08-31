@@ -112,7 +112,7 @@ async function syncESSLAttendance() {
 
   try {
     console.log('Sending SOAP request to ESSL API...');
-    const response = await axios.post('http://www.iseorg.com/accelore/webapiservice.asmx', soapRequest, {
+    const response = await axios.post('http://www.iseorg.com/accelor/webapiservice.asmx', soapRequest, {
       headers: {
         'Content-Type': 'application/soap+xml; charset=utf-8',
         'SOAPAction': 'http://tempuri.org/GetTransactionsLog',
@@ -333,7 +333,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('45 11 * * *', async () => {
+        cron.schedule('48 15 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -357,14 +357,14 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('47 11 * * *', async () => {
+  cron.schedule('49 15 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('49 11 * * *', async () => {
+        cron.schedule('33 15 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
