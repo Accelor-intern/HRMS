@@ -33,15 +33,19 @@ function Navbar() {
       },
       { text: "Payroll Download", path: "/admin/payroll-download" },
       { text: "Generate Letters", path: "/admin/generate-letters" },
+      { text: "Approver Module", path: "/admin/set-approval-chain" },
+      { text: "OD Flow Set Up", path: "/admin/od-flow-setup" },
+      { text: "OD Approval", path: "/admin/od-approval-page" },
     ],
     CEO: [
       { text: "Dashboard", path: "/ceo/dashboard" },
       { text: "Employees", path: "/ceo/employees" },
       { text: "Attendance", path: "/ceo/attendance" },
       { text: "Approve Leaves", path: "/ceo/approve-leaves" },
-      { text: "Approve OD", path: "/ceo/approve-od" },
       { text: "Approve OT", path: "/ceo/approve-ot" },
       { text: "Approve Punch Missed", path: "/ceo/approve-punch-missed" },
+      { text: "Approval Page", path: "/ceo/approval-page" },
+      { text: "OD Approval", path: "/ceo/od-approval-page" },
     ],
     HOD: [
       ...(isHodMode
@@ -50,6 +54,7 @@ function Navbar() {
             { text: "Employees", path: "/hod/employees" },
             { text: "Shift Manager", path: "/hod/shift-management" },
             { text: "Attendance", path: "/hod/attendance" },
+            { text: "Approval Page", path: "/hod/approval-page" },
             {
               text: "Approvals",
               subItems: [
@@ -60,6 +65,7 @@ function Navbar() {
                   ? [{ text: "Approve OT", path: "/hod/approve-ot" }]
                   : []),
                 { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
+                { text: "OD Approvals", path: "/hod/od-approval-page" },
               ],
             },
           ]
@@ -92,6 +98,7 @@ function Navbar() {
     ],
     Employee: [
       { text: "My Workspace", path: "/employee/employee-dashboard" },
+     
       {
         text: "Submit Request",
         subItems: [
@@ -114,7 +121,9 @@ function Navbar() {
           { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
         ],
       },
+       { text: "Approve Leave", path: "/employee/approval-page" },
       { text: "Attendance", path: "/employee/attendance" },
+      { text: "OD Approval", path: "/employee/od-approval-page" },
     ],
   };
 

@@ -156,15 +156,13 @@ router.get('/:id/documents', auth, ensureGfs, async (req, res) => {
   }
 });
 
-// Get all employees (Admin and CEO only)
-router.get('/', auth, role(['Admin', 'CEO','HOD','Employee']), async (req, res) => {
+// Updated employees.js route for GET /
+router.get('/', auth, role(['Admin', 'CEO']), async (req, res) => {
   try {
-    const employees = await Employee.find().populate('department reportingManager');
-    console.log('Fetching employees for role:', req.user.role);
-    console.log('Employees found:', employees.length);
+    const employees = await Employee.find()
+      .populate('department reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver');
     res.json(employees);
   } catch (err) {
-    console.error('Error fetching employees:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
@@ -293,13 +291,15 @@ router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
   }
 });
 
-// Get single employee by ID
+// Update the GET single employee route to populate approvalChain.approver
 router.get('/:id', auth, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
-    const employee = await Employee.findById(req.params.id).populate('department reportingManager');
+    const employee = await Employee.findById(req.params.id)
+      .populate('department reportingManager')
+      .populate({ path: 'approvalChain.approver', select: 'name employeeId' });
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
     res.json(employee);
   } catch (err) {
@@ -307,6 +307,73 @@ router.get('/:id', auth, async (req, res) => {
   }
 });
 
+// Add the new PUT route for updating approval chain (Admin only)
+router.put('/:id/approval-chain', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { approvalChain } = req.body;
+
+    if (!Array.isArray(approvalChain) || approvalChain.length < 1 || approvalChain.length > 5) {
+      return res.status(400).json({ message: 'Approval chain must be an array of 1 to 5 items' });
+    }
+
+    // Validate levels are sequential from 1 to n
+    const levels = approvalChain.map(c => c.level).sort((a, b) => a - b);
+    for (let i = 0; i < levels.length; i++) {
+      if (levels[i] !== i + 1) {
+        return res.status(400).json({ message: 'Levels must be sequential starting from 1' });
+      }
+    }
+
+    // Validate approvers: unique, valid ObjectId, not self
+    const approvers = approvalChain.map(c => c.approver.toString());
+    if (new Set(approvers).size !== approvers.length) {
+      return res.status(400).json({ message: 'Duplicate approvers not allowed' });
+    }
+    if (approvers.includes(req.params.id)) {
+      return res.status(400).json({ message: 'Self-approval not allowed' });
+    }
+
+    // Ensure approvers exist
+    for (const approverId of approvers) {
+      if (!mongoose.Types.ObjectId.isValid(approverId)) {
+        return res.status(400).json({ message: 'Invalid approver ID' });
+      }
+      const approver = await Employee.findById(approverId);
+      if (!approver) {
+        return res.status(404).json({ message: `Approver ${approverId} not found` });
+      }
+    }
+
+    // Update the employee
+    const employee = await Employee.findByIdAndUpdate(
+      req.params.id,
+      { approvalChain },
+      { new: true, runValidators: true }
+    )
+      .populate('department reportingManager')
+      .populate({ path: 'approvalChain.approver', select: 'name employeeId' });
+
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_approval_chain',
+        user: req.user?.id || 'unknown',
+        details: `Updated approval chain for employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    res.json(employee);
+  } catch (err) {
+    console.error('Error updating approval chain:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
 // Create employee (Admin only)
 router.post('/', auth, role(['Admin']), ensureGfs, ensureDbConnection, checkForFiles, async (req, res) => {
   try {
@@ -1434,6 +1501,47 @@ router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), 
     res.json(employees);
   } catch (err) {
     console.error('Error fetching employees by department:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
+// Update employee's OD approval flows (Admin only)
+router.patch('/:id/od-flows', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { odApprovalFlows } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    if (!Array.isArray(odApprovalFlows)) {
+      return res.status(400).json({ message: 'odApprovalFlows must be an array' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    employee.odApprovalFlows = odApprovalFlows;
+    const updatedEmployee = await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_od_flows',
+        user: req.user.id,
+        details: `Updated OD approval flows for employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    res.json(updatedEmployee);
+  } catch (err) {
+    console.error('Error updating OD flows:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });

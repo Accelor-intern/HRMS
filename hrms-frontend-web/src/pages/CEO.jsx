@@ -9,6 +9,8 @@ import Attendance from '../components/Attendance';
 import ODList from '../components/ODList';
 import ApproveOT from '../components/OTApproval';
 import PunchMissedList from '../components/PunchMissedList';
+import ApprovalPage from '../components/ApprovalPage';
+import ODApprovals from '../components/ODApprovals';
 
 function CEO() {
   return (
@@ -24,6 +26,8 @@ function CEO() {
           <Route path="approve-od" element={<ODList />} />
           <Route path="approve-ot" element={<ApproveOT />} />
           <Route path="approve-punch-missed" element={<PunchMissedList />} />
+          <Route path="approval-page" element={<ApprovalPage />} />
+          <Route path="od-approval-page" element={<ODApprovals />} />
         </Routes>
       </div>
     </div>

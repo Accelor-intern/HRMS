@@ -48,6 +48,11 @@ const leaveSchema = new mongoose.Schema({
     ceo: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'Pending' },
   },
 
+  approvalChain: [{
+    approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
+    status: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'Pending' },
+    remarks: { type: String, default: 'N/A' }
+  }],
   remarks: { type: String, default: 'N/A' },
   approvedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'forenoon', 'afternoon'] } }],
   rejectedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'forenoon', 'afternoon'] } }]

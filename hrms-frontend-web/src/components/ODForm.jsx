@@ -1,3 +1,4 @@
+// Updated ODForm.jsx
 import React, { useState, useContext, useEffect } from 'react';
 import { Card, CardContent } from "../components/ui/card";
 import { Button } from "../components/ui/button";
@@ -14,27 +15,28 @@ import '../App.css';
 function ODForm() {
   const { user } = useContext(AuthContext);
 
- const getCurrentDate = () => new Date().toISOString().split("T")[0];
-const getCurrentTime = () => {
-  const now = new Date();
-  return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-};
+  const getCurrentDate = () => new Date().toISOString().split("T")[0];
+  const getCurrentTime = () => {
+    const now = new Date();
+    return `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  };
 
-const [form, setForm] = useState({
-  dateOut: getCurrentDate(),
-  timeOut: getCurrentTime(),
-  dateIn: getCurrentDate(),
-  timeIn: '17:30',
-  numberOfDays: '',
-  purpose: '',
-  placeUnitVisit: '',
-  estimatedTime: '',
-});
+  const [form, setForm] = useState({
+    dateOut: getCurrentDate(),
+    timeOut: getCurrentTime(),
+    dateIn: getCurrentDate(),
+    timeIn: '17:30',
+    numberOfDays: '',
+    purpose: '',
+    placeUnitVisit: '',
+    estimatedTime: '',
+  });
 
   const [numberOfDaysError, setNumberOfDaysError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [quote, setQuote] = useState('');
-  const [tripType, setTripType] = useState(null); // Changed from isSingleDay to tripType for clarity
+  const [odType, setodType] = useState(null);
+  const [subtype, setSubtype] = useState(null);
   const [formOpenTime, setFormOpenTime] = useState(getCurrentTime());
 
   const quotes = [
@@ -65,84 +67,90 @@ const [form, setForm] = useState({
     setQuote(`${randomQuote.text} — ${randomQuote.author}`);
   }, []);
 
-const handleChange = (e) => {
-  const { name, value } = e.target;
-  let updatedForm = { ...form, [name]: value };
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    let updatedForm = { ...form, [name]: value };
 
-  // For Multiple Days OD: Calculate Date In based on Number of Days
-  if (tripType === 'multiple' && name === 'numberOfDays' && value) {
-    const days = parseInt(value);
-    if (!isNaN(days) && days > 1 && updatedForm.dateOut) {
-      const dateOut = new Date(updatedForm.dateOut);
-      dateOut.setDate(dateOut.getDate() + days - 1);
-      updatedForm.dateIn = dateOut.toISOString().split("T")[0];
-      setNumberOfDaysError('');
-    } else {
-      updatedForm.dateIn = '';
-      setNumberOfDaysError('Number of Days must be greater than 1');
+    // For Multiple Days OD: Calculate Date In based on Number of Days
+    if (odType === 'multiple' && name === 'numberOfDays' && value) {
+      const days = parseInt(value);
+      if (!isNaN(days) && days > 1 && updatedForm.dateOut) {
+        const dateOut = new Date(updatedForm.dateOut);
+        dateOut.setDate(dateOut.getDate() + days - 1);
+        updatedForm.dateIn = dateOut.toISOString().split("T")[0];
+        setNumberOfDaysError('');
+      } else {
+        updatedForm.dateIn = '';
+        setNumberOfDaysError('Number of Days must be greater than 1');
+      }
     }
-  }
 
-  // For Single Day OD and Hour-Based OD: Set Date In same as Date Out
-  if ((tripType === 'single' || tripType === 'hour') && name === 'dateOut') {
-    updatedForm.dateIn = value;
-  }
-
-  // For Hour-Based OD: Calculate Time In based on Estimated Time
-  if (tripType === 'hour' && (name === 'estimatedTime' || name === 'timeOut') && updatedForm.estimatedTime && updatedForm.timeOut) {
-    const [hours, minutes] = updatedForm.timeOut.split(':').map(Number);
-    const estimatedHours = parseFloat(updatedForm.estimatedTime);
-    if (!isNaN(estimatedHours)) {
-      const totalMinutes = hours * 60 + minutes + estimatedHours * 60;
-      const newHours = Math.floor(totalMinutes / 60) % 24;
-      const newMinutes = totalMinutes % 60;
-      updatedForm.timeIn = `${newHours.toString().padStart(2, '0')}:${newMinutes.toString().padStart(2, '0')}`;
-    } else {
-      updatedForm.timeIn = '';
+    // For Single Day OD and Hour-Based OD: Set Date In same as Date Out
+    if ((odType === 'single' || odType === 'hour') && name === 'dateOut') {
+      updatedForm.dateIn = value;
     }
-  }
 
-  setForm(updatedForm);
-};
+    // For Hour-Based OD: Calculate Time In based on Estimated Time
+    if (odType === 'hour' && (name === 'estimatedTime' || name === 'timeOut') && updatedForm.estimatedTime && updatedForm.timeOut) {
+      const [hours, minutes] = updatedForm.timeOut.split(':').map(Number);
+      const estimatedHours = parseFloat(updatedForm.estimatedTime);
+      if (!isNaN(estimatedHours)) {
+        const totalMinutes = hours * 60 + minutes + estimatedHours * 60;
+        const newHours = Math.floor(totalMinutes / 60) % 24;
+        const newMinutes = totalMinutes % 60;
+        updatedForm.timeIn = `${newHours.toString().padStart(2, '0')}:${newMinutes.toString().padStart(2, '0')}`;
+      } else {
+        updatedForm.timeIn = '';
+      }
+    }
 
- const handleTripTypeChange = (type) => {
-  setTripType(type);
-  const newFormOpenTime = getCurrentTime();
-  setFormOpenTime(newFormOpenTime);
-  const baseForm = {
-    dateOut: getCurrentDate(),
-    timeOut: type === 'single' || type === 'hour' ? newFormOpenTime : '09:00',
-    dateIn: type === 'multiple' ? '' : getCurrentDate(),
-    timeIn: type === 'single' ? '17:30' : '',
-    numberOfDays: '',
-    purpose: '',
-    placeUnitVisit: '',
-    estimatedTime: '',
+    setForm(updatedForm);
   };
-  setForm(baseForm);
-  setNumberOfDaysError('');
-};
-const validateForm = () => {
-  if (tripType === null) return 'Please select trip type';
-  if (!form.dateOut) return 'Date Out is required';
-  if (new Date(form.dateOut) < new Date(getCurrentDate())) {
-    return 'Date Out cannot be in the past';
-  }
-  if (!form.timeOut) return 'Time Out is required';
-  if (tripType === 'multiple' && (!form.numberOfDays || parseInt(form.numberOfDays) <= 1)) {
-    return 'Number of Days must be greater than 1 for multiple days OD';
-  }
-  if (tripType === 'multiple' && form.dateOut && form.dateIn && new Date(form.dateOut) > new Date(form.dateIn)) {
-    return 'Date Out must be before or equal to Date In';
-  }
-  if (tripType === 'hour' && !form.estimatedTime) {
-    return 'Estimated Time is required for hour-based trips';
-  }
-  if (!form.purpose) return 'Purpose is required';
-  if (!form.placeUnitVisit) return 'Place/Unit Visit is required';
-  return null;
-};
 
+  const handleodTypeChange = (type) => {
+    setodType(type);
+    setSubtype(null);
+    const newFormOpenTime = getCurrentTime();
+    setFormOpenTime(newFormOpenTime);
+    const baseForm = {
+      dateOut: getCurrentDate(),
+      timeOut: type === 'single' || type === 'hour' ? newFormOpenTime : '09:00',
+      dateIn: type === 'multiple' ? '' : getCurrentDate(),
+      timeIn: type === 'single' ? '17:30' : '',
+      numberOfDays: '',
+      purpose: '',
+      placeUnitVisit: '',
+      estimatedTime: '',
+    };
+    setForm(baseForm);
+    setNumberOfDaysError('');
+  };
+
+  const handleSubtypeChange = (sub) => {
+    setSubtype(sub);
+  };
+
+  const validateForm = () => {
+    if (odType=== null) return 'Please select trip type';
+    if (odType !== 'hour' && subtype === null) return 'Please select local or outstation';
+    if (!form.dateOut) return 'Date Out is required';
+    if (new Date(form.dateOut) < new Date(getCurrentDate())) {
+      return 'Date Out cannot be in the past';
+    }
+    if (!form.timeOut) return 'Time Out is required';
+    if (odType === 'multiple' && (!form.numberOfDays || parseInt(form.numberOfDays) <= 1)) {
+      return 'Number of Days must be greater than 1 for multiple days OD';
+    }
+    if (odType === 'multiple' && form.dateOut && form.dateIn && new Date(form.dateOut) > new Date(form.dateIn)) {
+      return 'Date Out must be before or equal to Date In';
+    }
+    if (odType === 'hour' && !form.estimatedTime) {
+      return 'Estimated Time is required for hour-based trips';
+    }
+    if (!form.purpose) return 'Purpose is required';
+    if (!form.placeUnitVisit) return 'Place/Unit Visit is required';
+    return null;
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -157,27 +165,29 @@ const validateForm = () => {
         dateOut: form.dateOut,
         timeOut: form.timeOut,
         dateIn: form.dateIn,
-        timeIn: tripType === 'multiple' ? null : form.timeIn,
-        numberOfDays: tripType === 'multiple' ? form.numberOfDays : null,
+        timeIn: odType=== 'multiple' ? null : form.timeIn,
+        numberOfDays: odType === 'multiple' ? form.numberOfDays : null,
         purpose: form.purpose,
         placeUnitVisit: form.placeUnitVisit,
-        estimatedTime: tripType === 'hour' ? form.estimatedTime : null,
+        estimatedTime: odType=== 'hour' ? form.estimatedTime : null,
         user: user.id,
-        tripType, // Include tripType in the submission
+        odType,
+        subtype: odType === 'hour' ? null : subtype,
       };
       await api.post('/od', odData);
       alert('OD request submitted successfully');
       setForm({
         dateOut: getCurrentDate(),
-        timeOut: tripType === 'single' ? '09:00' : getCurrentDate(),
+        timeOut:odType=== 'single' ? '09:00' : getCurrentDate(),
         dateIn: getCurrentDate(),
-        timeIn: tripType === 'single' ? '17:30' : '',
+        timeIn: odType === 'single' ? '17:30' : '',
         numberOfDays: '',
         purpose: '',
         placeUnitVisit: '',
         estimatedTime: '',
       });
-      setTripType(null);
+      setodType(null);
+      setSubtype(null);
     } catch (err) {
       console.error('OD submit error:', err.response?.data || err.message);
       const errorMessage = err.response?.data?.message || 'An error occurred while submitting the OD request';
@@ -250,7 +260,7 @@ const validateForm = () => {
 
   return (
     <ContentLayout title="Apply for ON Duty(OD)">
-      {tripType === null ? (
+      {odType === null ? (
         <div className="flex items-center justify-center min-h-[500px] bg-white">
           <Card className="shadow-2xl border border-gray-100 max-w-2xl w-full rounded-3xl overflow-hidden bg-gradient-to-br from-gray-50 via-white to-gray-50 transition-transform duration-300 hover:scale-[1.02]">
             <CardContent className="p-10 text-center">
@@ -260,22 +270,56 @@ const validateForm = () => {
               </p>
               <div className="flex flex-col sm:flex-row gap-4 justify-center flex-wrap">
                 <Button
-                  onClick={() => handleTripTypeChange('hour')}
+                  onClick={() => handleodTypeChange('hour')}
                   className="w-full sm:w-48 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
                 >
                   🕒 Hour-Based OD
                 </Button>
                 <Button
-                  onClick={() => handleTripTypeChange('single')}
+                  onClick={() => handleodTypeChange('single')}
                   className="w-full sm:w-48 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
                 >
                   🗓️ Single Day OD
                 </Button>
                 <Button
-                  onClick={() => handleTripTypeChange('multiple')}
+                  onClick={() => handleodTypeChange('multiple')}
                   className="w-full sm:w-48 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
                 >
                   📆 Multiple Days OD
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      ) : (odType !== 'hour' && subtype === null) ? (
+        <div className="flex items-center justify-center min-h-[500px] bg-white">
+          <Card className="shadow-2xl border border-gray-100 max-w-2xl w-full rounded-3xl overflow-hidden bg-gradient-to-br from-gray-50 via-white to-gray-50 transition-transform duration-300 hover:scale-[1.02]">
+            <CardContent className="p-10 text-center">
+              <h2 className="text-3xl font-extrabold text-indigo-800 mb-4 tracking-tight">Select Location Type</h2>
+              <p className="text-gray-700 mb-8 text-lg leading-relaxed">
+                Choose if the OD is local or outstation.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-4 justify-center flex-wrap">
+                <Button
+                  onClick={() => handleSubtypeChange('local')}
+                  className="w-full sm:w-48 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
+                >
+                  Local
+                </Button>
+                <Button
+                  onClick={() => handleSubtypeChange('outstation')}
+                  className="w-full sm:w-48 bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold py-3 rounded-xl shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 focus:outline-none focus:ring-4 focus:ring-indigo-300"
+                >
+                  Outstation
+                </Button>
+              </div>
+              <div className="mt-6">
+                <Button
+                  type="button"
+                  onClick={() => setodType(null)}
+                  className="w-40 bg-gray-500 hover:bg-gray-600 text-white"
+                >
+                  Back to OD Type
                 </Button>
               </div>
             </CardContent>
@@ -302,7 +346,7 @@ const validateForm = () => {
             <Card className="shadow-lg border">
               <CardContent className="p-6">
                 <h3 className="text-2xl font-semibold text-green-700 text-center mb-6">
-                  {tripType === 'hour' ? 'Hour-Based OD Form' : tripType === 'single' ? 'Single Day OD Form' : 'Multiple Days OD Form'}
+                  {odType === 'hour' ? 'Hour-Based OD Form' : odType === 'single' ? 'Single Day OD Form' : 'Multiple Days OD Form'} {subtype ? `(${subtype.charAt(0).toUpperCase() + subtype.slice(1)})` : ''}
                 </h3>
                 <form onSubmit={handleSubmit} className="space-y-6">
                   <div className="grid grid-cols-1 gap-6">
@@ -321,26 +365,26 @@ const validateForm = () => {
                           className="w-full"
                         />
                       </div>
-                   {tripType === 'multiple' && (
-  <div>
-    <Label htmlFor="numberOfDays" className="text-blue-800">Number of Days</Label>
-    <Input
-      id="numberOfDays"
-      name="numberOfDays"
-      type="number"
-      min="2"
-      value={form.numberOfDays}
-      onChange={handleChange}
-      placeholder="e.g., 2"
-      required
-      className="w-full"
-    />
-    {numberOfDaysError && (
-      <p className="text-red-600 text-sm mt-1">{numberOfDaysError}</p>
-    )}
-  </div>
-)}
-                      {tripType === 'multiple' && (
+                      {odType === 'multiple' && (
+                        <div>
+                          <Label htmlFor="numberOfDays" className="text-blue-800">Number of Days</Label>
+                          <Input
+                            id="numberOfDays"
+                            name="numberOfDays"
+                            type="number"
+                            min="2"
+                            value={form.numberOfDays}
+                            onChange={handleChange}
+                            placeholder="e.g., 2"
+                            required
+                            className="w-full"
+                          />
+                          {numberOfDaysError && (
+                            <p className="text-red-600 text-sm mt-1">{numberOfDaysError}</p>
+                          )}
+                        </div>
+                      )}
+                      {odType === 'multiple' && (
                         <div>
                           <Label htmlFor="dateIn" className="text-blue-800">Date In</Label>
                           <Input
@@ -355,20 +399,20 @@ const validateForm = () => {
                           />
                         </div>
                       )}
-   <div>
-  <Label htmlFor="timeOut" className="text-blue-800">Time Out</Label>
-  <Input
-    id="timeOut"
-    name="timeOut"
-    type="time"
-    value={form.timeOut}
-    onChange={handleChange}
-    min={form.dateOut === getCurrentDate() && (tripType === 'single' || tripType === 'hour') ? formOpenTime : undefined}
-    required
-    className="w-full"
-  />
-</div>
-                      {tripType === 'hour' && (
+                      <div>
+                        <Label htmlFor="timeOut" className="text-blue-800">Time Out</Label>
+                        <Input
+                          id="timeOut"
+                          name="timeOut"
+                          type="time"
+                          value={form.timeOut}
+                          onChange={handleChange}
+                          min={form.dateOut === getCurrentDate() && (odType === 'single' || odType === 'hour') ? formOpenTime : undefined}
+                          required
+                          className="w-full"
+                        />
+                      </div>
+                      {odType=== 'hour' && (
                         <div>
                           <Label htmlFor="estimatedTime" className="text-blue-800">Estimated Time (Hours)</Label>
                           <Input
@@ -385,7 +429,7 @@ const validateForm = () => {
                           />
                         </div>
                       )}
-                      {(tripType === 'hour' || tripType === 'single' ) && (
+                      {(odType=== 'hour' || odType === 'single') && (
                         <div>
                           <Label htmlFor="timeIn" className="text-blue-800">Time In</Label>
                           <Input
@@ -394,7 +438,7 @@ const validateForm = () => {
                             type="time"
                             value={form.timeIn}
                             onChange={handleChange}
-                            readOnly={tripType === 'hour' && form.estimatedTime !== ''}
+                            readOnly={odType === 'hour' && form.estimatedTime !== ''}
                             className="w-full"
                           />
                         </div>
@@ -402,7 +446,7 @@ const validateForm = () => {
                     </div>
                     {/* Purpose and Place Section */}
                     <div className="space-y-4">
-                       <div>
+                      <div>
                         <Label htmlFor="placeUnitVisit" className="text-blue-800">Place/Unit Visit</Label>
                         <Input
                           id="placeUnitVisit"
@@ -415,7 +459,7 @@ const validateForm = () => {
                           className="w-full"
                         />
                       </div>
-                       <div>
+                      <div>
                         <Label htmlFor="purpose" className="text-blue-800">Purpose</Label>
                         <Textarea
                           id="purpose"
@@ -433,10 +477,10 @@ const validateForm = () => {
                   <div className="flex justify-between mt-6">
                     <Button
                       type="button"
-                      onClick={() => setTripType(null)}
+                      onClick={() => odType !== 'hour' ? setSubtype(null) : setodType(null)}
                       className="w-40 bg-gray-500 hover:bg-gray-600 text-white"
                     >
-                      Back to OD Type
+                      Back
                     </Button>
                     <Button
                       type="submit"

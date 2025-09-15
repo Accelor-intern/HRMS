@@ -11,6 +11,8 @@ import Attendance from '../components/Attendance';
 import ApproveOT from '../components/OTApproval';
 import PunchMissedForm from '../components/PunchMissedForm';
 import PunchMissedList from '../components/PunchMissedList';
+import ApprovalPage from '../components/ApprovalPage';
+import ODApprovals from '../components/ODApprovals';
 
 function Employee() {
   return (
@@ -28,6 +30,8 @@ function Employee() {
           <Route path="approve-ot" element={<ApproveOT />} />
           <Route path="punch-missed" element={<PunchMissedForm />} />
           <Route path="punch-missed-list" element={<PunchMissedList />} />
+          <Route path="approval-page" element={<ApprovalPage />} />
+          <Route path="od-approval-page" element={<ODApprovals />} />
         </Routes>
       </div>
     </div>

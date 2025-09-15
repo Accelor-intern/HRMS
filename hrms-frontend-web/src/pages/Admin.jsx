@@ -12,6 +12,9 @@ import PunchMissedForm from '../components/PunchMissedForm';
 import PunchMissedList from '../components/PunchMissedList';
 import PayrollDownloadForm from '../components/PayrollDownloadForm';
 import GenerateLetters from '../components/GenerateLetters';
+import SetApprovalChain from '../components/SetApprovalChain';
+import ODFlowSetup from '../components/ODFlowSetup';
+import ODApprovals from '../components/ODApprovals';
 
 function Admin() {
   return (
@@ -30,6 +33,9 @@ function Admin() {
           <Route path="approve-punch-missed" element={<PunchMissedList />} />
           <Route path="payroll-download" element={<PayrollDownloadForm />} />
           <Route path="/generate-letters" element={<GenerateLetters />} />
+          <Route path="/set-approval-chain" element={<SetApprovalChain />} />
+          <Route path="/od-flow-setup" element={<ODFlowSetup />} />
+          <Route path="/od-approval-page" element={<ODApprovals />} />
         </Routes>
       </div>
     </div>

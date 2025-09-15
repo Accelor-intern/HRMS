@@ -1,0 +1,502 @@
+import React, { useState, useEffect, useContext, useCallback } from "react";
+import { motion } from "framer-motion";
+import { Card, CardContent } from "../components/ui/card";
+import {
+  Table,
+  TableHeader,
+  TableRow,
+  TableHead,
+  TableBody,
+  TableCell,
+} from "../components/ui/table";
+import { Button } from "../components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../components/ui/dialog";
+import {
+  Select,
+  SelectTrigger,
+  SelectContent,
+  SelectItem,
+  SelectValue,
+} from "../components/ui/select";
+import { Label } from "../components/ui/label";
+import { Input } from "../components/ui/input";
+import { Textarea } from "../components/ui/textarea";
+import { SearchIcon } from "lucide-react";
+import Pagination from "./Pagination";
+import api from "../services/api";
+import ContentLayout from "./ContentLayout";
+import { AuthContext } from "../context/AuthContext";
+import { toast } from "react-toastify";
+
+// Simple Tabs implementation without external dependencies
+const SimpleTabs = ({ children, defaultValue, onValueChange }) => {
+  const [activeTab, setActiveTab] = useState(defaultValue);
+
+  const handleChange = (value) => {
+    setActiveTab(value);
+    if (onValueChange) onValueChange(value);
+  };
+
+  return children({ activeTab, handleChange });
+};
+
+const SimpleTabsList = ({ children, className = "" }) => (
+  <div className={`flex border-b mb-4 ${className}`}>{children}</div>
+);
+
+const SimpleTabsTrigger = ({ value, children, active, onClick, className = "" }) => (
+  <button
+    className={`px-4 py-2 -mb-px text-sm font-medium focus:outline-none ${className} ${
+      active ? "border-b-2 border-blue-500 text-blue-700" : "text-gray-500 hover:text-gray-700"
+    }`}
+    onClick={() => onClick(value)}
+  >
+    {children}
+  </button>
+);
+
+const SimpleTabsContent = ({ value, children, active, className = "" }) => (
+  <div className={`mt-4 ${className}`} style={{ display: active ? "block" : "none" }}>
+    {children}
+  </div>
+);
+
+function ODApprovals() {
+  const { user } = useContext(AuthContext);
+  console.log("AuthContext user:", user); // Debug user object
+  const [odRecords, setOdRecords] = useState([]);
+  const [filters, setFilters] = useState({
+    employeeId: "",
+    fromDate: "",
+    toDate: "",
+  });
+  const [tempFilters, setTempFilters] = useState({
+    employeeId: "",
+    fromDate: "",
+    toDate: "",
+  });
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [selectedOD, setSelectedOD] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [activeTab, setActiveTab] = useState("pending");
+  const [showActionModal, setShowActionModal] = useState(null);
+  console.log("ShowActionModal state:", showActionModal); // Debug modal state
+  const [actionReason, setActionReason] = useState("");
+  const [undoMode, setUndoMode] = useState({});
+
+  const formatDate = (dateString) => {
+    if (!dateString) return "N/A";
+    const date = new Date(dateString);
+    const day = String(date.getDate()).padStart(2, "0");
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const year = date.getFullYear();
+    return `${day}/${month}/${year}`;
+  };
+
+  const fetchODApprovals = useCallback(async () => {
+    console.log("Fetching OD approvals with params:", { activeTab, filters, currentPage, itemsPerPage }); // Debug
+    setLoading(true);
+    setError(null);
+    try {
+      const params = {
+        type: activeTab,
+        employeeId: filters.employeeId,
+        fromDate: filters.fromDate,
+        toDate: filters.toDate,
+        page: currentPage,
+        limit: itemsPerPage,
+      };
+      const res = await api.get("/od/my-approvals", { params });
+      console.log("API response:", res.data); // Debug API response
+      const normalizedRecords = (res.data.odRecords || []).map((od) => ({
+        ...od,
+        status: od.status || {},
+      }));
+      setOdRecords(normalizedRecords);
+      setTotal(res.data.total || 0);
+      if (normalizedRecords.length === 0) {
+        setError("No OD approvals found for the selected filters.");
+      }
+    } catch (err) {
+      console.error("Error fetching OD approvals:", err); // Debug error
+      setError(err.response?.data?.message || "Failed to fetch OD approvals. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, [activeTab, filters, currentPage, itemsPerPage]);
+
+  useEffect(() => {
+    if (user) {
+      fetchODApprovals();
+    } else {
+      console.log("User not available, skipping fetch"); // Debug
+    }
+  }, [user, fetchODApprovals]);
+
+  const handleFilterChange = (name, value) => {
+    setTempFilters((prev) => ({ ...prev, [name]: value }));
+  };
+
+  const applyFilters = () => {
+    setFilters(tempFilters);
+    setCurrentPage(1);
+    fetchODApprovals();
+  };
+
+  const getUserStage = (od) => {
+    console.log("Checking user stage for OD:", od?._id, "user id:", user?.id); // Updated debug to log user?.id
+    if (!od || !od.status || typeof od.status !== "object") {
+      console.log("Invalid OD or status:", od); // Debug
+      return null;
+    }
+    if (!user || !user.id) {
+      console.log("User or user.id is undefined"); // Additional debug for user.id
+      return null;
+    }
+    for (const [level, info] of Object.entries(od.status)) {
+      if (info && info.approverId && info.approverId.toString() === user.id) {
+        console.log("User stage found:", level); // Debug
+        return level;
+      }
+    }
+    console.log("No user stage found"); // Debug
+    return null;
+  };
+
+  const isWithin30Days = (dateOut) => {
+    const thirtyDaysAgo = new Date();
+    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+    return new Date(dateOut) >= thirtyDaysAgo;
+  };
+
+  const handleAction = async (id, action) => {
+    console.log("handleAction triggered with id:", id, "action:", action); // Debug start
+    const od = odRecords.find((record) => record._id === id);
+    if (!od) {
+      console.log("OD not found in records:", id); // Debug
+      toast.error("OD record not found.");
+      return;
+    }
+    const stage = getUserStage(od);
+    if (!stage) {
+      console.log("No valid stage for user:", user?.id); // Updated debug to user?.id
+      toast.error("You are not authorized to act on this OD.");
+      return;
+    }
+
+    if (action === "reject" && !actionReason.trim()) {
+      console.log("Reject action requires reason, none provided"); // Debug
+      toast.error("Reason is required for rejection.");
+      return;
+    }
+
+    const endpoint = `/od/${id}/approve`; // Single endpoint as per backend
+    const status = action === "approve" ? "Approved" : "Rejected";
+
+    try {
+      console.log("Sending PUT request to:", endpoint, "with data:", { status, reason: actionReason || undefined }); // Debug
+      const response = await api.put(endpoint, {
+        status,
+        reason: actionReason || undefined,
+      });
+      console.log("API response received:", response.data); // Debug
+      toast.success(`OD ${status.toLowerCase()} successfully.`);
+      setShowActionModal(null);
+      setActionReason("");
+      await fetchODApprovals();
+    } catch (err) {
+      console.error("API error details:", err.response || err); // Debug full error
+      toast.error(err.response?.data?.message || "Failed to update OD status.");
+    }
+  };
+
+  const handleUndo = async (id) => {
+    console.log("handleUndo triggered with id:", id); // Debug
+    const od = odRecords.find((record) => record._id === id);
+    if (!od) {
+      console.log("OD not found for undo:", id); // Debug
+      toast.error("OD record not found.");
+      return;
+    }
+    const stage = getUserStage(od);
+    if (!stage || !isWithin30Days(od.dateOut)) {
+      console.log("Undo not allowed for stage:", stage, "or date:", od.dateOut); // Debug
+      toast.error("Undo not allowed or outside 30-day window.");
+      return;
+    }
+    setUndoMode((prev) => ({ ...prev, [id]: true }));
+    setShowActionModal({ id, action: "undo" });
+  };
+
+  return (
+    <ContentLayout>
+      <Card className="w-full max-w-7xl mx-auto shadow-lg">
+        <CardContent className="p-6">
+          <h1 className="text-2xl font-bold mb-6">OD Approvals</h1>
+
+          <div className="flex flex-wrap gap-4 mb-6">
+            <div className="flex-1 min-w-[200px]">
+              <Label htmlFor="employeeId">Employee ID</Label>
+              <Input
+                id="employeeId"
+                value={tempFilters.employeeId}
+                onChange={(e) => handleFilterChange("employeeId", e.target.value)}
+                placeholder="Enter Employee ID"
+                className="mt-1"
+              />
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <Label htmlFor="fromDate">From Date</Label>
+              <Input
+                id="fromDate"
+                type="date"
+                value={tempFilters.fromDate}
+                onChange={(e) => handleFilterChange("fromDate", e.target.value)}
+                className="mt-1 w-full"
+              />
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <Label htmlFor="toDate">To Date</Label>
+              <Input
+                id="toDate"
+                type="date"
+                value={tempFilters.toDate}
+                onChange={(e) => handleFilterChange("toDate", e.target.value)}
+                className="mt-1 w-full"
+              />
+            </div>
+            <Button onClick={applyFilters} className="self-end h-10 mt-6">
+              <SearchIcon className="mr-2 h-4 w-4" /> Apply Filters
+            </Button>
+          </div>
+
+          <SimpleTabs defaultValue="pending" onValueChange={setActiveTab}>
+            {({ activeTab, handleChange }) => (
+              <>
+                <SimpleTabsList>
+                  <SimpleTabsTrigger value="pending" active={activeTab === "pending"} onClick={handleChange}>
+                    Pending Approvals
+                  </SimpleTabsTrigger>
+                  <SimpleTabsTrigger value="past" active={activeTab === "past"} onClick={handleChange}>
+                    Past Approvals
+                  </SimpleTabsTrigger>
+                </SimpleTabsList>
+                <SimpleTabsContent value="pending" active={activeTab === "pending"}>
+                  {loading ? (
+                    <p>Loading...</p>
+                  ) : error ? (
+                    <p className="text-red-500">{error}</p>
+                  ) : (
+                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }}>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Employee Name</TableHead>
+                            <TableHead>OD Type</TableHead>
+                            <TableHead>Date Out</TableHead>
+                            <TableHead>Purpose</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {odRecords.map((od) => {
+                            const stage = getUserStage(od);
+                            const currentStatus = od.status[stage]?.status || "Pending";
+                            return (
+                              <TableRow key={od._id}>
+                                <TableCell>{od.name}</TableCell>
+                                <TableCell>{od.odType} {od.subtype ? `(${od.subtype})` : ""}</TableCell>
+                                <TableCell>{formatDate(od.dateOut)}</TableCell>
+                                <TableCell>{od.purpose}</TableCell>
+                                <TableCell>
+                                  <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                    currentStatus === "Pending" ? "bg-yellow-200 text-yellow-800" :
+                                    (currentStatus === "Allowed" || currentStatus === "Approved") ? "bg-green-200 text-green-800" :
+                                    (currentStatus === "Denied" || currentStatus === "Rejected") ? "bg-red-200 text-red-800" : ""
+                                  }`}>
+                                    {currentStatus}
+                                  </span>
+                                </TableCell>
+                                <TableCell>
+                                  <Button variant="outline" size="sm" onClick={() => setSelectedOD(od)} className="mr-2">
+                                    Details
+                                  </Button>
+                                  {currentStatus === "Pending" && (
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+                                        className="mr-2 bg-green-600 text-white"
+                                      >
+                                        Approve
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
+                                        className="bg-red-600 text-white"
+                                      >
+                                        Reject
+                                      </Button>
+                                    </>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </motion.div>
+                  )}
+                </SimpleTabsContent>
+                <SimpleTabsContent value="past" active={activeTab === "past"}>
+                  {loading ? (
+                    <p>Loading...</p>
+                  ) : error ? (
+                    <p className="text-red-500">{error}</p>
+                  ) : (
+                    <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }}>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Employee Name</TableHead>
+                            <TableHead>OD Type</TableHead>
+                            <TableHead>Date Out</TableHead>
+                            <TableHead>Purpose</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {odRecords.map((od) => {
+                            const stage = getUserStage(od);
+                            const currentStatus = od.status[stage]?.status;
+                            return (
+                              <TableRow key={od._id}>
+                                <TableCell>{od.name}</TableCell>
+                                <TableCell>{od.odType} {od.subtype ? `(${od.subtype})` : ""}</TableCell>
+                                <TableCell>{formatDate(od.dateOut)}</TableCell>
+                                <TableCell>{od.purpose}</TableCell>
+                                <TableCell>
+                                  <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                    (currentStatus === "Allowed" || currentStatus === "Approved") ? "bg-green-200 text-green-800" :
+                                    (currentStatus === "Denied" || currentStatus === "Rejected") ? "bg-red-200 text-red-800" :
+                                    currentStatus === "Acknowledged" ? "bg-blue-200 text-blue-800" : ""
+                                  }`}>
+                                    {currentStatus || "N/A"}
+                                  </span>
+                                </TableCell>
+                                <TableCell>
+                                  <Button variant="outline" size="sm" onClick={() => setSelectedOD(od)} className="mr-2">
+                                    Details
+                                  </Button>
+                                  {isWithin30Days(od.dateOut) && (
+                                    <Button
+                                      size="sm"
+                                      onClick={() => handleUndo(od._id)}
+                                      className="bg-gray-600 text-white"
+                                    >
+                                      Undo
+                                    </Button>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            );
+                          })}
+                        </TableBody>
+                      </Table>
+                    </motion.div>
+                  )}
+                </SimpleTabsContent>
+              </>
+            )}
+          </SimpleTabs>
+
+          <Pagination
+            currentPage={currentPage}
+            totalItems={total}
+            itemsPerPage={itemsPerPage}
+            onPageChange={setCurrentPage}
+            onItemsPerPageChange={setItemsPerPage}
+          />
+
+          <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
+            <DialogContent className="max-w-lg p-6">
+              <DialogHeader>
+                <DialogTitle>OD Details</DialogTitle>
+                <DialogDescription>Detailed view of the OD request.</DialogDescription>
+              </DialogHeader>
+              {selectedOD && (
+                <div className="space-y-4">
+                  <p><strong>Name:</strong> {selectedOD.name}</p>
+                  <p><strong>Designation:</strong> {selectedOD.designation}</p>
+                  <p><strong>Department:</strong> {selectedOD.department?.name}</p>
+                  <p><strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}</p>
+                  <p><strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}</p>
+                  <p><strong>Date In:</strong> {formatDate(selectedOD.dateIn)}</p>
+                  <p><strong>Time In:</strong> {selectedOD.timeIn || "N/A"}</p>
+                  <p><strong>Purpose:</strong> {selectedOD.purpose}</p>
+                  <p><strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}</p>
+                  <p><strong>OD Type:</strong> {selectedOD.odType} {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}</p>
+                  <p>
+                    <strong>Status History:</strong>
+                    <ul className="list-disc pl-5 mt-2">
+                      {selectedOD.statusHistory?.map((history, index) => (
+                        <li key={index}>
+                          <strong>{history.stage.toUpperCase()}:</strong> {history.status}
+                          {history.reason && ` (Reason: ${history.reason})`}
+                          {" on "} {formatDate(history.changedAt)} {new Date(history.changedAt).toLocaleTimeString()}
+                        </li>
+                      ))}
+                    </ul>
+                  </p>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={!!showActionModal} onOpenChange={() => { setShowActionModal(null); setActionReason(""); }}>
+            <DialogContent className="max-w-md p-6">
+              <DialogHeader>
+                <DialogTitle>{showActionModal?.action === "approve" ? "Approve OD" : showActionModal?.action === "reject" ? "Reject OD" : "Undo Action"}</DialogTitle>
+                <DialogDescription>
+                  {showActionModal?.action === "approve" || showActionModal?.action === "undo" ? "Provide an optional reason." : "Provide a mandatory reason."}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4">
+                <Label htmlFor="reason">Reason</Label>
+                <Textarea
+                  id="reason"
+                  value={actionReason}
+                  onChange={(e) => setActionReason(e.target.value)}
+                  placeholder="Enter reason"
+                />
+                <div className="flex justify-end gap-2">
+                  <Button variant="outline" onClick={() => { setShowActionModal(null); setActionReason(""); }}>
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={() => handleAction(showActionModal.id, showActionModal.action)}
+                  >
+                    Submit
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
+        </CardContent>
+      </Card>
+    </ContentLayout>
+  );
+}
+
+export default ODApprovals;

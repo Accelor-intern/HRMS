@@ -16,6 +16,9 @@ import PunchMissedList from '../components/PunchMissedList';
 import ShiftManagement from '../components/ShiftManagement';
 import HodMyLeaveList from '../components/HodMyLeaveList';
 import HodOdList from '../components/HodOdList';
+import ApprovalPage from '../components/ApprovalPage';
+import ODApprovals from '../components/ODApprovals';
+
 
 function HOD() {
   return (
@@ -39,6 +42,8 @@ function HOD() {
           <Route path="/shift-management" element={<ShiftManagement />} />
           <Route path="/hod-my-leave-list" element={<HodMyLeaveList />} />
           <Route path="/hod-od-list" element={<HodOdList />} />
+          <Route path="/approval-page" element={<ApprovalPage />} />
+          <Route path="/od-approval-page" element={<ODApprovals />} />
         </Routes>
       </div>
     </div>
