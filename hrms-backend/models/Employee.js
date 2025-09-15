@@ -37,7 +37,7 @@ const employeeSchema = new mongoose.Schema({
   },
   employeeType: { 
     type: String, 
-    enum: ['Intern', 'Confirmed', 'Contractual', 'Probation', 'Apprentice', 'OJT','Notice Period'],
+    enum: ['Intern', 'Confirmed', 'Contractual', 'Probation', 'Apprentice', 'OJT', 'Notice Period'],
     required: function() { return this.status === 'Working'; }
   },
   probationPeriod: { 
@@ -82,50 +82,107 @@ const employeeSchema = new mongoose.Schema({
       required: function() { return this.paymentType === 'Bank Transfer'; } 
     },
   },
-  ctc: { type: Number }, // Removed required: true
-  basic: { type: Number }, // Removed required: true
-  inHand: { type: Number }, // Removed required: true
+  ctc: { type: Number },
+  basic: { type: Number },
+  inHand: { type: Number },
   locked: { type: Boolean, default: true },
   basicInfoLocked: { type: Boolean, default: true },
   positionLocked: { type: Boolean, default: true },
   statutoryLocked: { type: Boolean, default: true },
   documentsLocked: { type: Boolean, default: true },
   paymentLocked: { type: Boolean, default: true },
-  paidLeaves: { type: Number, default: 0 }, // Tracks Casual leaves only
-  medicalLeaves: { type: Number, default: 0 }, // Tracks Medical leaves (7 per year for Confirmed only)
-  maternityClaims: { type: Number, default: 0 }, // Tracks Maternity leave claims (max 2 for Confirmed only)
-  paternityClaims: { type: Number, default: 0 }, // Tracks Paternity leave claims (max 2 for Confirmed only)
-  restrictedHolidays: { type: Number, default: 1 }, // Tracks Restricted Holiday (1 per year)
+  paidLeaves: { type: Number, default: 0 },
+  medicalLeaves: { type: Number, default: 0 },
+  maternityClaims: { type: Number, default: 0 },
+  paternityClaims: { type: Number, default: 0 },
+  restrictedHolidays: { type: Number, default: 0 },
   unpaidLeavesTaken: { type: Number, default: 0 },
-  compensatoryLeaves: { type: Number, default: 0 }, // Tracks total compensatory leave hours
+  compensatoryLeaves: { type: Number, default: 0 },
   compensatoryAvailable: [{
     date: { type: Date, required: true },
-    hours: { type: Number, enum: [4, 8], required: true },
+    hours: { type: Number, enum: [5, 8], required: true },
     status: { type: String, enum: ['Available', 'Claimed'], default: 'Available' }
   }],
-  lastCompensatoryReset: { type: Date }, // Tracks last reset for expiration
-  lastLeaveReset: { type: Date }, // For Casual leaves
-  lastMedicalReset: { type: Date }, // For Medical leaves
-  lastRestrictedHolidayReset: { type: Date }, // For Restricted Holiday
-  canApplyEmergencyLeave: { type: Boolean, default: false }, // Permission for Emergency Leave
-  lastEmergencyLeaveToggle: { type: Date }, // Tracks when canApplyEmergencyLeave was last set to true
-  lastPunchMissedSubmission: { type: Date }, // Tracks last Punch Missed Form submission
-    shift: { 
+  lastCompensatoryReset: { type: Date },
+  lastLeaveReset: { type: Date },
+  lastMedicalReset: { type: Date },
+  lastRestrictedHolidayReset: { type: Date },
+  canApplyEmergencyLeave: { type: Boolean, default: false },
+  lastEmergencyLeaveToggle: { type: Date },
+  lastPunchMissedSubmission: { type: Date },
+  shift: { 
     type: String, 
     enum: ['General (09:00-17:30)', 'Shift A (06:00-14:30)', 'Shift B (14:00-22:30)', 'Shift C (22:00-06:30)', 'Regular', 'C Shift', 'A Shift', 'B Shift', 'General'], 
     default: 'General (09:00-17:30)' 
-  }, // Shift assignment
-  shiftEffectiveFrom: { type: Date, default: Date.now }, // Effective date of shift assignment
-  shiftValidUpto: { type: Date }, // Validity end date of shift assignment
-  attendanceHistory: [{ // New field for attendance history
+  },
+  shiftEffectiveFrom: { type: Date, default: Date.now },
+  shiftValidUpto: { type: Date },
+  attendanceHistory: [{
     date: { type: Date, required: true },
     status: { type: String, enum: ['Present', 'Absent', 'On Leave'], required: true },
     leaveType: { type: String, default: null },
     leaveId: { type: mongoose.Schema.Types.ObjectId, ref: 'Leave', default: null }
+  }],
+  approvalChain: [{
+    level: { type: Number, min: 1, max: 5, required: true },
+    approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
+  }],
+  odApprovalFlows: [{
+    odType: { type: String, enum: ['hour', 'single', 'multiple'], required: true },
+    subtype: { type: String, enum: ['local', 'outstation'] },
+    approvalChain: [{
+      level: { type: Number, min: 1, max: 5, required: true },
+      approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
+    }]
   }]
 }, { timestamps: true });
 
-// Middleware to handle password hashing
+// Middleware to validate approval chain
+employeeSchema.pre('save', async function(next) {
+  if (this.isModified('approvalChain')) {
+    const levels = this.approvalChain.map(c => c.level);
+    if (new Set(levels).size !== levels.length) {
+      return next(new Error('Duplicate levels in approval chain'));
+    }
+    if (levels.some(l => l < 1 || l > 5)) {
+      return next(new Error('Levels must be between 1 and 5'));
+    }
+    // Prevent self-approval
+    if (this.approvalChain.some(c => c.approver.toString() === this._id.toString())) {
+      return next(new Error('Self-approval is not allowed'));
+    }
+  }
+
+  if (this.isModified('odApprovalFlows')) {
+    const flowKeys = this.odApprovalFlows.map(f => `${f.odType}_${f.subtype || 'none'}`);
+    if (new Set(flowKeys).size !== flowKeys.length) {
+      return next(new Error('Duplicate OD flows for the same type/subtype'));
+    }
+
+    for (const flow of this.odApprovalFlows) {
+      if (flow.odType === 'hour' && flow.subtype) {
+        return next(new Error('Hour-based OD should not have a subtype'));
+      }
+      if (flow.odType !== 'hour' && !flow.subtype) {
+        return next(new Error('Single or multiple day OD must have a subtype (local/outstation)'));
+      }
+
+      const levels = flow.approvalChain.map(c => c.level);
+      if (new Set(levels).size !== levels.length) {
+        return next(new Error(`Duplicate levels in OD approval chain for ${flow.odType} ${flow.subtype || ''}`));
+      }
+      if (levels.some(l => l < 1 || l > 5)) {
+        return next(new Error(`Levels must be between 1 and 5 for OD approval chain ${flow.odType} ${flow.subtype || ''}`));
+      }
+      if (flow.approvalChain.some(c => c.approver.toString() === this._id.toString())) {
+        return next(new Error(`Self-approval not allowed in OD approval chain for ${flow.odType} ${flow.subtype || ''}`));
+      }
+    }
+  }
+  next();
+});
+
+// Existing middleware for password hashing
 employeeSchema.pre('save', async function(next) {
   if (this.isModified('password') && this.password) {
     this.password = await bcrypt.hash(this.password, 10);
@@ -133,13 +190,13 @@ employeeSchema.pre('save', async function(next) {
   next();
 });
 
-// Middleware to log shift changes
+// Existing middleware for shift changes
 employeeSchema.pre('save', async function(next) {
   if (this.isModified('shift') && !this.isNew) {
     try {
       await Audit.create({
         action: 'update_shift',
-        user: 'system', // Will be updated in the API to use req.user.id
+        user: 'system',
         details: `Shift changed for employee ${this.employeeId} to ${this.shift} from ${this.shiftEffectiveFrom} to ${this.shiftValidUpto || 'ongoing'}`,
       });
     } catch (auditErr) {
@@ -148,17 +205,14 @@ employeeSchema.pre('save', async function(next) {
   }
   next();
 });
-
-// Middleware to handle leave allocation, reset, over and above leave adjustment, Probation-to-Confirmed transition, and Emergency Leave auto-reset
+  
+// Existing middleware for leave allocation and resets
 employeeSchema.pre('save', async function(next) {
   const today = new Date();
   const currentYear = today.getFullYear();
   const currentMonth = today.getMonth();
-
-  // Normalize today's date to start of day for comparison
   today.setHours(0, 0, 0, 0);
 
-  // Handle Emergency Leave auto-reset
   if (this.canApplyEmergencyLeave && this.lastEmergencyLeaveToggle) {
     const toggleDate = new Date(this.lastEmergencyLeaveToggle);
     toggleDate.setHours(0, 0, 0, 0);
@@ -177,34 +231,25 @@ employeeSchema.pre('save', async function(next) {
     }
   }
 
-  // Handle Probation to Confirmed transition
   if (!this.isNew && this.employeeType === 'Probation' && this.confirmationDate) {
     const confirmationDate = new Date(this.confirmationDate);
-    confirmationDate.setHours(0, 0, 0, 0); // Normalize to start of day
-    today.setHours(0, 0, 0, 0); // Normalize to start of day
+    confirmationDate.setHours(0, 0, 0, 0);
+    today.setHours(0, 0, 0, 0);
     if (today >= confirmationDate) {
       this.employeeType = 'Confirmed';
       this.probationPeriod = null;
       this.confirmationDate = null;
-
-      // Update Paid Leaves
       const joinDate = new Date(this.dateOfJoining);
       const joinMonth = joinDate.getMonth();
       const joinDay = joinDate.getDate();
-      const leavesForYear = joinMonth === 11 ? 0 : 12 - (joinMonth + (joinDay > 15 ? 1 : 0)); // Prorated based on joining month
-      this.paidLeaves = Math.min(this.paidLeaves + leavesForYear, 12); // Add prorated leaves, cap at 12
+      const leavesForYear = joinMonth === 11 ? 0 : 12 - (joinMonth + (joinDay > 15 ? 1 : 0));
+      this.paidLeaves = Math.min(this.paidLeaves + leavesForYear, 12);
       this.lastLeaveReset = new Date(currentYear, currentMonth, 1);
-
-      // Allocate Medical Leaves (prorated)
       const remainingMonths = 12 - currentMonth;
-      this.medicalLeaves = Math.floor((remainingMonths / 12) * 7); // Prorate based on remaining months
+      this.medicalLeaves = Math.floor((remainingMonths / 12) * 7);
       this.lastMedicalReset = new Date(currentYear, 0, 1);
-
-      // Enable Maternity/Paternity Claims
       this.maternityClaims = 0;
       this.paternityClaims = 0;
-
-      // Log the transition in Audit
       try {
         await Audit.create({
           action: 'auto_confirm_employee',
@@ -217,105 +262,46 @@ employeeSchema.pre('save', async function(next) {
     }
   }
 
-  // Initialize reset dates and leaves for new employees
   if (this.isNew) {
     const joinDate = new Date(this.dateOfJoining);
     const joinDay = joinDate.getDate();
     const joinMonth = joinDate.getMonth();
     const joinYear = joinDate.getFullYear();
-
-    // Paid Leaves
     if (this.employeeType === 'Confirmed') {
-      // Confirmed employees get 12 - joinMonth leaves for the year, starting from next month if joined after 15th
-      const leavesForYear = joinMonth === 11 ? 0 : 12 - (joinMonth + 1); // Exclude joining month
-      this.paidLeaves = joinDay > 15 ? 0 : 1; // No leave for joining month if after 15th, else 1
+      const leavesForYear = joinMonth === 11 ? 0 : 12 - (joinMonth + 1);
+      this.paidLeaves = joinDay > 15 ? 0 : 1;
       this.lastLeaveReset = new Date(joinYear, joinDay > 15 ? joinMonth + 1 : joinMonth, 1);
     } else if (['Intern', 'Contractual', 'Probation', 'Apprentice', 'OJT'].includes(this.employeeType)) {
-      // Non-Confirmed employees get 1 leave per month, starting next month if joined after 15th
-      this.paidLeaves = joinDay > 15 ? 0 : 1; // No leave for joining month if after 15th
+      this.paidLeaves = joinDay > 15 ? 0 : 1;
       this.lastLeaveReset = new Date(joinYear, joinDay > 15 ? joinMonth + 1 : joinMonth, 1);
     }
-
-    // Medical Leaves: Only for Confirmed employees
     if (this.employeeType === 'Confirmed') {
       this.medicalLeaves = 7;
       this.lastMedicalReset = new Date(joinYear, 0, 1);
     } else {
-      this.medicalLeaves = 0; // Non-Confirmed employees get no medical leaves
+      this.medicalLeaves = 0;
     }
-
-    // Maternity/Paternity: Only for Confirmed employees
-    if (this.employeeType === 'Confirmed') {
-      this.maternityClaims = 0;
-      this.paternityClaims = 0;
-    } else {
-      this.maternityClaims = 0;
-      this.paternityClaims = 0; // Non-Confirmed employees cannot claim
-    }
-
-    // Restricted Holidays
+    this.maternityClaims = this.employeeType === 'Confirmed' ? 0 : 0;
+    this.paternityClaims = this.employeeType === 'Confirmed' ? 0 : 0;
     this.restrictedHolidays = 1;
     this.lastRestrictedHolidayReset = new Date(joinYear, 0, 1);
-
-    // Compensatory Leaves
     this.compensatoryLeaves = 0;
-    this.lastCompensatoryReset = new Date(joinYear, joinMonth, 1);
-
-    // Unpaid Leaves
-    this.unpaidLeavesTaken = 0;
   }
 
-  // Handle compensatory leave expiration (6 months)
-  const lastCompReset = this.lastCompensatoryReset ? new Date(this.lastCompensatoryReset) : null;
-  if (lastCompReset) {
-    const sixMonthsLater = new Date(lastCompReset);
-    sixMonthsLater.setMonth(lastCompReset.getMonth() + 6);
-    if (today >= sixMonthsLater) {
-      this.compensatoryLeaves = 0; // Reset compensatory leaves after 6 months
-      this.lastCompensatoryReset = new Date(currentYear, currentMonth, 1);
-    }
-  }
-
-  // Handle Paid Leave monthly reset (no yearly carry forward)
-  const lastLeaveReset = this.lastLeaveReset ? new Date(this.lastLeaveReset) : null;
-  if (lastLeaveReset) {
-    const lastResetYear = lastLeaveReset.getFullYear();
-    const lastResetMonth = lastLeaveReset.getMonth();
-
-    // Reset paid leaves at the start of a new year
-    if (lastResetYear < currentYear) {
-      if (this.employeeType === 'Confirmed') {
-        this.paidLeaves = 12; // Reset to 12 for Confirmed employees
-      } else {
-        this.paidLeaves = 1; // Reset to 1 for non-Confirmed employees (January leave)
-      }
-      this.lastLeaveReset = new Date(currentYear, 0, 1);
-    }
-
-    // Add 1 paid leave for the new month within the same year
-    if (lastResetYear === currentYear && lastResetMonth < currentMonth) {
-      this.paidLeaves = Math.min(this.paidLeaves + 1, 12); // Cap at 12 for the year
-      this.lastLeaveReset = new Date(currentYear, currentMonth, 1);
-    }
-  }
-
-  // Handle Medical Leave reset (Confirmed employees only)
   if (this.employeeType === 'Confirmed') {
     const lastMedicalResetYear = this.lastMedicalReset ? new Date(this.lastMedicalReset).getFullYear() : null;
     if (!lastMedicalResetYear || lastMedicalResetYear < currentYear) {
-      this.medicalLeaves = 7; // Reset Medical leaves to 7 for new year
+      this.medicalLeaves = 7;
       this.lastMedicalReset = new Date(currentYear, 0, 1);
     }
   }
 
-  // Handle Restricted Holiday reset
   const lastRestrictedResetYear = this.lastRestrictedHolidayReset ? new Date(this.lastRestrictedHolidayReset).getFullYear() : null;
   if (!lastRestrictedResetYear || lastRestrictedResetYear < currentYear) {
-    this.restrictedHolidays = 1; // Reset Restricted Holiday to 1 for new year
+    this.restrictedHolidays = 1;
     this.lastRestrictedHolidayReset = new Date(currentYear, 0, 1);
   }
 
-  // Handle over and above leaves for resigned employees
   if (this.isModified('status') && this.status === 'Resigned') {
     const joinDate = new Date(this.dateOfJoining);
     const resignDate = new Date(this.dateOfResigning);
@@ -326,27 +312,20 @@ employeeSchema.pre('save', async function(next) {
     const resignMonth = resignDate.getMonth();
     const resignDay = resignDate.getDate();
 
-    // Only process if resignation is in the same year or later than joining
     if (joinYear <= resignYear) {
-      // Calculate entitled leaves based on months worked
       let entitledLeaves = 0;
       if (this.employeeType === 'Confirmed') {
-        // Confirmed: 1 leave per month starting from next month if joined after 15th
         entitledLeaves = joinDay > 15 ? 12 - (joinMonth + 1) : 12 - joinMonth;
       } else {
-        // Non-Confirmed: 1 leave per month starting from next month if joined after 15th
         entitledLeaves = joinDay > 15 ? resignMonth - (joinMonth + 1) + 1 : resignMonth - joinMonth + 1;
       }
-
-      // Adjust for resignation month: must work at least 15 days to earn leave
       if (resignDay < 15) {
-        entitledLeaves = Math.max(0, entitledLeaves - 1); // Remove leave for resignation month
+        entitledLeaves = Math.max(0, entitledLeaves - 1);
       }
 
-      // Calculate approved paid leaves taken in the resignation year
       const leaves = await Leave.find({
         employeeId: this.employeeId,
-        leaveType: 'Casual', // Only consider Casual leaves
+        leaveType: 'Casual',
         'status.hod': 'Approved',
         'status.admin': 'Acknowledged',
         'status.ceo': 'Approved',
@@ -369,10 +348,8 @@ employeeSchema.pre('save', async function(next) {
         }
       }
 
-      // Calculate over and above leaves
       const overAndAboveLeaves = Math.max(0, totalPaidLeavesTaken - entitledLeaves);
       if (overAndAboveLeaves > 0) {
-        // Shift over and above paid leaves to unpaid leaves
         this.paidLeaves = Math.max(0, this.paidLeaves - overAndAboveLeaves);
         this.unpaidLeavesTaken = (this.unpaidLeavesTaken || 0) + overAndAboveLeaves;
       }
@@ -382,13 +359,12 @@ employeeSchema.pre('save', async function(next) {
   next();
 });
 
-// Method to compare passwords
+// Existing methods (unchanged)
 employeeSchema.methods.comparePassword = async function(password) {
   return await bcrypt.compare(password, this.password);
 };
 
-// Method to check consecutive paid leaves
-employeeSchema.methods.checkConsecutivePaidLeaves = async function (newLeaveStart, newLeaveEnd) {
+employeeSchema.methods.checkConsecutivePaidLeaves = async function(newLeaveStart, newLeaveEnd) {
   const normalizeDate = (date) => {
     const d = new Date(date);
     d.setHours(0, 0, 0, 0);
@@ -408,7 +384,7 @@ employeeSchema.methods.checkConsecutivePaidLeaves = async function (newLeaveStar
   const isHoliday = (date) => {
     return (
       holidayList.some((h) => date.getDate() === h.day && date.getMonth() === h.month) ||
-      date.getDay() === 0 // Sunday
+      date.getDay() === 0
     );
   };
 
@@ -424,7 +400,6 @@ employeeSchema.methods.checkConsecutivePaidLeaves = async function (newLeaveStar
     current.setDate(current.getDate() + 1);
   }
 
-  // Adjust for half-day leaves
   const leave = await Leave.findOne({
     employeeId: this.employeeId,
     $or: [
@@ -439,10 +414,9 @@ employeeSchema.methods.checkConsecutivePaidLeaves = async function (newLeaveStar
   }
 
   if (newLeaveDays > 3) {
-    return false; // Exceeds 3 consecutive non-holiday days
+    return false;
   }
 
-  // Check existing approved leaves for overlap
   const leaves = await Leave.find({
     employeeId: this.employeeId,
     leaveType: { $in: ['Casual', 'Medical', 'Maternity', 'Paternity', 'Restricted Holidays', 'Emergency'] },
@@ -484,7 +458,6 @@ employeeSchema.methods.checkConsecutivePaidLeaves = async function (newLeaveStar
   return totalDays <= 3;
 };
 
-// Method to deduct paid leaves (Casual or Emergency)
 employeeSchema.methods.deductPaidLeaves = async function(leaveStart, leaveEnd, leaveType) {
   if (!leaveStart || !leaveEnd) return;
 
@@ -510,14 +483,12 @@ employeeSchema.methods.deductPaidLeaves = async function(leaveStart, leaveEnd, l
   await this.save();
 };
 
-// Method to deduct medical leaves
 employeeSchema.methods.deductMedicalLeaves = async function(leave, days) {
   if (this.employeeType !== 'Confirmed') {
     throw new Error('Medical leaves are only allowed for Confirmed employees');
   }
   this.medicalLeaves = Math.max(0, this.medicalLeaves - days);
 
-  // Update attendance history
   const startDate = new Date(leave.fullDay.from);
   const endDate = new Date(leave.fullDay.to);
   startDate.setHours(0, 0, 0, 0);
@@ -537,13 +508,11 @@ employeeSchema.methods.deductMedicalLeaves = async function(leave, days) {
   await this.save();
 };
 
-// Method to deduct restricted holidays
 employeeSchema.methods.deductRestrictedHolidays = async function() {
   this.restrictedHolidays = Math.max(0, this.restrictedHolidays - 1);
   await this.save();
 };
 
-// Method to add compensatory leave entry
 employeeSchema.methods.addCompensatoryLeave = async function(date, hours) {
   if (![4, 8].includes(hours)) {
     throw new Error('Compensatory leave must be 4 or 8 hours');
@@ -553,7 +522,6 @@ employeeSchema.methods.addCompensatoryLeave = async function(date, hours) {
   await this.save();
 };
 
-// Method to deduct compensatory leaves
 employeeSchema.methods.deductCompensatoryLeaves = async function(entryId) {
   const entry = this.compensatoryAvailable.find(e => e._id.toString() === entryId && e.status === 'Available');
   if (!entry) {
@@ -566,7 +534,6 @@ employeeSchema.methods.deductCompensatoryLeaves = async function(entryId) {
   await this.save();
 };
 
-// Method to record maternity leave claim
 employeeSchema.methods.recordMaternityClaim = async function() {
   if (this.employeeType !== 'Confirmed') {
     throw new Error('Maternity leaves are only allowed for Confirmed employees');
@@ -575,7 +542,6 @@ employeeSchema.methods.recordMaternityClaim = async function() {
   await this.save();
 };
 
-// Method to record paternity leave claim
 employeeSchema.methods.recordPaternityClaim = async function() {
   if (this.employeeType !== 'Confirmed') {
     throw new Error('Paternity leaves are only allowed for Confirmed employees');
@@ -584,7 +550,6 @@ employeeSchema.methods.recordPaternityClaim = async function() {
   await this.save();
 };
 
-// Method to increment unpaid leaves taken
 employeeSchema.methods.incrementUnpaidLeaves = async function(leaveStart, leaveEnd, leaveType) {
   if (!leaveStart || !leaveEnd) return;
 

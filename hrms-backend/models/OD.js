@@ -1,3 +1,4 @@
+// Updated OD.js (model)
 import mongoose from 'mongoose';
 
 const odSchema = new mongoose.Schema({
@@ -12,15 +13,14 @@ const odSchema = new mongoose.Schema({
   timeIn: { type: String },
   purpose: { type: String, required: true },
   placeUnitVisit: { type: String, required: true },
-  initialStatus: { type: String, enum: ['Pending', 'Allowed', 'Denied'], default: 'Pending' },
-  status: {
-    admin: { type: String, enum: ['Pending', 'Allowed', 'Denied', 'N/A'], default: 'Pending' },
-    hod: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'Pending' },
-    ceo: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'N/A' },
-    finalAdmin: { type: String, enum: ['Pending', 'Acknowledged', 'N/A'], default: 'N/A' }
-  },
+  odType: { type: String, enum: ['hour', 'single', 'multiple'], required: true },
+  subtype: { type: String, enum: ['local', 'outstation'] },
+  numberOfDays: { type: Number },
+  estimatedTime: { type: Number },
+  initialStatus: { type: String, enum: ['Pending', 'Allowed', 'Denied','Approved', 'Rejected'], default: 'Pending' },
+  status: { type: Map, of: { status: { type: String, enum: ['Pending', 'Allowed', 'Denied', 'Approved', 'Rejected', 'Acknowledged', 'N/A'] }, approverId: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee' } }, default: {} }, // Updated to Map for dynamic levels
   statusHistory: [{
-    stage: { type: String, enum: ['initial', 'admin', 'hod', 'ceo', 'finalAdmin'], required: true },
+    stage: { type: String, enum: ['initial', 'level1', 'level2', 'level3', 'level4', 'level5', 'finalAdmin'], required: true },
     status: { type: String, enum: ['Pending', 'Allowed', 'Denied', 'Approved', 'Rejected', 'Acknowledged', 'N/A'], required: true },
     reason: { type: String, required: false },
     changedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
