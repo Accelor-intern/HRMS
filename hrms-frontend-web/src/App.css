@@ -1,0 +1,78 @@
+/* #root {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 2rem;
+  text-align: center;
+}
+
+.logo {
+  height: 6em;
+  padding: 1.5em;
+  will-change: filter;
+  transition: filter 300ms;
+}
+.logo:hover {
+  filter: drop-shadow(0 0 2em #646cffaa);
+}
+.logo.react:hover {
+  filter: drop-shadow(0 0 2em #61dafbaa);
+}
+
+@keyframes logo-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  a:nth-of-type(2) .logo {
+    animation: logo-spin infinite 20s linear;
+  }
+}
+
+.card {
+  padding: 2em;
+}
+
+.read-the-docs {
+  color: #888;
+} */
+
+/* Stronger CSS rules with !important */
+.react-calendar__month-view__days__day--weekend {
+  color: inherit !important;
+}
+
+.react-calendar__month-view__days__day--weekend.sun {
+  color: red !important;
+  font-weight: 600;
+}
+
+.bg-red-200 {
+  
+  color: red !important;
+  font-weight: 600;
+}
+
+/* RH date styling */
+.restricted-holiday {
+  color: #7c3aed !important; /* Tailwind's purple-600 */
+  font-weight: 600;
+}
+
+/* Purple background for RH days */
+.rh-day {
+  background-color: #ddd6fe !important;  /* Tailwind's purple-200 */
+  color: #6b21a8 !important;             /* Tailwind's purple-800 */
+  font-weight: 600;
+}
+
+
+
+
+
+
+
