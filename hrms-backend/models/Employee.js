@@ -128,8 +128,8 @@ const employeeSchema = new mongoose.Schema({
     approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
   }],
   odApprovalFlows: [{
-    odType: { type: String, enum: ['hour', 'single', 'multiple'], required: true },
-    subtype: { type: String, enum: ['local', 'outstation'] },
+    odType: { type: String, enum: ['hour', 'single', 'multiple', 'gatepass'], required: true },
+    subtype: { type: String, enum: ['local', 'outstation', null] },
     approvalChain: [{
       level: { type: Number, min: 1, max: 5, required: true },
       approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
@@ -147,7 +147,6 @@ employeeSchema.pre('save', async function(next) {
     if (levels.some(l => l < 1 || l > 5)) {
       return next(new Error('Levels must be between 1 and 5'));
     }
-    // Prevent self-approval
     if (this.approvalChain.some(c => c.approver.toString() === this._id.toString())) {
       return next(new Error('Self-approval is not allowed'));
     }
@@ -160,10 +159,10 @@ employeeSchema.pre('save', async function(next) {
     }
 
     for (const flow of this.odApprovalFlows) {
-      if (flow.odType === 'hour' && flow.subtype) {
-        return next(new Error('Hour-based OD should not have a subtype'));
+      if (['hour', 'gatepass'].includes(flow.odType) && flow.subtype) {
+        return next(new Error(`${flow.odType.charAt(0).toUpperCase() + flow.odType.slice(1)}-based OD should not have a subtype`));
       }
-      if (flow.odType !== 'hour' && !flow.subtype) {
+      if (!['hour', 'gatepass'].includes(flow.odType) && !flow.subtype) {
         return next(new Error('Single or multiple day OD must have a subtype (local/outstation)'));
       }
 
@@ -189,7 +188,6 @@ employeeSchema.pre('save', async function(next) {
   }
   next();
 });
-
 // Existing middleware for shift changes
 employeeSchema.pre('save', async function(next) {
   if (this.isModified('shift') && !this.isNew) {
@@ -529,7 +527,7 @@ employeeSchema.methods.deductCompensatoryLeaves = async function(entryId) {
   }
   entry.status = 'Claimed';
   this.compensatoryLeaves = Math.max(0, this.compensatoryLeaves - entry.hours);
-  const days = entry.hours === 4 ? 0.5 : 1;
+  const days = entry.hours === 4 ? 0.5 : 1;  // Updated for 4 hours = half day
   this.paidLeaves = (this.paidLeaves || 0) + days;
   await this.save();
 };

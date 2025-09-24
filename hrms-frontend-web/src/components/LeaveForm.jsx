@@ -11,6 +11,12 @@ import {
   SelectItem,
   SelectValue,
 } from "../components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "../components/ui/dialog";
 import Calendar from "react-calendar";
 import "react-calendar/dist/Calendar.css";
 import { AuthContext } from "../context/AuthContext";
@@ -24,28 +30,33 @@ import dayjs from "dayjs";
 function LeaveForm() {
   const { user } = useContext(AuthContext);
   const getToday = () => dayjs().startOf("day");
+  const getTomorrow = () => getToday().add(1, "day");
   const getSevenDaysAgo = () => getToday().subtract(7, "day");
-  const getSevenDaysLater = (fromDate) => dayjs(fromDate).add(7, "day");
+  const getSevenDaysLater = (fromDate) => dayjs(fromDate).add(6, "day");
 
- const istOffset = 5.5 * 60 * 60 * 1000;
-const today = new Date();
-const istTime = new Date(today.getTime() + istOffset);
-istTime.setUTCHours(0, 0, 0, 0);
+  const istOffset = 5.5 * 60 * 60 * 1000; // IST is UTC+5:30
+  const today = new Date();
+  const istTime = new Date(today.getTime() + istOffset);
+  istTime.setUTCHours(0, 0, 0, 0); // Set to start of day for consistency
 
-const minDateBase = new Date(istTime); // Base minimum date (tomorrow for non-medical)
-minDateBase.setDate(minDateBase.getDate() + 1);
+  const minDateBase = new Date(istTime);
+  minDateBase.setDate(minDateBase.getDate() + 1);
 
-const minDateMedical = new Date(istTime); // Minimum date for medical (7 days ago)
-minDateMedical.setDate(minDateMedical.getDate() + 1);
+  const minDateMedical = new Date(istTime);
+  minDateMedical.setDate(minDateMedical.getDate() - 7);
 
-const maxDateBase = new Date(istTime);
-maxDateBase.setDate(istTime.getDate() + 60);
+  const maxDateBase = new Date(istTime);
+  maxDateBase.setDate(istTime.getDate() + 60);
 
-// Function to get dynamic minDate based on leaveType
-const getMinDate = (leaveType) => {
-  return leaveType === "Medical" ? minDateMedical.toISOString().split("T")[0] : minDateBase.toISOString().split("T")[0];
-};
+  const getMinDate = (leaveType, isEmergency) => {
+    if (leaveType === "Medical") return getSevenDaysAgo().toISOString().split("T")[0];
+    if (leaveType === "Emergency" || isEmergency) return getToday().toISOString().split("T")[0];
+    return getTomorrow().toISOString().split("T")[0];
+  };
 
+  const [leaveGenre, setLeaveGenre] = useState(null);
+  const [leaveDurationType, setLeaveDurationType] = useState(null); // single or multiple
+  const [isModalOpen, setIsModalOpen] = useState(true);
   const [commonFields, setCommonFields] = useState({
     reason: "",
     chargeGivenTo: "",
@@ -69,7 +80,8 @@ const getMinDate = (leaveType) => {
     {
       leaveType: "",
       isEmergency: false,
-      dates: {
+      genre: "",
+      fullDay: {
         from: "",
         to: "",
         fromDuration: "full",
@@ -88,13 +100,55 @@ const getMinDate = (leaveType) => {
   const [isAfter7AM, setIsAfter7AM] = useState(false);
   const [showRHList, setShowRHList] = useState({});
   const [isFormFilled, setIsFormFilled] = useState(false);
+  const [shift, setShift] = useState("general");
 
   const RH_OPTIONS = [
-    { value: "2025-08-09", label: "Raksha Bandhan — 09/08/2025" },
-    { value: "2025-08-16", label: "Janmashtami — 16/08/2025" },
-    { value: "2025-10-09", label: "Karva Chauth — 09/10/2025" },
-    { value: "2025-12-25", label: "Christmas — 25/12/2025" },
+    { value: "2025-10-08", label: "Karva Chauth — 09/10/2025" },
+    { value: "2025-12-24", label: "Christmas — 25/12/2025" },
   ];
+
+  const shiftConfigs = {
+    general: {
+      half: {
+        forenoon: "9:00 AM - 1:00 PM",
+        afternoon: "1:30 PM - 5:30 PM"
+      },
+      short: {
+        morning: "9:00 AM - 11:00 AM",
+        evening: "3:30 PM - 5:30 PM"
+      }
+    },
+    a: {
+      half: {
+        forenoon: "6:00 AM - 10:00 AM",
+        afternoon: "10:30 AM - 2:30 PM"
+      },
+      short: {
+        morning: "6:00 AM - 8:00 AM",
+        evening: "12:30 PM - 2:30 PM"
+      }
+    },
+    b: {
+      half: {
+        forenoon: "2:00 PM - 6:00 PM",
+        afternoon: "6:30 PM - 10:30 PM"
+      },
+      short: {
+        morning: "2:00 PM - 4:00 PM",
+        evening: "8:30 PM - 10:30 PM"
+      }
+    },
+    c: {
+      half: {
+        forenoon: "10:00 PM - 2:00 AM",
+        afternoon: "2:30 AM - 6:30 AM"
+      },
+      short: {
+        morning: "10:00 PM - 12:00 AM",
+        evening: "4:30 AM - 6:30 AM"
+      }
+    },
+  };
 
   useEffect(() => {
     const fetchEmployeeData = async () => {
@@ -123,12 +177,6 @@ const getMinDate = (leaveType) => {
       try {
         const res = await api.get("/holidays/restricted");
         setRestrictedHolidays(res.data);
-        setLeaveSegments((prev) =>
-          prev.map((segment) => ({
-            ...segment,
-            restrictedHoliday: res.data.length > 0 ? res.data[0].value : "",
-          }))
-        );
       } catch (err) {
         toast.error("Failed to fetch restricted holidays");
       }
@@ -137,13 +185,13 @@ const getMinDate = (leaveType) => {
     const fetchDepartmentEmployees = async () => {
       try {
         const params = {};
-        if (leaveSegments[0].dates.from) {
-          params.startDate = leaveSegments[0].dates.from;
-          params.endDate = leaveSegments[0].dates.to || leaveSegments[0].dates.from;
-          params.fromDuration = leaveSegments[0].dates.fromDuration;
-          params.fromSession = leaveSegments[0].dates.fromDuration === "half" ? leaveSegments[0].dates.fromSession : undefined;
-          params.toDuration = leaveSegments[0].dates.to ? leaveSegments[0].dates.toDuration : undefined;
-          params.toSession = leaveSegments[0].dates.to && leaveSegments[0].dates.toDuration === "half" ? leaveSegments[0].dates.toSession : undefined;
+        if (leaveSegments[0].fullDay.from) {
+          params.startDate = leaveSegments[0].fullDay.from;
+          params.endDate = leaveSegments[0].fullDay.to || leaveSegments[0].fullDay.from;
+          params.fromDuration = leaveSegments[0].fullDay.fromDuration;
+          params.fromSession = leaveSegments[0].fullDay.fromDuration === "half" || leaveSegments[0].fullDay.fromDuration === "short" ? leaveSegments[0].fullDay.fromSession : undefined;
+          params.toDuration = leaveSegments[0].fullDay.to ? leaveSegments[0].fullDay.toDuration : undefined;
+          params.toSession = leaveSegments[0].fullDay.to && (leaveSegments[0].fullDay.toDuration === "half" || leaveSegments[0].fullDay.toDuration === "short") ? leaveSegments[0].fullDay.toSession : undefined;
         }
         const res = await api.get("/employees/department", { params });
         setEmployees(res.data);
@@ -165,15 +213,15 @@ const getMinDate = (leaveType) => {
     fetchRestrictedHolidays();
     fetchDepartmentEmployees();
     checkTimeRestriction();
-  }, []);
+  }, [leaveSegments]);
 
   useEffect(() => {
     const isFilled = leaveSegments.every(
       (segment) =>
         segment.leaveType &&
-        segment.dates.from &&
-        (segment.dates.fromDuration !== "half" || segment.dates.fromSession) &&
-        (!segment.dates.to || (segment.dates.toDuration !== "half" || segment.dates.toSession)) &&
+        segment.fullDay.from &&
+        (segment.fullDay.fromDuration !== "half" && segment.fullDay.fromDuration !== "short" || segment.fullDay.fromSession) &&
+        (!segment.fullDay.to || (segment.fullDay.toDuration !== "half" && segment.fullDay.toDuration === "short" || segment.fullDay.toSession)) &&
         commonFields.reason &&
         commonFields.chargeGivenTo &&
         commonFields.emergencyContact
@@ -181,1469 +229,890 @@ const getMinDate = (leaveType) => {
     setIsFormFilled(isFilled);
   }, [leaveSegments, commonFields]);
 
-const handleSegmentChange = (index, e) => {
-  const { name, value } = e.target;
-  setLeaveSegments((prev) => {
-    const newSegments = [...prev];
-if (name === "leaveType") {
-      newSegments[index] = {
-        ...newSegments[index],
-        [name]: value,
-        dates: {
-          ...newSegments[index].dates,
-          from: value === "Medical" && !newSegments[index].dates.from
-            ? minDateMedical.toISOString().split("T")[0]
-            : newSegments[index].dates.from,
-          to: value === "Medical" && !newSegments[index].dates.to
-            ? getSevenDaysLater(minDateMedical.toISOString().split("T")[0]).toISOString().split("T")[0]
-            : newSegments[index].dates.to,
-        },
-      };
+  const handleGenreChange = (genre) => {
+    setLeaveGenre(genre);
+    let initialDuration = "full";
+    if (genre === "short") initialDuration = "short";
+    if (genre === "half") initialDuration = "half";
+    let initialLeaveType = "";
+    let initialFrom = "";
+    let initialTo = "";
+    if (genre === "medical") {
+      initialLeaveType = "Medical";
+      initialFrom = getSevenDaysAgo().toISOString().split("T")[0];
+      initialTo = getToday().toISOString().split("T")[0];
     }
+    setLeaveSegments([
+      {
+        leaveType: initialLeaveType,
+        isEmergency: false,
+        genre: genre,
+        fullDay: {
+          from: initialFrom,
+          to: initialTo,
+          fromDuration: initialDuration,
+          fromSession: "",
+          toDuration: initialDuration,
+          toSession: "",
+        },
+        compensatoryEntryId: "",
+        restrictedHoliday: "",
+        projectDetails: "",
+        medicalCertificate: null,
+      },
+    ]);
+    setIsModalOpen(false);
+  };
 
-    
-   else if (name === `fromDuration-${index}`) {
-      newSegments[index] = {
-        ...newSegments[index],
-        dates: {
-          ...newSegments[index].dates,
-          fromDuration: value,
-          fromSession: value === "half" ? newSegments[index].dates.fromSession || "forenoon" : "",
-          to: value === "half" ? newSegments[index].dates.from : newSegments[index].dates.to,
-          toDuration: value === "half" ? "half" : newSegments[index].dates.toDuration,
-          toSession: value === "half" ? "forenoon" : newSegments[index].dates.toSession,
-        },
-      };
-    } else if (name === `fromSession-${index}`) {
-      newSegments[index] = {
-        ...newSegments[index],
-        dates: {
-          ...newSegments[index].dates,
-          fromSession: value,
-          to: value === "forenoon" && newSegments[index].dates.fromDuration === "half" ? newSegments[index].dates.from : newSegments[index].dates.to,
-          toDuration: value === "forenoon" && newSegments[index].dates.fromDuration === "half" ? "half" : newSegments[index].dates.toDuration,
-          toSession: value === "forenoon" && newSegments[index].dates.fromDuration === "half" ? "forenoon" : newSegments[index].dates.toSession,
-        },
-      };
-    } else if (name === `toDuration-${index}`) {
-      newSegments[index] = {
-        ...newSegments[index],
-        dates: {
-          ...newSegments[index].dates,
-          toDuration: value,
-          toSession: value === "half" ? "forenoon" : "",
-        },
-      };
-    } else if (name === `toSession-${index}`) {
-      newSegments[index] = {
-        ...newSegments[index],
-        dates: { ...newSegments[index].dates, toSession: value },
-      };
-    } else if (name === `to-${index}`) {
-      const toDate = new Date(value);
-      newSegments[index].dates.to = value;
-      newSegments[index].dates.toDuration = "full";
-      newSegments[index].dates.toSession = "";
-    } else if (name.includes("dates")) {
-      const field = name.split(".")[1];
-      newSegments[index] = {
-        ...newSegments[index],
-        dates: {
-          ...newSegments[index].dates,
-          [field]: value,
-          ...(field === "from" && newSegments[index].leaveType === "Medical" && {
-            to: new Date(new Date(value).getTime() + 6 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-          }),
-          ...(field === "from" && newSegments[index].leaveType === "Maternity" && {
-            to: new Date(new Date(value).getTime() + 89 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-          }),
-          ...(field === "from" && newSegments[index].leaveType === "Paternity" && {
-            to: new Date(new Date(value).getTime() + 6 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]
-          }),
-          ...(field === "from" && newSegments[index].leaveType === "Restricted Holidays" && { to: value }),
-          ...(field === "from" && newSegments[index].dates.fromDuration === "half" && newSegments[index].dates.fromSession === "forenoon" && {
-            to: value
-          }),
-        },
-      };
-    } else if (name === "medicalCertificate") {
-      const file = e.target.files[0];
-      if (file && file.size > 5 * 1024 * 60 * 1024) {
-        toast.error("File size exceeds 5MB limit");
-        e.target.value = null;
-        return prev;
-      }
-      if (file && !["image/jpeg", "image/jpg", "application/pdf"].includes(file.type)) {
-        toast.error("Only JPEG/JPG or PDF files are allowed");
-        e.target.value = null;
-        return prev;
-      }
-      newSegments[index] = { ...newSegments[index], medicalCertificate: file };
-    } else if (name === "isEmergency") {
-      if (index === 0) {
+  const getAvailableLeaveTypes = (genre) => {
+    const types = [];
+    if (genre === "short" || genre === "half") {
+      if (compensatoryEntries.length > 0) types.push("Compensatory");
+    } else if (genre === "full") {
+      if (canApplyEmergencyLeave) types.push("Emergency");
+      if (compensatoryEntries.length > 0) types.push("Compensatory");
+      if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
+    } else if (genre === "multiple") {
+      if (canApplyEmergencyLeave) types.push("Emergency");
+      // types.push("Maternity");
+      // types.push("Paternity");
+      if (compensatoryEntries.length > 0) types.push("Compensatory");
+      if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
+    } else if (genre === "medical") {
+      types.push("Medical");
+    }
+    return types;
+  };
+
+  const handleSegmentChange = (index, e) => {
+    const { name, value } = e.target;
+    setLeaveSegments((prev) => {
+      const newSegments = [...prev];
+      if (name === "leaveType") {
         newSegments[index] = {
           ...newSegments[index],
-          isEmergency: value === "true",
-          dates: {
-            ...newSegments[index].dates,
-            from: value === "true" ? istTime.toISOString().split("T")[0] : "",
-            to: value === "true" ? istTime.toISOString().split("T")[0] : "",
-            fromDuration: "full",
-            fromSession: "",
-            toDuration: "full",
-            toSession: "",
+          [name]: value,
+          fullDay: {
+            ...newSegments[index].fullDay,
+            from: value === "Medical" && !newSegments[index].fullDay.from
+              ? minDateMedical.toISOString().split("T")[0]
+              : newSegments[index].fullDay.from,
+            to: value === "Medical" && !newSegments[index].fullDay.to
+              ? getSevenDaysLater(minDateMedical.toISOString().split("T")[0]).toISOString().split("T")[0]
+              : newSegments[index].fullDay.to,
           },
-          leaveType: value === "true" ? "Emergency" : "",
         };
+      } else if (name.startsWith("fromDuration")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            fromDuration: value,
+            fromSession: value === "half" || value === "short" ? newSegments[index].fullDay.fromSession || "forenoon" : "",
+            to: value === "half" || value === "short" ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
+            toDuration: value === "half" || value === "short" ? value : newSegments[index].fullDay.toDuration,
+            toSession: value === "half" || value === "short" ? "forenoon" : newSegments[index].fullDay.toSession,
+          },
+        };
+      } else if (name.startsWith("fromSession")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            fromSession: value,
+            to: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
+            toDuration: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.fromDuration : newSegments[index].fullDay.toDuration,
+            toSession: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? "forenoon" : newSegments[index].fullDay.toSession,
+          },
+        };
+      } else if (name.startsWith("toDuration")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            toDuration: value,
+            toSession: value === "half" || value === "short" ? "forenoon" : "",
+          },
+        };
+      } else if (name.startsWith("toSession")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: { ...newSegments[index].fullDay, toSession: value },
+        };
+      } else if (name.includes("fullDay")) {
+        const field = name.split(".")[1];
+        let newTo = value;
+        if (field === "to" && (leaveGenre === "multiple" || leaveGenre === "medical")) {
+          const fromDate = dayjs(newSegments[index].fullDay.from);
+          const maxDaysAdd = newSegments[index].leaveType === "Medical" ? 6 : 2;
+          const maxTo = fromDate.add(maxDaysAdd, "day");
+          if (dayjs(value).isAfter(maxTo)) {
+            toast.error(`Maximum ${maxDaysAdd + 1} days allowed.`);
+            newTo = maxTo.toISOString().split("T")[0];
+          }
+        }
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            [field]: field === "to" ? newTo : value,
+            ...(field === "from" && newSegments[index].leaveType === "Medical" && {
+              to: dayjs(value).add(6, "day").toISOString().split("T")[0]
+            }),
+            ...(field === "from" && newSegments[index].leaveType === "Maternity" && {
+              to: dayjs(value).add(89, "day").toISOString().split("T")[0]
+            }),
+            ...(field === "from" && newSegments[index].leaveType === "Paternity" && {
+              to: dayjs(value).add(6, "day").toISOString().split("T")[0]
+            }),
+            ...(field === "from" && newSegments[index].leaveType === "Restricted Holidays" && { to: value }),
+            ...(field === "from" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") && newSegments[index].fullDay.fromSession === "forenoon" && {
+              to: value
+            }),
+          },
+        };
+      } else if (name === "medicalCertificate") {
+        const file = e.target.files[0];
+        if (file && file.size > 5 * 1024 * 1024) {
+          toast.error("File size exceeds 5MB limit");
+          e.target.value = null;
+          return prev;
+        }
+        newSegments[index][name] = file;
+      } else {
+        newSegments[index][name] = value;
       }
-    } else {
-      newSegments[index] = { ...newSegments[index], [name]: value };
-    }
-
-    // Real-time validation and recalculation
-    const error = validateSegment(newSegments[index], index);
-    if (error) {
-      setValidationErrors((prev) => [...prev.filter((e) => !e.includes(`Segment ${index + 1}`)), error]);
-      toast.error(error);
-    } else {
-      setValidationErrors((prev) => prev.filter((e) => !e.includes(`Segment ${index + 1}`)));
-    }
-    return newSegments;
-  });
-};
+      return newSegments;
+    });
+  };
 
   const handleCommonFieldChange = (e) => {
     const { name, value } = e.target;
     setCommonFields((prev) => ({ ...prev, [name]: value }));
-    setValidationErrors([]);
-  };
-
-  const handleCompensatoryEntryChange = (index, value) => {
-    setLeaveSegments((prev) => {
-      const newSegments = [...prev];
-      newSegments[index] = { ...newSegments[index], compensatoryEntryId: value };
-      return newSegments;
-    });
-    setValidationErrors([]);
   };
 
   const handleChargeGivenToChange = (value) => {
     setCommonFields((prev) => ({ ...prev, chargeGivenTo: value }));
-    setValidationErrors([]);
-  };
-
-  const handleRestrictedHolidayChange = (index, value) => {
-    setLeaveSegments((prev) => {
-      const newSegments = [...prev];
-      newSegments[index] = { ...newSegments[index], restrictedHoliday: value };
-      return newSegments;
-    });
-    setValidationErrors([]);
   };
 
   const addLeaveSegment = () => {
-  const totalConsecutiveDays = getTotalConsecutiveDays();
-  if (totalConsecutiveDays >= 3) {
-    toast.error("Cannot exceed 3 consecutive days, including Sundays and Yearly Holidays.");
-    return;
-  }
-
-  // Check for Thu-Fri-Sat and Mon-Tue-Wed combination before adding
-  let allFromDates = leaveSegments.map((seg) => seg.dates.from && new Date(seg.dates.from));
-  let allToDates = leaveSegments.map((seg) => seg.dates.to && new Date(seg.dates.to)).filter(Boolean);
-  if (leaveSegments.some((seg) => !seg.dates.to && seg.dates.from)) {
-    allToDates = allToDates.concat(leaveSegments.map((seg) => seg.dates.from && new Date(seg.dates.from)).filter(Boolean));
-  }
-  const minDate = new Date(Math.min.apply(null, allFromDates.filter(Boolean)));
-  const maxDate = new Date(Math.max.apply(null, allToDates));
-  const daysDiff = Math.floor((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
-
-if (daysDiff >= 3 && hasInvalidWeekdayStretch(minDate, maxDate)) {
-  toast.error("Cannot take leave for 3 consecutive weekdays in Mon–Wed or Thu–Sat block.");
-  return;
-}
-
-
-  setLeaveSegments((prev) => {
-    const lastSegment = prev[prev.length - 1];
-    let nextFromDate = "";
-    if (lastSegment?.dates?.to) {
-      let toDate = new Date(lastSegment.dates.to);
-      toDate.setDate(toDate.getDate() + 1);
-      nextFromDate = toDate.toISOString().split("T")[0];
-    }
-    return [
+    setLeaveSegments((prev) => [
       ...prev,
       {
         leaveType: "",
         isEmergency: false,
-        dates: {
-          from: nextFromDate,
-          to: nextFromDate,
+        genre: leaveGenre,
+        fullDay: {
+          from: "",
+          to: "",
           fromDuration: "full",
           fromSession: "",
           toDuration: "full",
           toSession: "",
         },
         compensatoryEntryId: "",
-        restrictedHoliday: restrictedHolidays.length > 0 ? restrictedHolidays[0].value : "",
+        restrictedHoliday: "",
         projectDetails: "",
         medicalCertificate: null,
       },
-    ];
-  });
-};
+    ]);
+  };
 
   const removeLeaveSegment = (index) => {
     setLeaveSegments((prev) => prev.filter((_, i) => i !== index));
-    setValidationErrors([]);
-  };
-
-  const restrictedHolidayDates = [
-    new Date(2025, 7, 9),
-    new Date(2025, 7, 16),
-    new Date(2025, 9, 9),
-    new Date(2025, 11, 25),
-  ];
-
-  const yearlyHolidayDates = [
-    new Date(2025, 0, 26),
-    new Date(2025, 2, 14),
-    new Date(2025, 7, 15),
-    new Date(2025, 9, 2),
-    new Date(2025, 9, 21),
-    new Date(2025, 9, 22),
-    new Date(2025, 10, 5),
-  ];
-
-  const isHoliday = (date) => {
-    return (
-      yearlyHolidayDates.some((h) => h.toDateString() === date.toDateString()) ||
-      date.getDay() === 0
-    );
-  };
-
-  const isRestrictedHoliday = (date) => {
-    return restrictedHolidayDates.some((rh) => rh.toDateString() === date.toDateString());
-  };
-
-const calculateLeaveDays = (segment) => {
-  if (!segment.dates.from) return 0;
-  const fromDate = new Date(segment.dates.from);
-  const toDate = segment.dates.to ? new Date(segment.dates.to) : fromDate;
-  if (toDate < fromDate) return 0;
-
-  if (segment.leaveType === "Medical" || segment.leaveType === "Maternity" || segment.leaveType === "Paternity") {
-    const days = Math.floor((toDate - fromDate) / (1000 * 60 * 60 * 24)) + 1;
-    return days;
-  }
-
-  let days = 0;
-  let current = new Date(fromDate);
-  while (current <= toDate) {
-    if (!isHoliday(current) || isRestrictedHoliday(current)) {
-      days += 1;
-    }
-    current.setDate(current.getDate() + 1);
-  }
-
-  // Adjust for same-day scenario with duration
-  if (fromDate.toDateString() === toDate.toDateString()) {
-    if (segment.dates.fromDuration === "half" && segment.dates.toDuration === "half") {
-      return segment.dates.fromSession === segment.dates.toSession ? 0.5 : 0.5;
-    }
-    return segment.dates.fromDuration === "half" ? 0.5: 1;
-  }
-
-  // Adjust for half-day durations
-  if (segment.dates.fromDuration === "half") days -= 0.5;
-  if (segment.dates.toDuration === "half" && segment.dates.to) days -= 0.5;
-
-  return days > 0 ? days : 0;
-};
-
-  const getTotalConsecutiveDays = () => {
-    if (leaveSegments.length === 0 || !leaveSegments[0].dates.from) return 0;
-    
-    let minDate = null;
-    let maxDate = null;
-
-    leaveSegments.forEach((segment) => {
-      if (segment.dates.from) {
-        const from = new Date(segment.dates.from);
-        if (!minDate || from < minDate) minDate = from;
-        if (segment.dates.to) {
-          const to = new Date(segment.dates.to);
-          if (!maxDate || to > maxDate) maxDate = to;
-        } else if (!maxDate || from > maxDate) {
-          maxDate = from;
-        }
-      }
-    });
-
-    if (!minDate || !maxDate) return 0;
-
-    const totalDays = Math.floor((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
-    return totalDays;
-  };
-
-  const hasInvalidWeekdayStretch = (startDate, endDate) => {
-  let current = new Date(startDate);
-  let weekdaysInRow = [];
-
-  while (current <= endDate) {
-    const day = current.getDay(); // 0=Sun, 1=Mon, 2=Tue, 3=Wed, 4=Thu, 5=Fri, 6=Sat
-
-    if (day >= 1 && day <= 6) {
-      weekdaysInRow.push(day);
-      if (weekdaysInRow.length >= 3) {
-        const seq = weekdaysInRow.slice(-3).sort().join(",");
-        if (seq === "1,2,3" || seq === "4,5,6") {
-          return true; // Found Mon–Tue–Wed OR Thu–Fri–Sat
-        }
-      }
-    } else {
-      weekdaysInRow = []; // reset on Sunday
-    }
-
-    current.setDate(current.getDate() + 1);
-  }
-
-  return false;
-};
-
-
-
-const validateSegment = (segment, index) => {
-  // if (!segment.leaveType) return "Leave Type is required";
-  // if (!commonFields.reason) return "Reason is required";
-  // if (!commonFields.chargeGivenTo) return "Charge Given To is required";
-  // if (!commonFields.emergencyContact) return "Emergency Contact is required";
-  // if (!segment.dates.from) return "From Date is required";
-  // if (segment.dates.to && new Date(segment.dates.to) < new Date(segment.dates.from))
-  //   return "To Date cannot be earlier than From Date";
-  // if (!["full", "half"].includes(segment.dates.fromDuration))
-  //   return "From Duration must be 'full' or 'half'";
-  // if (segment.dates.fromDuration === "half" && !["forenoon", "afternoon"].includes(segment.dates.fromSession))
-  //   return "From Session must be 'forenoon' or 'afternoon'";
-  // if (segment.dates.to && !["full", "half"].includes(segment.dates.toDuration))
-  //   return "To Duration must be 'full' or 'half'";
-  // if (segment.dates.to && segment.dates.toDuration === "half" && segment.dates.toSession !== "forenoon")
-  //   return "To Session must be 'forenoon' for Half Day To Duration";
-
-  // Collect all segment dates for global validation
-  let allFromDates = [];
-  let allToDates = [];
-  leaveSegments.forEach((seg) => {
-    if (seg.dates.from) allFromDates.push(new Date(seg.dates.from));
-    if (seg.dates.to) allToDates.push(new Date(seg.dates.to));
-    if (!seg.dates.to && seg.dates.from) allToDates.push(new Date(seg.dates.from));
-  });
-  const minDate = new Date(Math.min.apply(null, allFromDates));
-  const maxDate = new Date(Math.max.apply(null, allToDates));
-  const daysDiff = Math.floor((maxDate - minDate) / (1000 * 60 * 60 * 24)) + 1;
-
- if (daysDiff >= 3) {
-  if (hasInvalidWeekdayStretch(minDate, maxDate)) {
-    return "Cannot take leave for 3 consecutive weekdays in Mon–Wed or Thu–Sat block.";
-  }
-}
-
-
-
-  if (segment.leaveType === "Medical") {
-    if (segment.dates.fromDuration === "half") return "Medical leave cannot be applied as a half-day leave";
-    const days = calculateLeaveDays(segment);
-    if (days !== 3 && days !== 4 && days !== 7) return "Medical leave must be exactly 3, 4, or 7 days";
-    if (leaveSegments.some((seg, i) => i !== index && seg.leaveType && seg.leaveType !== "Medical"))
-      return "Medical leave must be applied alone";
-  }
-
-  if (segment.isEmergency) {
-    if (!canApplyEmergencyLeave) return "You are not authorized to apply for Emergency Leave";
-    if (isAfter7AM) return "Emergency Leave applications are only accepted before 7:00 AM IST. Please contact your Head of Department for further assistance.";
-    const leaveDays = calculateLeaveDays(segment);
-    if (leaveDays > 1) return "Emergency leave must be half day or one full day";
-    if (
-      segment.dates.from !== istTime.toISOString().split("T")[0] ||
-      (segment.dates.to && segment.dates.to !== istTime.toISOString().split("T")[0])
-    ) {
-      return "Emergency leave must be for the current date only";
-    }
-  }
-
-  if (segment.leaveType === "Compensatory") {
-    if (!segment.compensatoryEntryId) return "Compensatory leave entry is required";
-    const entry = compensatoryEntries.find((e) => e._id === segment.compensatoryEntryId);
-    if (!entry || entry.status !== "Available") return "Invalid or unavailable compensatory leave entry";
-    const leaveDays = calculateLeaveDays(segment);
-    const hoursNeeded = leaveDays === 0.5 ? 4 : 8;
-    if (entry.hours !== hoursNeeded)
-      return `Selected entry (${entry.hours} hours) does not match leave duration (${leaveDays === 0.5 ? "Half Day (4 hours)" : "Full Day (8 hours)"})`;
-  }
-
-  if (segment.leaveType === "Restricted Holidays") {
-    if (!segment.restrictedHoliday) return "Please select a restricted holiday";
-    const fromDate = new Date(segment.dates.from);
-    const isValidRHDate = restrictedHolidayDates.some(
-      (rh) => rh.toDateString() === fromDate.toDateString()
-    );
-    if (!isValidRHDate) return "Please select a valid Restricted Holiday date";
-    if (
-      leaveSegments.some(
-        (seg, i) => i !== index && seg.leaveType === "Restricted Holidays" && seg.restrictedHoliday
-      )
-    ) {
-      return "Restricted Holiday already selected in another segment";
-    }
-  }
-
-  if (segment.leaveType === "Casual" && !user?.employeeType === "Confirmed") {
-    const leaveDays = calculateLeaveDays(segment);
-    if (leaveDays > 1) return "Non-confirmed employees can only apply for 1 Casual Leave day";
-  }
-
-  if (segment.leaveType === "Medical" && (!user || user.employeeType !== "Confirmed"))
-    return "Medical leave is only available for Confirmed employees";
-
-  if (segment.leaveType === "Maternity" && (!user || user.gender?.trim().toLowerCase() !== "female"))
-    return "Maternity leave is only available for female employees";
-  if (segment.leaveType === "Maternity" && (!user || user.employeeType !== "Confirmed"))
-    return "Maternity leave is only available for Confirmed employees";
-  if (segment.leaveType === "Maternity" && segment.dates.fromDuration === "full") {
-    const days = calculateLeaveDays(segment);
-    if (days !== 90) return "Maternity leave must be exactly 90 days";
-  }
-
-  if (segment.leaveType === "Paternity" && (!user || user.gender?.trim().toLowerCase() !== "male"))
-    return "Paternity leave is only available for male employees";
-  if (segment.leaveType === "Paternity" && (!user || user.employeeType !== "Confirmed"))
-    return "Paternity leave is only available for Confirmed employees";
-  if (segment.leaveType === "Paternity" && segment.dates.fromDuration === "full") {
-    const days = calculateLeaveDays(segment);
-    if (days !== 7) return "Paternity leave must be exactly 7 days";
-  }
-
-  if (segment.leaveType === "Leave Without Pay(LWP)" && leaveBalances.paidLeaves > 0 && user?.employeeType === "Confirmed") {
-    return "Leave Without Pay (LWP) is not allowed when Casual Leave balance is available";
-  }
-
-  if (
-    segment.dates.from === segment.dates.to &&
-    segment.dates.fromDuration === "half" &&
-    segment.dates.toDuration === "half" &&
-    segment.dates.fromSession === segment.dates.toSession
-  ) {
-   // return "Invalid duration combination for same-day leave";
-  }
-
-  return null;
-};
-
-  const getTotalLeaveDays = () => {
-    return leaveSegments.reduce((sum, segment) => sum + calculateLeaveDays(segment), 0);
-  };
-
-  const validateFormData = (segments, commonFields) => {
-    const errors = [];
-    if (!commonFields.reason) errors.push("Reason is required");
-    if (!commonFields.chargeGivenTo) errors.push("Charge Given To is required");
-    if (!commonFields.emergencyContact) errors.push("Emergency Contact is required");
-
-    segments.forEach((segment, index) => {
-      if (!segment.leaveType) errors.push(`Segment ${index + 1}: Leave Type is required`);
-      if (!segment.dates.from) errors.push(`Segment ${index + 1}: From Date is required`);
-      if (segment.dates.fromDuration === "half" && !segment.dates.fromSession)
-        errors.push(`Segment ${index + 1}: From Session is required for half-day`);
-      if (segment.dates.to && segment.dates.toDuration === "half" && !segment.dates.toSession)
-        errors.push(`Segment ${index + 1}: To Session is required for half-day`);
-      if (segment.leaveType === "Compensatory" && !segment.compensatoryEntryId)
-        errors.push(`Segment ${index + 1}: Compensatory Entry is required`);
-      if (segment.leaveType === "Restricted Holidays" && !segment.restrictedHoliday)
-        errors.push(`Segment ${index + 1}: Restricted Holiday is required`);
-    });
-
-    return errors;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (!window.confirm("Are you sure you want to submit the leave application?")) return;
     setSubmitting(true);
     setValidationErrors([]);
 
-    const segmentErrors = leaveSegments.map((segment, index) => validateSegment(segment, index)).filter((error) => error);
-    const formDataErrors = validateFormData(leaveSegments, commonFields);
-    const allErrors = [...segmentErrors, ...formDataErrors];
+    leaveSegments.forEach((segment, index) => {
+      const fromDate = dayjs(segment.fullDay.from);
+      const toDate = dayjs(segment.fullDay.to || segment.fullDay.from);
+      let diff = toDate.diff(fromDate, "day");
+      let maxDiff = 2;
+      if (segment.leaveType === "Medical") {
+        maxDiff = 6;
+      }
+      if (diff > maxDiff) {
+        setValidationErrors((prev) => [...prev, { segmentIndex: index, message: `Maximum ${maxDiff + 1} days allowed, including Sundays.` }]);
+        setSubmitting(false);
+        return;
+      }
+      if (segment.leaveType !== "Medical" && diff === 2) {
+        const startDay = fromDate.day();
+        if (startDay === 1 || startDay === 4) {
+          setValidationErrors((prev) => [...prev, { segmentIndex: index, message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch." }]);
+          setSubmitting(false);
+          return;
+        }
+      }
+    });
 
-    if (allErrors.length > 0) {
-      setValidationErrors(allErrors);
-      toast.error(allErrors[0]);
-      setSubmitting(false);
-      return;
-    }
+    if (validationErrors.length > 0) return;
 
     const formData = new FormData();
-    formData.append("reason", commonFields.reason || "");
-    formData.append("chargeGivenTo", commonFields.chargeGivenTo || "");
-    formData.append("emergencyContact", commonFields.emergencyContact || "");
+
+    const leaveData = {
+      segments: leaveSegments.map(segment => ({
+        ...segment,
+        leaveType: segment.leaveType || "Casual",
+        isEmergency: segment.isEmergency,
+        fullDay: {
+          ...segment.fullDay,
+          to: segment.fullDay.to || "",
+          toDuration: segment.fullDay.toDuration || "",
+          toSession: segment.fullDay.toSession || "",
+        }
+      })),
+      reason: commonFields.reason,
+      chargeGivenTo: commonFields.chargeGivenTo,
+      emergencyContact: commonFields.emergencyContact,
+      genre: leaveGenre,
+    };
+
+    formData.append("leaveData", JSON.stringify(leaveData));
 
     leaveSegments.forEach((segment, index) => {
-      formData.append(`segments[${index}][leaveType]`, segment.leaveType || "");
-      formData.append(`segments[${index}][isEmergency]`, segment.isEmergency ? "true" : "false");
-      formData.append(`segments[${index}][fullDay][from]`, segment.dates.from || "");
-      formData.append(`segments[${index}][fullDay][fromDuration]`, segment.dates.fromDuration || "full");
-      formData.append(`segments[${index}][fullDay][fromSession]`, segment.dates.fromSession || "");
-      if (segment.dates.to) {
-        formData.append(`segments[${index}][fullDay][to]`, segment.dates.to);
-        formData.append(`segments[${index}][fullDay][toDuration]`, segment.dates.toDuration || "full");
-        formData.append(`segments[${index}][fullDay][toSession]`, segment.dates.toSession || "");
-      }
-
-      formData.append(`segments[${index}][compensatoryEntryId]`, segment.compensatoryEntryId || "");
-      formData.append(`segments[${index}][restrictedHoliday]`, segment.restrictedHoliday || "");
-      formData.append(`segments[${index}][projectDetails]`, segment.projectDetails || "");
       if (segment.medicalCertificate) {
-        formData.append(`segments[${index}][medicalCertificate]`, segment.medicalCertificate);
+        formData.append(`medicalCertificate[${index}]`, segment.medicalCertificate);
       }
     });
 
     try {
-      const response = await api.post("/leaves", formData, {
+      const res = await api.post("/leaves", formData, {
         headers: { "Content-Type": "multipart/form-data" },
       });
-      toast.success("Leave request submitted successfully");
-      alert("Leave request submitted successfully");
-      const updatedBalances = await api.get("/dashboard/employee-info");
-      setLeaveBalances({
-        compensatoryAvailable: updatedBalances.data.compensatoryLeaves || 0,
-        paidLeaves: updatedBalances.data.paidLeaves || 0,
-        unpaidLeavesTaken: updatedBalances.data.unpaidLeavesTaken || 0,
-        medicalLeaves: updatedBalances.data.medicalLeaves || 0,
-        restrictedHolidays: updatedBalances.data.restrictedHolidays || 0,
-      });
-      setLeaveSegments([
-        {
-          leaveType: "",
-          isEmergency: false,
-          dates: {
-            from: "",
-            to: "",
-            fromDuration: "full",
-            fromSession: "",
-            toDuration: "full",
-            toSession: "",
-          },
-          compensatoryEntryId: "",
-          restrictedHoliday: restrictedHolidays.length > 0 ? restrictedHolidays[0].value : "",
-          projectDetails: "",
-          medicalCertificate: null,
+      toast.success("Leave applied successfully");
+      setLeaveGenre(null);
+      setLeaveDurationType(null);
+      setLeaveSegments([{
+        leaveType: "",
+        isEmergency: false,
+        genre: "",
+        fullDay: {
+          from: "",
+          to: "",
+          fromDuration: "full",
+          fromSession: "",
+          toDuration: "full",
+          toSession: "",
         },
-      ]);
-      setCommonFields({ reason: "", chargeGivenTo: "", emergencyContact: "" });
-      setIsFormFilled(false);
-    } catch (error) {
-      const errorMessage = error.response?.data?.message || "Failed to submit leave request";
-      const segmentErrors = error.response?.data?.errors || [];
-      if (segmentErrors.length > 0) {
-        const detailedErrors = segmentErrors.map((err) => `Segment ${err.segmentIndex + 1}: ${err.message}`);
-        setValidationErrors(detailedErrors);
-        toast.error(detailedErrors.join("; "));
+        compensatoryEntryId: "",
+        restrictedHoliday: "",
+        projectDetails: "",
+        medicalCertificate: null,
+      }]);
+      setCommonFields({
+        reason: "",
+        chargeGivenTo: "",
+        emergencyContact: "",
+      });
+      setIsModalOpen(true);
+    } catch (err) {
+      if (err.response?.data?.message) {
+        toast.error(err.response.data.message);
+      } else if (err.response?.data?.errors) {
+        setValidationErrors(err.response.data.errors);
+        toast.error("Please fix the validation errors");
       } else {
-        setValidationErrors([errorMessage]);
-        toast.error(errorMessage);
+        toast.error("Failed to submit leave application");
       }
-      console.error("Submission error:", error.response?.data);
     } finally {
       setSubmitting(false);
     }
   };
 
-  const getMinDateForSegment = (index) => {
-    if (index === 0) {
-      return new Date(leaveSegments[index].leaveType === "Medical" ? minDateMedical : istTime);
-    }
-    const lastSegment = leaveSegments[index - 1];
-    if (lastSegment?.dates?.to) {
-      let minDateSeg = new Date(lastSegment.dates.to);
-      minDateSeg.setDate(minDateSeg.getDate() + 1);
-      return minDateSeg;
-    }
-    return new Date(istTime);
-  };
-
-const getMaxDateForToDate = (index) => {
-  const segment = leaveSegments[index];
-  if (!segment.dates.from) return maxDateBase;
-  const fromDate = new Date(segment.dates.from);
-
-  // Special cases for Medical, Maternity, and Paternity leaves
-  if (segment.leaveType === "Medical") {
-    let maxLimit = new Date(fromDate);
-    maxLimit.setDate(fromDate.getDate() + 6);
-    return maxLimit > maxDateBase ? maxDateBase : maxLimit;
-  } else if (segment.leaveType === "Maternity") {
-    let maxLimit = new Date(fromDate);
-    maxLimit.setDate(fromDate.getDate() + 89);
-    return maxLimit > maxDateBase ? maxDateBase : maxLimit;
-  } else if (segment.leaveType === "Paternity") {
-    let maxLimit = new Date(fromDate);
-    maxLimit.setDate(fromDate.getDate() + 6);
-    return maxLimit > maxDateBase ? maxDateBase : maxLimit;
-  }
-
-  // Find the earliest From Date across all segments
-  let earliestFromDate = fromDate;
-  leaveSegments.forEach((seg, i) => {
-    if (seg.dates.from && i !== index) {
-      const segFromDate = new Date(seg.dates.from);
-      if (segFromDate < earliestFromDate) {
-        earliestFromDate = segFromDate;
+  const calculateCalendarBalance = () => {
+    let currentBalance = { ...leaveBalances };
+    leaveSegments.forEach((segment) => {
+      if (segment.leaveType && segment.fullDay.from) {
+        const totalDaysCount = segment.fullDay.to 
+          ? dayjs(segment.fullDay.to).diff(dayjs(segment.fullDay.from), 'day') + 1
+          : 1;
+        switch (segment.leaveType) {
+          case "Casual":
+            currentBalance.paidLeaves -= totalDaysCount;
+            break;
+          case "Compensatory":
+            currentBalance.compensatoryAvailable -= totalDaysCount;
+            break;
+          case "Medical":
+            currentBalance.medicalLeaves -= totalDaysCount;
+            break;
+          case "Restricted Holidays":
+            currentBalance.restrictedHolidays -= 1;
+            break;
+          default:
+            break;
+        }
       }
-    }
-  });
-
-  // Calculate the maximum To Date to ensure total consecutive days do not exceed 3
-  let maxLimit = new Date(fromDate);
-  let totalConsecutiveDays = getTotalConsecutiveDays();
-  let remainingDays = 3 - totalConsecutiveDays + (segment.dates.fromDuration === "half" ? 0.5 : 1);
-
-  // If the segment's From Date is after the earliest, adjust remaining days
-  const daysFromEarliest = Math.floor((fromDate - earliestFromDate) / (1000 * 60 * 60 * 24));
-  remainingDays = Math.max(0, 3 - daysFromEarliest - (segment.dates.fromDuration === "half" ? 0.5 : 1));
-
-  // Adjust for afternoon start to extend to the third day's forenoon
-  if (segment.dates.fromDuration === "half" && segment.dates.fromSession === "afternoon") {
-    remainingDays += 1; // Extend by one day to account for afternoon start
-  }
-
-  maxLimit.setDate(fromDate.getDate() + Math.floor(remainingDays));
-  return maxLimit > maxDateBase ? maxDateBase : maxLimit;
-};
-
-
-  const isLastDayFullDisabled = (index) => {
-    const segment = leaveSegments[index];
-    if (!segment.dates.from || !segment.dates.to || segment.leaveType === "Medical" || segment.leaveType === "Maternity" || segment.leaveType === "Paternity") return false;
-    const totalConsecutiveDays = getTotalConsecutiveDays();
-    const fromDate = new Date(segment.dates.from);
-    const toDate = new Date(segment.dates.to);
-    
-    return (
-      segment.dates.fromDuration === "half" &&
-      segment.dates.fromSession === "afternoon" &&
-      totalConsecutiveDays >= 3 &&
-      toDate.toDateString() === getMaxDateForToDate(index).toDateString()
-    );
-  };
-
-  const tileClassName = ({ date, view }) => {
-    if (view === "month") {
-      const classes = [];
-      if (isHoliday(date)) classes.push("bg-red-200");
-      if (date.getDay() === 0) classes.push("sun");
-      if (isRestrictedHoliday(date)) classes.push("bg-purple-200");
-      return classes.join(" ");
-    }
-    return "";
-  };
-
-  const tileDisabled = ({ date, view }) => {
-    if (view === "month") {
-      const minDateForSegment = getMinDateForSegment(0);
-      const maxDateForSegment = maxDateBase;
-      return date < minDateForSegment || date > maxDateForSegment;
-    }
-    return false;
-  };
-
-  const formatDate = (isoDate) => {
-    if (!isoDate) return "Not selected";
-    const [year, month, day] = isoDate.split("-");
-    return `${day}-${month}-${year}`;
-  };
-
-  const getTotalCasualLeaveDays = () => {
-    return leaveSegments
-      .filter((segment) => segment.leaveType === "Casual")
-      .reduce((sum, segment) => sum + calculateLeaveDays(segment), 0);
+    });
+    return currentBalance;
   };
 
   const getLeaveDuration = () => {
-    let minDate = null;
-    let maxDate = null;
-    let totalDays = 0;
+    if (leaveSegments.length === 0 || !leaveSegments[0].fullDay.from) {
+      return { from: "", to: "", totalDuration: 0 };
+    }
+
+    let totalDuration = 0;
+    let from = leaveSegments[0].fullDay.from;
+    let to = leaveSegments[0].fullDay.to || from;
 
     leaveSegments.forEach((segment) => {
-      if (segment.dates.from) {
-        const fromDate = new Date(segment.dates.from);
-        if (!minDate || fromDate < minDate) minDate = fromDate;
-        if (segment.dates.to) {
-          const toDate = new Date(segment.dates.to);
-          if (!maxDate || toDate > maxDate) maxDate = toDate;
-        } else if (!maxDate || fromDate > maxDate) {
-          maxDate = fromDate;
-        }
-        if (segment.dates.from) {
-          const from = new Date(segment.dates.from);
-          const to = segment.dates.to ? new Date(segment.dates.to) : from;
-          const rawDiff = Math.round((to - from) / (1000 * 60 * 60 * 24)) + 1;
-
-          let adjustment = 0;
-          if (segment.dates.fromDuration === "half") adjustment -= 0.5;
-          if (segment.dates.toDuration === "half" && segment.dates.to) adjustment -= 0.5;
-
-          totalDays += rawDiff + adjustment;
+      if (segment.fullDay.from) {
+        const start = dayjs(segment.fullDay.from);
+        const end = segment.fullDay.to ? dayjs(segment.fullDay.to) : start;
+        const days = end.diff(start, 'day') + 1;
+        
+        if (leaveGenre === "short") {
+          totalDuration += 4;
+        } else if (leaveGenre === "half") {
+          totalDuration += 0.5;
+        } else {
+          totalDuration += days;
         }
       }
     });
 
-    return {
-      from: minDate ? formatDate(minDate.toISOString().split("T")[0]) : "Not selected",
-      to: maxDate ? formatDate(maxDate.toISOString().split("T")[0]) : "Not selected",
-      totalDays,
-    };
+    return { from, to, totalDuration };
   };
 
-  const isLWPTaken = () => {
-    return leaveSegments.some((segment) => segment.leaveType === "Leave Without Pay(LWP)");
+  const getSummaryHeaders = () => {
+    return ["Segment", "Type", "Date", "Duration"];
   };
 
-const getLeaveTypes = (index) => {
-  const isConfirmed = user?.employeeType === "Confirmed";
-  const gender = user?.gender?.trim().toLowerCase();
-  const hasMedicalLeave = leaveSegments.some((seg) => seg.leaveType === "Medical");
-  const hasNonMedicalLeave = leaveSegments.some(
-    (seg) => seg.leaveType && seg.leaveType !== "Medical"
-  );
-  const rhTaken = leaveSegments.some(
-    (seg, i) => i !== index && seg.leaveType === "Restricted Holidays" && seg.restrictedHoliday
-  );
-  const rhAvailed = initialLeaveBalances?.restrictedHolidays === 0 && leaveBalances.restrictedHolidays === 0;
-  const hasCLSelected = leaveSegments.some(
-    (seg, i) => i !== index && seg.leaveType === "Casual"
-  );
-
-  // Base types array, excluding LWP if CL balance > 0 for confirmed employees
-  let baseTypes = [
-    { value: "Casual", label: "Casual" },
-    { value: "Compensatory", label: "Compensatory" },
-  ];
-  if (!(isConfirmed && leaveBalances.paidLeaves > 0)) {
-    baseTypes.push({ value: "Leave Without Pay(LWP)", label: "Leave Without Pay (LWP)" });
-  }
-
-if (isConfirmed) {
-  if (gender === "female" && user?.maritalStatus === "married") {
-    if (!hasNonMedicalLeave) {
-      baseTypes.push({ value: "Medical", label: "Medical" });
-    }
-    if (!rhTaken && !rhAvailed) {
-      baseTypes.push({ value: "Restricted Holidays", label: "Restricted Holidays" });
-    }
-    baseTypes.push({ value: "Maternity", label: "Maternity" });
-  } else if (gender === "male" && user?.maritalStatus === "married") {
-    if (!hasNonMedicalLeave) {
-      baseTypes.push({ value: "Medical", label: "Medical" });
-    }
-    if (!rhTaken && !rhAvailed) {
-      baseTypes.push({ value: "Restricted Holidays", label: "Restricted Holidays" });
-    }
-    baseTypes.push({ value: "Paternity", label: "Paternity" });
-  } else {
-    if (!hasNonMedicalLeave) {
-      baseTypes.push({ value: "Medical", label: "Medical" });
-    }
-    if (!rhTaken && !rhAvailed) {
-      baseTypes.push({ value: "Restricted Holidays", label: "Restricted Holidays" });
-    }
-  }
-}
-
-  const clAlreadyTaken = leaveSegments.some(
-    (seg, i) => i < index && seg.leaveType === "Casual"
-  );
-
-  return baseTypes.map((type) => {
-    const isNonConfirmed = !isConfirmed;
-    const clBalance = leaveBalances.paidLeaves;
-    const totalCLDays = getTotalCasualLeaveDays();
-
-    let disableCL = false;
-    let disableLWP = false;
-
-    if (isNonConfirmed) {
-      if (type.value === "Leave Without Pay(LWP)" && clBalance === 1) {
-        disableLWP = true;
-      }
-      if (type.value === "Casual" && hasCLSelected) {
-        disableCL = true;
-      }
-      if (type.value === "Casual" && totalCLDays >= 1) {
-        disableCL = true;
-      }
-    }
-
-    if (index > 0) {
-      const prevSegment = leaveSegments[index - 1];
-      const prevToDate = prevSegment.dates.to ? new Date(prevSegment.dates.to) : new Date(prevSegment.dates.from);
-      const nextDay = new Date(prevToDate);
-      nextDay.setDate(nextDay.getDate() + 1);
-
-      const isAfterYH = yearlyHolidayDates.some((yh) => yh.toDateString() === prevToDate.toDateString()) &&
-                        !isHoliday(nextDay) && !isRestrictedHoliday(nextDay);
-
-      if (isAfterYH) {
-        if (type.value === "Casual" && clBalance > 0) {
-          disableCL = false;
-        } else if (type.value === "Leave Without Pay(LWP)" && clBalance === 0) {
-          disableLWP = false;
-        } else if (type.value === "Casual" && clBalance === 0) {
-          disableCL = true;
-        }
-      } else if (type.value === "Casual" && leaveSegments[0].leaveType === "Casual") {
-        disableCL = true;
-      }
-    }
-
-    return {
-      ...type,
-      disabled: clAlreadyTaken
-        ? (
-            type.value === "Casual" ||
-            (type.value === "Compensatory" && leaveBalances.compensatoryAvailable === 0)
-          )
-        : (
-            (type.value === "Compensatory" && leaveBalances.compensatoryAvailable === 0) ||
-            (type.value === "Medical" && leaveBalances.medicalLeaves === 0) ||
-            (type.value === "Restricted Holidays" && (leaveBalances.restrictedHolidays === 0 || rhTaken || rhAvailed)) ||
-            (type.value === "Maternity" && leaveBalances.paidLeaves === 0) ||
-            (type.value === "Paternity" && leaveBalances.paidLeaves === 0) ||
-            (type.value === "Medical" && hasNonMedicalLeave) ||
-            (type.value === "Casual" && disableCL) ||
-            (type.value === "Leave Without Pay(LWP)" && disableLWP)
-          )
-    };
-  });
-};
-  const getLeaveBalanceDisplay = () => {
-    const isConfirmed = user?.employeeType === "Confirmed";
-    const clTotal = isConfirmed ? 12 : 1;
-    const balanceCL = initialLeaveBalances?.paidLeaves || leaveBalances.paidLeaves;
-    const availedCL = clTotal - balanceCL;
-    const balances = [
-      {
-        type: "Casual Leave (CL)",
-        availed: availedCL,
-        balance: balanceCL,
-        total: clTotal,
-      },
-      {
-        type: "Compensatory",
-        availed: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
-        balance: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
-        total: (initialLeaveBalances?.compensatoryAvailable || leaveBalances.compensatoryAvailable) / 8,
-      },
-      {
-        type: "Leave Without Pay (LWP)",
-        availed: initialLeaveBalances?.unpaidLeavesTaken || leaveBalances.unpaidLeavesTaken,
-        balance: "N/A",
-        total: "N/A",
-      },
-    ];
-    if (isConfirmed) {
-      balances.push(
-        {
-          type: "Medical Leave",
-          balance: initialLeaveBalances?.medicalLeaves || leaveBalances.medicalLeaves,
-          availed: 7 - (initialLeaveBalances?.medicalLeaves || leaveBalances.medicalLeaves),
-          total: 7,
-        },
-        {
-          type: "Restricted Holidays",
-          balance: initialLeaveBalances?.restrictedHolidays || leaveBalances.restrictedHolidays,
-          availed: 1 - (initialLeaveBalances?.restrictedHolidays || leaveBalances.restrictedHolidays),
-          total: 1,
-        }
-      );
-    }
-    return balances;
+  const getSummaryData = (segment, index) => {
+    return [index + 1, segment.leaveType, segment.fullDay.from, segment.fullDay.fromDuration];
   };
 
-  const isToDateDisabled = (segment) => {
-    if (!segment || !segment.dates) return false;
-    const { fromDuration, fromSession, from, to } = segment.dates;
-    return (
-      (fromDuration === "half" && fromSession === "forenoon" && from === to) ||
-      segment.isEmergency ||
-      //segment.leaveType === "Medical" ||
-      segment.leaveType === "Maternity" ||
-      segment.leaveType === "Paternity" ||
-      segment.leaveType === "Restricted Holidays"
-    );
+  const tileDisabled = ({ date }) => {
+    return false;
   };
 
-  const isAddLeaveDisabled = () => {
-    const lastSegment = leaveSegments[leaveSegments.length - 1];
-    const fields = lastSegment?.dates || {};
+  const tileClassName = ({ date }) => {
+    return "";
+  };
 
-    const isFromDateForenoonHalfDay =
-      fields.fromDuration === "half" && fields.fromSession === "forenoon";
-
-    const isIncomplete =
-      !lastSegment.leaveType ||
-      !fields.from ||
-      (fields.fromDuration === "half" && !fields.fromSession) ||
-      (fields.to && fields.toDuration === "half" && !fields.toSession);
-
-    const isLogicalBlock =
-      getTotalConsecutiveDays() >= 3 && 
-      lastSegment.leaveType !== "Medical" &&
-      lastSegment.leaveType !== "Maternity" &&
-      lastSegment.leaveType !== "Paternity";
-
-    const isToDateForenoonHalfDay =
-      fields.to &&
-      fields.toDuration === "half" &&
-      fields.toSession === "forenoon";
-
-    return (
-      isIncomplete ||
-      isLogicalBlock ||
-      isToDateForenoonHalfDay ||
-      isFromDateForenoonHalfDay ||
-      lastSegment.leaveType === "Medical" ||
-      lastSegment.leaveType === "Maternity" ||
-      lastSegment.leaveType === "Paternity"
-    );
+  const getMaxToDate = (from, leaveType) => {
+    if (!from) return '';
+    let daysToAdd = 2;
+    if (leaveType === "Medical") daysToAdd = 6;
+    if (leaveType === "Maternity") daysToAdd = 89;
+    if (leaveType === "Paternity") daysToAdd = 6;
+    return dayjs(from).add(daysToAdd, "day").toISOString().split("T")[0];
   };
 
   return (
-    <ContentLayout title="Apply for Leave">
-      <div className="flex flex-col gap-6 px-4 sm:px-6 lg:px-8">
-        {validationErrors.length > 0 && (
-          <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
-            <ul className="list-disc pl-5">
-              {validationErrors.map((error, idx) => (
-                <li key={idx}>{error}</li>
-              ))}
-            </ul>
-          </div>
-        )}
-        {isAfter7AM && canApplyEmergencyLeave && (
-          <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-6">
-            <p>
-              Unplanned Leave applications are only accepted before 7:00 AM IST. Please contact your Head of Department for further assistance.
-            </p>
-          </div>
-        )}
-        <div className="flex flex-col lg:flex-row gap-6">
-          <div className="w-full lg:w-1/4 mb-6">
-            <h3 className="text-lg font-semibold mb-4 text-red-700">Leave Balances</h3>
-            <div className="grid grid-cols-1 gap-4">
-              {getLeaveBalanceDisplay().map((balance, index) => (
-                <div
-                  key={index}
-                  className="bg-white border rounded-lg p-4 shadow-sm hover:shadow-md transition-shadow duration-200 cursor-pointer"
-                >
-                  <h5 className="text-sm font-semibold text-blue-800 mb-2">{balance.type}</h5>
-                  <div className="text-sm text-gray-700 space-y-1">
-                    <span>Availed: {balance.availed}</span>
-                    <br />
-                    <span>Balance: {balance.type === "Leave Without Pay (LWP)" ? "N/A" : balance.balance}</span>
-                    <br />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="w-full lg:w-2/4">
-            <Card className="shadow-lg border">
-              <CardContent className="p-6">
-                <form onSubmit={handleSubmit} className="space-y-6">
-                  {leaveSegments.map((segment, index) => (
-                    <div key={index} className="border-b pb-6 mb-6">
-                      {index === 0 && (
-                        <h3 className="text-2xl font-semibold mb-4 text-green-700 text-center">
-                          Leave Form
-                        </h3>
-                      )}
-                      <div className="grid grid-cols-1 gap-6">
-                        {canApplyEmergencyLeave && index === 0 && (
-                          <div>
-                            <Label className="text-blue-800">Leave Category</Label>
-                            <Select
-                              onValueChange={(value) =>
-                                handleSegmentChange(index, { target: { name: "isEmergency", value } })
-                              }
-                              value={segment.isEmergency.toString()}
-                              disabled={isAfter7AM}
-                            >
-                              <SelectTrigger>
-                                <SelectValue placeholder="Select leave category" />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="true">Unplanned Leave</SelectItem>
-                                <SelectItem value="false">Regular Leave</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
-                        )}
-                        <div>
-                          <Label htmlFor={`leaveType-${index}`} className="text-blue-800">Leave Type</Label>
-                          <Select
-                            onValueChange={(value) =>
-                              handleSegmentChange(index, { target: { name: "leaveType", value } })
-                            }
-                            value={segment.leaveType}
-                            disabled={segment.isEmergency}
-                          >
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select leave type" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {getLeaveTypes(index).map((type) => (
-                                <SelectItem key={type.value} value={type.value} disabled={type.disabled}>
-                                  {type.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        {segment.leaveType === "Restricted Holidays" && (
-                          <div className="mt-2">
-                            <button
-                              type="button"
-                              onClick={() => setShowRHList((prev) => ({ ...prev, [index]: !prev[index] }))}
-                              className="border border-gray-300 px-2 py-2 rounded w-full text-left hover:bg-blue-50 transition"
-                            >
-                              RH Reference
-                              {segment.restrictedHoliday
-                                ? RH_OPTIONS.find((rh) => rh.value === segment.restrictedHoliday)?.label
-                                : "Select RH Holiday"}
-                            </button>
-                            {showRHList?.[index] && (
-                              <ol className="mt-2 pl-5 list-decimal text-sm text-gray-800 space-y-1">
-                                {RH_OPTIONS.filter(
-                                  (rh) =>
-                                    !leaveSegments.some(
-                                      (seg, i) =>
-                                        i !== index &&
-                                        seg.leaveType === "Restricted Holidays" &&
-                                        seg.restrictedHoliday === rh.value
-                                    )
-                                ).map((rh) => (
-                                  <li
-                                    key={rh.value}
-                                    className={`cursor-pointer hover:text-blue-700 ${
-                                      segment.restrictedHoliday === rh.value ? "font-semibold text-blue-800" : ""
-                                    }`}
-                                    onClick={() => {
-                                      handleRestrictedHolidayChange(index, rh.value);
-                                      setShowRHList((prev) => ({ ...prev, [index]: false }));
-                                    }}
-                                  >
-                                    {rh.label}
-                                  </li>
-                                ))}
-                              </ol>
+    <ContentLayout>
+      <div className="p-6">
+        <div className="max-w-8xl mx-auto">
+          <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+         <DialogContent className="max-w-lg">
+  <DialogHeader>
+    <DialogTitle className="text-xl font-bold">Select Leave Type</DialogTitle>
+  </DialogHeader>
+
+  <div className="space-y-6">
+    {/* Single Day Leave */}
+    <div>
+      <h3 className="text-lg font-semibold mb-3">Single Day Leave</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <Button
+          className="bg-gray-600 text-white hover:bg-gray-700 
+                     h-24 w-full flex flex-col items-center justify-center 
+                     rounded-xl text-base"
+          onClick={() => handleGenreChange("short")}
+        >
+          <span className="font-semibold">Short Leave</span>
+          <span className="text-sm font-light">2 hours</span>
+        </Button>
+
+        <Button
+          className="bg-gray-600 text-white hover:bg-gray-700 
+                     h-24 w-full flex flex-col items-center justify-center 
+                     rounded-xl text-base"
+          onClick={() => handleGenreChange("half")}
+        >
+          <span className="font-semibold">Half Day</span>
+          <span className="text-xs font-light">Forenoon or Afternoon</span>
+        </Button>
+
+        <Button
+          className="bg-gray-600 text-white hover:bg-gray-700 
+                     h-24 w-full flex flex-col items-center justify-center 
+                     rounded-xl text-base"
+          onClick={() => handleGenreChange("full")}
+        >
+          <span className="font-semibold">Full Day</span>
+        </Button>
+      </div>
+    </div>
+
+    {/* Multiple Days Leave */}
+    <div>
+      <h3 className="text-lg font-semibold mb-3">Multiple Days Leave</h3>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <Button
+          className="bg-gray-600 text-white hover:bg-gray-700 
+                     h-24 w-full flex flex-col items-center justify-center 
+                     rounded-xl text-base"
+          onClick={() => handleGenreChange("multiple")}
+        >
+          <span className="font-semibold">Multiple Days</span>
+          <span className="text-sm font-light">2-3 days (3 max)</span>
+        </Button>
+
+        <Button
+          className="bg-gray-600 text-white hover:bg-gray-700 
+                     h-24 w-full flex flex-col items-center justify-center 
+                     rounded-xl text-base"
+          onClick={() => handleGenreChange("medical")}
+        >
+          <span className="font-semibold">Medical Leave</span>
+          <span className="text-sm font-light">up to 7 days</span>
+        </Button>
+      </div>
+    </div>
+  </div>
+</DialogContent>
+
+          </Dialog>
+
+          <div className="grid xl:grid-cols-3 gap-6">
+            <div className="xl:col-span-2 space-y-6">
+              <Card className="shadow-lg">
+                <CardContent className="p-6">
+                  {leaveGenre && (
+                    <form onSubmit={handleSubmit} className="space-y-8">
+                      {leaveSegments.map((segment, index) => (
+                        <div key={index} className="bg-muted/30 p-6 rounded-lg border border-border space-y-6">
+                          <h3 className="text-lg font-semibold text-primary">Leave Details</h3>
+                          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                            {getAvailableLeaveTypes(segment.genre).length > 0 && leaveGenre !== "medical" && (
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium">Leave Type</Label>
+                                <Select
+                                  value={segment.leaveType}
+                                  onValueChange={(value) => handleSegmentChange(index, { target: { name: "leaveType", value } })}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select leave type (optional)" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {getAvailableLeaveTypes(segment.genre).map((type) => (
+                                      <SelectItem key={type} value={type}>
+                                        {type}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
                             )}
-                          </div>
-                        )}
-                        <div>
-                          <Label htmlFor={`dates.from-${index}`} className="text-blue-800">From Date</Label>
-                          <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                           <Input
-  id={`dates.from-${index}`}
-  name="dates.from"
-  type="date"
-  value={segment.dates.from}
-  onChange={(e) => handleSegmentChange(index, e)}
-  min={getMinDate(segment.leaveType)} // Dynamic min date based on leaveType
-  max={maxDateBase.toISOString().split("T")[0]}
-  disabled={segment.isEmergency || index > 0}
-  className="w-full sm:w-40"
-/>
-                            {segment.leaveType !== "Restricted Holidays" && !segment.isEmergency && (
-                              <div className="flex flex-col gap-2">
-                                <div className="flex items-center gap-4">
-                                  <label className="flex items-center text-sm">
-                                    <input
-                                      type="radio"
-                                      name={`fromDuration-${index}`}
-                                      value="full"
-                                      checked={segment.dates.fromDuration === "full"}
-                                      onChange={(e) => handleSegmentChange(index, e)}
-                                      className="mr-2"
-                                      disabled={segment.leaveType === "Medical" || segment.leaveType === "Maternity" || segment.leaveType === "Paternity"}
-                                    />
-                                    Full Day
-                                  </label>
-                                  <label className="flex items-center text-sm">
-                                    <input
-                                      type="radio"
-                                      name={`fromDuration-${index}`}
-                                      value="half"
-                                      checked={segment.dates.fromDuration === "half"}
-                                      onChange={(e) => handleSegmentChange(index, e)}
-                                      className="mr-2"
-                                      disabled={segment.leaveType === "Medical" || segment.leaveType === "Maternity" || segment.leaveType === "Paternity"}
-                                    />
-                                    Half Day
-                                  </label>
+
+                            <div className="space-y-2">
+                              <Label className="text-sm font-medium">
+                                From Date 
+                              </Label>
+                              <Input
+                                type="date"
+                                value={segment.fullDay.from}
+                                onChange={(e) => handleSegmentChange(index, { target: { name: "fullDay.from", value: e.target.value } })}
+                                min={getMinDate(segment.leaveType, segment.isEmergency)}
+                                max={maxDateBase.toISOString().split("T")[0]}
+                              />
+                            </div>
+
+                            {(leaveGenre === "short" || leaveGenre === "half") && (
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium">
+                                  Shift <span className="text-destructive text-red-700">*</span>
+                                </Label>
+                                <Select
+                                  value={shift}
+                                  onValueChange={setShift}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select shift" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    <SelectItem value="general">General Shift (9:00 am to 5:30 pm)</SelectItem>
+                                    <SelectItem value="a">Shift A (6:00 am to 2:30 pm)</SelectItem>
+                                    <SelectItem value="b">Shift B (2:00 pm to 10:30 pm)</SelectItem>
+                                    <SelectItem value="c">Shift C (10:00 pm to 6:30 am)</SelectItem>
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+
+                            {(segment.fullDay.fromDuration === "half" || segment.fullDay.fromDuration === "short") && (
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium">
+                                  Session <span className="text-destructive text-red-700">*</span>
+                                </Label>
+                                <Select
+                                  value={segment.fullDay.fromSession}
+                                  onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromSession", value } })}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select session" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {segment.fullDay.fromDuration === "half" ? (
+                                      <>
+                                        <SelectItem value="forenoon">{shiftConfigs[shift].half.forenoon}</SelectItem>
+                                        <SelectItem value="afternoon">{shiftConfigs[shift].half.afternoon}</SelectItem>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <SelectItem value="morning">{shiftConfigs[shift].short.morning}</SelectItem>
+                                        <SelectItem value="evening">{shiftConfigs[shift].short.evening}</SelectItem>
+                                      </>
+                                    )}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+
+                            {(leaveGenre === "multiple" || leaveGenre === "medical") && (
+                              <div className="space-y-2">
+                                <Label className="text-sm font-medium">To Date</Label>
+                                <Input
+                                  type="date"
+                                  value={segment.fullDay.to}
+                                  onChange={(e) => handleSegmentChange(index, { target: { name: "fullDay.to", value: e.target.value } })}
+                                  min={segment.fullDay.from || getMinDate(segment.leaveType, segment.isEmergency)}
+                                  max={getMaxToDate(segment.fullDay.from, segment.leaveType)}
+                                  disabled={!segment.fullDay.from}
+                                />
+                              </div>
+                            )}
+
+                            {segment.leaveType === "Compensatory" && (
+                              <div className="md:col-span-2 lg:col-span-3 space-y-4">
+                                <div className="space-y-2">
+                                  <Label className="text-sm font-medium">Compensatory Entry</Label>
+                                  <Select
+                                    value={segment.compensatoryEntryId}
+                                    onValueChange={(value) => handleSegmentChange(index, { target: { name: "compensatoryEntryId", value } })}
+                                  >
+                                    <SelectTrigger>
+                                      <SelectValue placeholder="Select compensatory entry" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      {compensatoryEntries.map((entry) => (
+                                        <SelectItem key={entry._id} value={entry._id}>
+                                          {new Date(entry.date).toLocaleDateString()} - {entry.hours} hours
+                                        </SelectItem>
+                                      ))}
+                                    </SelectContent>
+                                  </Select>
                                 </div>
-                                {segment.dates.fromDuration === "half" && (
-                                  <div className="mt-2">
-                                    <select
-                                      name={`fromSession-${index}`}
-                                      value={segment.dates.fromSession}
-                                      onChange={(e) => handleSegmentChange(index, e)}
-                                      className="border rounded px-3 py-2 w-full sm:w-40 text-sm"
-                                    >
-                                      <option value="forenoon">Forenoon</option>
-                                     <option value="afternoon">Afternoon</option>
-                                    </select>
-                                  </div>
-                                )}
+                                <div className="space-y-2">
+                                  <Label className="text-sm font-medium">Project Details</Label>
+                                  <Textarea
+                                    value={segment.projectDetails}
+                                    onChange={(e) => handleSegmentChange(index, e)}
+                                    name="projectDetails"
+                                    rows={3}
+                                    placeholder="Enter project details..."
+                                  />
+                                </div>
+                              </div>
+                            )}
+
+                            {segment.leaveType === "Restricted Holidays" && (
+                              <div className="md:col-span-2 lg:col-span-3 space-y-2">
+                                <Label className="text-sm font-medium">Restricted Holiday</Label>
+                                <Select
+                                  value={segment.restrictedHoliday}
+                                  onValueChange={(value) => handleSegmentChange(index, { target: { name: "restrictedHoliday", value } })}
+                                >
+                                  <SelectTrigger>
+                                    <SelectValue placeholder="Select restricted holiday" />
+                                  </SelectTrigger>
+                                  <SelectContent>
+                                    {RH_OPTIONS.map((holiday) => (
+                                      <SelectItem key={holiday.value} value={holiday.value}>
+                                        {holiday.label}
+                                      </SelectItem>
+                                    ))}
+                                  </SelectContent>
+                                </Select>
+                              </div>
+                            )}
+
+                            {segment.leaveType === "Medical" && segment.fullDay.fromDuration === "full" && (
+                              <div className="md:col-span-2 lg:col-span-3 space-y-2">
+                                <Label className="text-sm font-medium">
+                                  Medical Certificate (JPEG/PDF, max 5MB, optional)
+                                </Label>
+                                <Input
+                                  type="file"
+                                  accept="image/jpeg,image/jpg,application/pdf"
+                                  onChange={(e) => handleSegmentChange(index, e)}
+                                  name="medicalCertificate"
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                  Note: If not uploaded now, you must submit a medical certificate within 24 hours of rejoining.
+                                </p>
                               </div>
                             )}
                           </div>
                         </div>
-                        {segment.leaveType !== "Restricted Holidays" && !segment.isEmergency && (
-                          <div>
-                            <Label htmlFor={`dates.to-${index}`} className="text-blue-800">To Date</Label>
-                            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                             <Input
-  id={`dates.to-${index}`}
-  name="dates.to"
-  type="date"
-  value={segment.dates.to}
-  onChange={(e) => handleSegmentChange(index, e)}
-  min={segment.dates.from || istTime.toISOString().split("T")[0]}
-  max={getMaxDateForToDate(index).toISOString().split("T")[0]}
-  disabled={isToDateDisabled(segment)}
-  className="w-full sm:w-40"
-/>
-                              {segment.dates.from !== segment.dates.to && segment.dates.to && segment.leaveType !== "Medical" && segment.leaveType !== "Maternity" && segment.leaveType !== "Paternity" && (
-                                <div className="flex flex-col gap-2">
-                                  <div className="flex items-center gap-4">
-                                    <label className="flex items-center text-sm">
-                                      <input
-                                        type="radio"
-                                        name={`toDuration-${index}`}
-                                        value="full"
-                                        checked={segment.dates.toDuration === "full"}
-                                        onChange={(e) => handleSegmentChange(index, e)}
-                                        className="mr-2"
-                                        disabled={isLastDayFullDisabled(index)}
-                                      />
-                                      Full Day
-                                    </label>
-                                    <label className="flex items-center text-sm">
-                                      <input
-                                        type="radio"
-                                        name={`toDuration-${index}`}
-                                        value="half"
-                                        checked={segment.dates.toDuration === "half"}
-                                        onChange={(e) => handleSegmentChange(index, e)}
-                                        className="mr-2"
-                                      />
-                                      Half Day
-                                    </label>
-                                  </div>
-                                  {segment.dates.toDuration === "half" && (
-                                    <div className="mt-2">
-                                      <select
-                                        name={`toSession-${index}`}
-                                        value={segment.dates.toSession}
-                                        onChange={(e) => handleSegmentChange(index, e)}
-                                        className="border rounded px-3 py-2 w-full sm:w-40 text-sm"
-                                      >
-                                        <option value="forenoon">Forenoon</option>
-                                      </select>
-                                    </div>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                          <div>
-                            <Label className="text-blue-800">Leave Days</Label>
-                            <p className="mt-1 text-sm text-green-700">{calculateLeaveDays(segment)} days</p>
-                            {index === leaveSegments.length - 1 && (
-                              <>
-                                {getTotalCasualLeaveDays() > 3 && segment.leaveType === "Casual" && (
-                                  <p className="mt-1 text-sm text-red-600">
-                                    Error: Max 3 consecutive Casual Leaves (CL) can be availed.
-                                  </p>
-                                )}
-                                {segment.leaveType === "Restricted Holidays" &&
-                                  segment.dates.from &&
-                                  !restrictedHolidayDates.some((rh) => rh.toDateString() === new Date(segment.dates.from).toDateString()) && (
-                                    <p className="mt-1 text-sm text-red-600">
-                                      Error: Please select a valid Restricted Holiday date.
-                                    </p>
-                                  )}
-                                {getTotalConsecutiveDays() > 3 && segment.leaveType !== "Medical" && segment.leaveType !== "Maternity" && segment.leaveType !== "Paternity" && (
-                                  <p className="mt-1 text-sm text-red-600">
-                                    Error: Cannot exceed 3 consecutive days, including Sundays and Yearly Holidays.
-                                  </p>
-                                )}
-                              </>
-                            )}
-                          </div>
-                          {index === leaveSegments.length - 1 && (
-                            <Button
-                              type="button"
-                              onClick={addLeaveSegment}
-                              className="bg-green-600 hover:bg-green-700 text-white h-fit text-sm"
-                              disabled={isAddLeaveDisabled()}
-                            >
-                              Add Leave
-                            </Button>
-                          )}
+                      ))}
+
+                      {(leaveGenre === "multiple" || leaveGenre === "medical") && (
+                        <div className="flex justify-center">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={addLeaveSegment}
+                          >
+                            Add Another Leave Segment
+                          </Button>
                         </div>
-                        {segment.leaveType === "Compensatory" && (
-                          <>
-                            <div>
-                              <Label htmlFor={`compensatoryBalance-${index}`} className="text-blue-800">
-                                Compensatory Leave Balance
-                              </Label>
-                              <p className="mt-1 text-sm">{compensatoryBalance} hours</p>
-                            </div>
-                            <div>
-                              <Label htmlFor={`compensatoryEntryId-${index}`} className="text-blue-800">
-                                Compensatory Leave Entry
-                              </Label>
-                              <Select
-                                onValueChange={(value) => handleCompensatoryEntryChange(index, value)}
-                                value={segment.compensatoryEntryId}
-                                disabled={compensatoryEntries.length === 0}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue
-                                    placeholder={
-                                      compensatoryEntries.length === 0
-                                        ? "No available entries"
-                                        : "Select compensatory entry"
-                                    }
-                                  />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {compensatoryEntries
-                                    .filter((entry) => entry.status === "Available")
-                                    .map((entry) => (
-                                      <SelectItem key={entry._id} value={entry._id}>
-                                        {new Date(entry.date).toLocaleDateString()} - {entry.hours} hours
-                                      </SelectItem>
-                                    ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                            <div>
-                              <Label htmlFor={`projectDetails-${index}`} className="text-blue-800">
-                                Project Details
-                              </Label>
-                              <Textarea
-                                name="projectDetails"
-                                value={segment.projectDetails}
-                                onChange={(e) => handleSegmentChange(index, e)}
-                                rows={2}
-                              />
-                            </div>
-                          </>
-                        )}
-                        {segment.leaveType === "Medical" && segment.dates.fromDuration === "full" && (
-                          <div>
-                            <Label htmlFor={`medicalCertificate-${index}`} className="text-blue-800">
-                              Medical Certificate (JPEG/PDF, max 5MB, optional)
+                      )}
+
+                      <div className="bg-muted/30 p-6 rounded-lg border border-border space-y-6">
+                        <h3 className="text-lg font-semibold text-primary">Additional Information</h3>
+                        
+                        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                          <div className="lg:col-span-2 space-y-2">
+                            <Label className="text-sm font-medium">
+                              Reason <span className="text-destructive text-red-700">*</span>
                             </Label>
-                            <Input
-                              id={`medicalCertificate-${index}`}
-                              name="medicalCertificate"
-                              type="file"
-                              accept="image/jpeg,image/jpg,application/pdf"
-                              onChange={(e) => handleSegmentChange(index, e)}
+                            <Textarea
+                              name="reason"
+                              value={commonFields.reason}
+                              onChange={handleCommonFieldChange}
+                              rows={4}
+                              placeholder="Please provide a detailed reason for your leave..."
                             />
-                            <p className="text-sm text-yellow-600 mt-2">
-                              Note: If not uploaded now, you must submit a medical certificate within 24 hours of rejoining.
-                            </p>
                           </div>
-                        )}
-                        {leaveSegments.length > 1 && (
-                          <div>
-                            <Button
-                              type="button"
-                              onClick={() => removeLeaveSegment(index)}
-                              className="bg-red-600 hover:bg-red-700 text-white text-sm"
+                          
+                          <div className="space-y-2">
+                            <Label className="text-sm font-medium " >Charge Given To <span className="text-destructive text-red-700">*</span></Label>
+                            <Select
+                              value={commonFields.chargeGivenTo}
+                              onValueChange={handleChargeGivenToChange}
+                              disabled={employees.length === 0}
                             >
-                              Remove
-                            </Button>
+                              <SelectTrigger>
+                                <SelectValue
+                                  placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
+                                />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {employees.map((employee) => (
+                                  <SelectItem key={employee._id} value={employee._id}>
+                                    {employee.name}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
-                        )}
+                          
+                          <div className="space-y-2">
+                            <Label className="text-sm font-medium">Emergency Contact</Label>
+                            <Input
+                              name="emergencyContact"
+                              value={commonFields.emergencyContact}
+                              onChange={handleCommonFieldChange}
+                              placeholder="Contact address & mobile number"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-between items-center pt-6">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => {
+                            setLeaveGenre(null);
+                            setLeaveDurationType(null);
+                            setIsModalOpen(true);
+                          }}
+                        >
+                          Back to Leave Type
+                        </Button>
+                        
+                        <Button
+                          type="submit"
+                          disabled={submitting || (isAfter7AM && leaveSegments[0].isEmergency)}
+                          className="min-w-[140px]"
+                        >
+                          {submitting ? "Submitting..." : "Submit Leave"}
+                        </Button>
+                      </div>
+
+                      {validationErrors.length > 0 && (
+                        <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
+                          <h4 className="font-medium text-destructive mb-2">Validation Errors:</h4>
+                          <ul className="space-y-1 text-sm text-destructive">
+                            {validationErrors.map((error, idx) => (
+                              <li key={idx}>
+                                {error.segmentIndex !== undefined 
+                                  ? `Segment ${error.segmentIndex + 1}: ${error.message}`
+                                  : error.message
+                                }
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </form>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="xl:col-span-1">
+              <div className="sticky top-6 space-y-6">
+                <Card className="shadow-lg">
+                  <CardContent className="p-6">
+                    <h3 className="text-lg font-semibold text-primary mb-4">Leave Balances</h3>
+                    <div className="space-y-3 text-sm">
+                      <div className="flex justify-between">
+                        <span>Compensatory Available:</span>
+                        <span className="font-medium">{leaveBalances.compensatoryAvailable}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Paid Leaves:</span>
+                        <span className="font-medium">{leaveBalances.paidLeaves}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Medical Leaves:</span>
+                        <span className="font-medium">{leaveBalances.medicalLeaves}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Restricted Holidays:</span>
+                        <span className="font-medium">{leaveBalances.restrictedHolidays}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Unpaid Leaves Taken:</span>
+                        <span className="font-medium">{leaveBalances.unpaidLeavesTaken}</span>
                       </div>
                     </div>
-                  ))}
-                  <div>
-                    <Label htmlFor="reason" className="text-blue-800">
-                      Reason <span className="text-red-600">*</span>
-                    </Label>
-                    <Textarea
-                      id="reason"
-                      name="reason"
-                      value={commonFields.reason}
-                      onChange={handleCommonFieldChange}
-                      rows={3}
-                      placeholder="Enter reason..."
-                      className="w-full"
-                    />
-                  </div>
-                  <div>
-                    <Label htmlFor="chargeGivenTo" className="text-blue-800">Charge Given To</Label>
-                    <Select
-                      onValueChange={handleChargeGivenToChange}
-                      value={commonFields.chargeGivenTo}
-                      disabled={employees.length === 0}
-                    >
-                      <SelectTrigger>
-                        <SelectValue
-                          placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {employees.map((employee) => (
-                          <SelectItem key={employee._id} value={employee._id}>
-                            {employee.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div>
-                    <Label htmlFor="emergencyContact" className="text-blue-800">
-                      Contact Address & Mobile Number During Leave
-                    </Label>
-                    <Input
-                      id="emergencyContact"
-                      name="emergencyContact"
-                      type="text"
-                      value={commonFields.emergencyContact}
-                      onChange={handleCommonFieldChange}
-                      placeholder="Enter Contact Address & Mobile Number"
-                      className="w-full"
-                    />
-                  </div>
-                  <div className="flex justify-end mt-4">
+                  </CardContent>
+                </Card>
+
+                <Card className="shadow-lg">
+                  <CardContent className="p-6">
                     <Button
-                      type="submit"
-                      disabled={submitting || (isAfter7AM && leaveSegments[0].isEmergency)}
-                      className="bg-blue-600 hover:bg-blue-700 text-white text-sm"
+                      onClick={() => setShowLeaveRules(!showLeaveRules)}
+                      variant="outline"
+                      className="w-full mb-4"
                     >
-                      {submitting ? "Submitting..." : "Submit All Leaves"}
+                      {showLeaveRules ? "Hide Leave Rules" : "View Leave Rules"}
                     </Button>
-                  </div>
-                </form>
-              </CardContent>
-            </Card>
-          </div>
-          <div className="w-full lg:w-1/4 bg-gray-50 p-4 rounded-lg shadow">
-            <h3 className="text-lg font-semibold mb-4 text-red-700">Leave Rules & Calendar</h3>
-            <Button
-              onClick={() => setShowLeaveRules(!showLeaveRules)}
-              className="w-full bg-blue-600 hover:bg-blue-700 text-white text-sm py-2 mb-4"
-            >
-              {showLeaveRules ? "Collapse Leave Rules" : "Refer Leave Rules"}
-            </Button>
-            {showLeaveRules && (
-              <div className="max-h-96 overflow-y-auto pr-2 mb-6">
-                <ul className="text-sm space-y-2 text-gray-700">
-                  <li>1. Plan leaves in advance for more than two consecutive days.</li>
-                  <li>2. Max 3 consecutive days allowed, including Sundays and Yearly Holidays.</li>
-                  <li>3. One Restricted Holiday per year.</li>
-                  <li>4. Extra leaves are counted as Leave Without Pay.</li>
-                  <li>5. Compensatory leave requires HOD approval.</li>
-                  <li>6. Leaves attached to Sundays/holidays need prior approval.</li>
-                  <li>7. Seven Medical leaves per year, max 2 splits, certificate required for 3+ days.</li>
-                  <li>8. Unplanned Leave only for the current day with HOD approval.</li>
-                  <li>9. Leaves are not encashable.</li>
-                  <li>10. No leaves during notice period.</li>
-                  <li>11. Rejected leaves taken will lead to salary deduction.</li>
-                  <li>12. Absence without information for 3+ days may lead to warnings.</li>
-                  <li>13. Only Half Day or Full Day leaves allowed.</li>
-                </ul>
-              </div>
-            )}
-            <div>
-              <h4 className="text-md font-medium mb-2">Calendar</h4>
-              <Calendar
-               minDate={istTime}
-              // maxDate={maxDateBase}
-               // tileDisabled={tileDisabled}
-                tileClassName={tileClassName}
-                className="w-full"
-              />
-              <div className="mt-2 text-sm text-red-700">
-                Note: Leaves exceeding 3 consecutive days, including Sundays/YH, require separate HOD approval.
-              </div>
-              <div className="mt-4 space-y-1 text-sm text-gray-700">
-                <p>
-                  <span className="inline-block w-4 h-4 bg-red-200 border border-red-400 mr-2"></span> Yearly Holiday (YH)
-                </p>
-                <p>
-                  <span className="inline-block w-4 h-4 bg-purple-200 border border-purple-400 mr-2"></span> Restricted Holiday (RH)
-                </p>
+                    
+                    {showLeaveRules && (
+                      <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
+                        <div className="space-y-2">
+                          <p>1. Plan leaves in advance for more than two consecutive days.</p>
+                          <p>2. Max 3 consecutive days allowed, including Sundays and Yearly Holidays.</p>
+                          <p>3. One Restricted Holiday per year.</p>
+                          <p>4. Extra leaves are counted as Leave Without Pay.</p>
+                          <p>5. Compensatory leave requires HOD approval.</p>
+                          <p>6. Leaves attached to Sundays/holidays need prior approval.</p>
+                          <p>7. Seven Medical leaves per year, max 2 splits, certificate required for 3+ days.</p>
+                          <p>8. Unplanned Leave only for the current day with HOD approval.</p>
+                          <p>9. Leaves are not encashable.</p>
+                          <p>10. No leaves during notice period.</p>
+                        </div>
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+
+                <Card className="shadow-lg">
+                  <CardContent className="p-6">
+                    <h4 className="text-lg font-semibold text-primary mb-4">Calendar</h4>
+                    <Calendar
+                      minDate={istTime}
+                      tileDisabled={tileDisabled}
+                      tileClassName={tileClassName}
+                      className="w-full text-xs"
+                    />
+                    <div className="mt-4 space-y-2 text-xs">
+                      <div className="flex items-center space-x-2">
+                        <div className="w-3 h-3 bg-red-200 border border-red-400 rounded"></div>
+                        <span>Yearly Holiday (YH)</span>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <div className="w-3 h-3 bg-purple-200 border border-purple-400 rounded"></div>
+                        <span>Restricted Holiday (RH)</span>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
               </div>
             </div>
           </div>
+
+          {leaveSegments.length > 0 && leaveGenre !== null && (
+            <div className="mt-8">
+              <Card className="shadow-lg">
+                <CardContent className="p-6">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-6 gap-4">
+                    <h3 className="text-xl font-bold text-primary">Leave Summary</h3>
+                    <div className="flex flex-wrap gap-4 text-sm">
+                      <div className="flex items-center space-x-2">
+                        <span className="text-muted-foreground">From:</span>
+                        <span className="font-semibold text-primary">{getLeaveDuration().from}</span>
+                      </div>
+                      {(leaveGenre === "multiple" || leaveGenre === "medical") && (
+                        <div className="flex items-center space-x-2">
+                          <span className="text-muted-foreground">To:</span>
+                          <span className="font-semibold text-primary">{getLeaveDuration().to}</span>
+                        </div>
+                      )}
+                      <div className="flex items-center space-x-2">
+                        <span className="text-muted-foreground">Total:</span>
+                        <span className="font-semibold text-primary">
+                          {leaveGenre === "short" ? `${getLeaveDuration().totalDuration} hours` : 
+                           leaveGenre === "half" ? `${getLeaveDuration().totalDuration} day(s)` : 
+                           leaveGenre === "full" ? "1 day" : 
+                           `${getLeaveDuration().totalDuration} day(s)`}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  <div className="overflow-x-auto">
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="bg-muted/50">
+                          {getSummaryHeaders().map((header, idx) => (
+                            <th key={idx} className="border border-border p-3 text-left font-medium">
+                              {header}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {leaveSegments.map((segment, index) => (
+                          <tr key={index} className="hover:bg-muted/30">
+                            {getSummaryData(segment, index).map((cell, idx) => (
+                              <td key={idx} className="border border-border p-3 text-sm">
+                                {cell}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+          )}
         </div>
-        {leaveSegments.length > 0 && (
-          <Card className="shadow-lg border w-full">
-            <CardContent className="p-6">
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 gap-4">
-                <h3 className="text-lg font-semibold text-blue-800">Leave Summary</h3>
-                <div className="text-sm text-blue-800 flex flex-col sm:flex-row items-start sm:items-center gap-4">
-                  <div>
-                    <span className="font-semibold">From:</span>
-                    <span className="font-bold text-red-700 ml-1">{getLeaveDuration().from}</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold">To:</span>
-                    <span className="font-bold text-red-700 ml-1">{getLeaveDuration().to}</span>
-                  </div>
-                  <div>
-                    <span className="font-semibold">Total:</span>
-                    <span className="font-bold text-red-700 ml-1">{getLeaveDuration().totalDays} day(s)</span>
-                  </div>
-                </div>
-              </div>
-              <div className="w-full overflow-x-auto">
-                <table className="w-full border-collapse table-auto">
-                  <thead>
-                    <tr className="bg-gray-100">
-                      <th className="border p-2 text-left text-sm">Segment</th>
-                      <th className="border p-2 text-left text-sm">Leave Type</th>
-                      <th className="border p-2 text-left text-sm">From Date</th>
-                      <th className="border p-2 text-left text-sm">To Date</th>
-                      <th className="border p-2 text-left text-sm">Days</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {leaveSegments.map((segment, index) => (
-                      <tr key={index}>
-                        <td className="border p-2 text-sm">{index + 1}</td>
-                        <td className="border p-2 text-sm">{segment.leaveType || "Not selected"}</td>
-                        <td className="border p-2 text-sm">{segment.dates.from ? formatDate(segment.dates.from) : "Not selected"}</td>
-                        <td className="border p-2 text-sm">{segment.dates.to ? formatDate(segment.dates.to) : "Not selected"}</td>
-                        <td className="border p-2 text-sm">{calculateLeaveDays(segment)} days</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </CardContent>
-          </Card>
-        )}
       </div>
     </ContentLayout>
   );

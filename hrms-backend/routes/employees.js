@@ -1506,7 +1506,6 @@ router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), 
 });
 
 
-// Update employee's OD approval flows (Admin only)
 router.patch('/:id/od-flows', auth, role(['Admin']), async (req, res) => {
   try {
     const { id } = req.params;
@@ -1520,9 +1519,46 @@ router.patch('/:id/od-flows', auth, role(['Admin']), async (req, res) => {
       return res.status(400).json({ message: 'odApprovalFlows must be an array' });
     }
 
+    // Validate odApprovalFlows
+    const validOdTypes = ['hour', 'single', 'multiple', 'gatepass'];
+    const validSubtypes = ['local', 'outstation'];
+    for (const flow of odApprovalFlows) {
+      if (!validOdTypes.includes(flow.odType)) {
+        return res.status(400).json({ message: `Invalid odType: ${flow.odType}` });
+      }
+      if (['hour', 'gatepass'].includes(flow.odType) && flow.subtype) {
+        return res.status(400).json({ message: `${flow.odType} should not have a subtype` });
+      }
+      if (!['hour', 'gatepass'].includes(flow.odType) && !validSubtypes.includes(flow.subtype)) {
+        return res.status(400).json({ message: `Invalid subtype for ${flow.odType}: ${flow.subtype}` });
+      }
+      if (!Array.isArray(flow.approvalChain)) {
+        return res.status(400).json({ message: `approvalChain must be an array for ${flow.odType}` });
+      }
+      const levels = flow.approvalChain.map(c => c.level);
+      if (new Set(levels).size !== levels.length) {
+        return res.status(400).json({ message: `Duplicate levels in approval chain for ${flow.odType} ${flow.subtype || ''}` });
+      }
+      if (levels.some(l => l < 1 || l > 5)) {
+        return res.status(400).json({ message: `Levels must be between 1 and 5 for ${flow.odType} ${flow.subtype || ''}` });
+      }
+      for (const chain of flow.approvalChain) {
+        if (!mongoose.Types.ObjectId.isValid(chain.approver)) {
+          return res.status(400).json({ message: `Invalid approver ID in ${flow.odType} ${flow.subtype || ''}` });
+        }
+      }
+    }
+
     const employee = await Employee.findById(id);
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Prevent self-approval
+    for (const flow of odApprovalFlows) {
+      if (flow.approvalChain.some(c => c.approver.toString() === id)) {
+        return res.status(400).json({ message: `Self-approval not allowed in ${flow.odType} ${flow.subtype || ''} flow` });
+      }
     }
 
     employee.odApprovalFlows = odApprovalFlows;

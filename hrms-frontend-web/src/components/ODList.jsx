@@ -5,8 +5,8 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
-import { motion } from "framer-motion";
-import { Card, CardContent } from "../components/ui/card";
+import { motion, AnimatePresence } from "framer-motion";
+import { Card, CardContent, CardHeader, CardTitle } from "./ui/card";
 import {
   Table,
   TableHeader,
@@ -14,26 +14,41 @@ import {
   TableHead,
   TableBody,
   TableCell,
-} from "../components/ui/table";
-import { Button } from "../components/ui/button";
+} from "./ui/table";
+import { Button } from "./ui/button";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
   DialogDescription,
-} from "../components/ui/dialog";
+} from "./ui/dialog";
 import {
   Select,
   SelectTrigger,
   SelectContent,
   SelectItem,
   SelectValue,
-} from "../components/ui/select";
-import { Label } from "../components/ui/label";
-import { Input } from "../components/ui/input";
-import { Textarea } from "../components/ui/textarea";
+} from "./ui/select";
+import { Label } from "./ui/label";
+import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
+
 import { useNavigate } from "react-router-dom";
+import { 
+  Calendar, 
+  Clock, 
+  MapPin, 
+  User, 
+  Filter, 
+  History, 
+  CheckCircle, 
+  XCircle, 
+  Clock3, 
+  AlertCircle,
+  Eye,
+  FileText
+} from "lucide-react";
 import Pagination from "./Pagination";
 import api from "../services/api";
 import ContentLayout from "./ContentLayout";
@@ -42,20 +57,20 @@ import { AuthContext } from "../context/AuthContext";
 function ODList() {
   const { user } = useContext(AuthContext);
   const navigate = useNavigate();
+  
   const initialFilters = useMemo(
     () => ({
       employeeId: user?.loginType === "Employee" ? user?.employeeId || "" : "",
       name: user?.loginType === "Employee" ? user?.name || "" : "",
-      departmentId:
-        user?.loginType === "HOD" && user?.department
-          ? user.department._id
-          : "all",
+      departmentId: user?.loginType === "HOD" && user?.department ? user.department._id : "all",
       status: "all",
+      odType: "all",
       fromDate: "",
       toDate: "",
     }),
     [user]
   );
+
   const [odRecords, setOdRecords] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [employees, setEmployees] = useState([]);
@@ -68,15 +83,13 @@ function ODList() {
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
   const [total, setTotal] = useState(0);
-  const [viewMode, setViewMode] = useState("approval");
   const [viewType, setViewType] = useState("pending");
   const [selectedMonth, setSelectedMonth] = useState("all");
   const [showApprovalModal, setShowApprovalModal] = useState(null);
   const [approvalReason, setApprovalReason] = useState("");
-  const [unlockStatus, setUnlockStatus] = useState({});
-  const [showGuidelinesModal, setShowGuidelinesModal] = useState(false);
+  const [showStatusHistory, setShowStatusHistory] = useState(null);
 
-  // Generate list of months for filtering (last 12 months)
+  // Generate list of months for filtering
   const months = useMemo(() => {
     const monthsList = [{ value: "all", label: "All Months" }];
     const today = new Date();
@@ -99,6 +112,82 @@ function ODList() {
     return `${day}/${month}/${year}`;
   };
 
+  // Get status styling based on status
+  const getStatusStyling = (status) => {
+    switch (status) {
+      case "Approved":
+      case "Allowed":
+      case "Acknowledged":
+        return "bg-success/10 text-success border-success/20";
+      case "Rejected":
+      case "Denied":
+        return "bg-destructive/10 text-destructive border-destructive/20";
+      case "Pending":
+        return "bg-warning/10 text-warning border-warning/20";
+      case "N/A":
+        return "bg-muted/50 text-muted-foreground border-border";
+      default:
+        return "bg-muted/50 text-muted-foreground border-border";
+    }
+  };
+
+  // Custom Badge component
+  const StatusBadge = ({ children, status, className = "" }) => (
+    <span className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border ${getStatusStyling(status)} ${className}`}>
+      {children}
+    </span>
+  );
+
+  // Get approver level name
+  const getApproverLevelName = (level) => {
+    switch (level) {
+      case "level1":
+        return "Approver 1";
+      case "level2":
+        return "Approver 2";
+      case "level3":
+        return "Approver 3";
+      case "initial":
+        return "Gate Pass";
+      default:
+        return level;
+    }
+  };
+
+  // Check if further approvers should be N/A
+  const shouldBeNA = (od, currentLevel) => {
+    const levels = ["level1", "level2", "level3"];
+    const currentIndex = levels.indexOf(currentLevel);
+    
+    // Check if any previous level was rejected
+    for (let i = 0; i < currentIndex; i++) {
+      const levelStatus = od.status[levels[i]]?.status;
+      if (levelStatus === "Rejected" || levelStatus === "Denied") {
+        return true;
+      }
+    }
+    
+    // Check initial status for hour-based ODs
+    if (od.odType === "hour" && od.initialStatus === "Denied") {
+      return true;
+    }
+    
+    return false;
+  };
+
+  // Get effective status for display
+  const getEffectiveStatus = (od, level) => {
+    if (shouldBeNA(od, level)) {
+      return "N/A";
+    }
+    
+    if (level === "initial") {
+      return od.odType === "hour" ? (od.initialStatus || "Pending") : "N/A";
+    }
+    
+    return od.status[level]?.status || "Pending";
+  };
+
   const fetchODs = useCallback(
     async (filterParams) => {
       setLoading(true);
@@ -111,9 +200,11 @@ function ODList() {
           viewType,
           selectedMonth: viewType === "past" ? selectedMonth : undefined,
         };
+
         if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
           normalizedFilters.toDate = normalizedFilters.fromDate;
         }
+
         if (
           normalizedFilters.fromDate &&
           normalizedFilters.toDate &&
@@ -123,54 +214,25 @@ function ODList() {
           setLoading(false);
           return;
         }
+
         if (normalizedFilters.departmentId === "all") {
           delete normalizedFilters.departmentId;
         }
-        if (user?.loginType === "HOD" && viewMode === "own") {
+        if (normalizedFilters.odType === "all") {
+          delete normalizedFilters.odType;
+        }
+
+        // Employee should only see their own records
+        if (user?.loginType === "Employee") {
           normalizedFilters.employeeId = user?.employeeId || "";
-          delete normalizedFilters.departmentId;
-        } else if (user?.loginType === "HOD" && viewMode === "approval") {
-          normalizedFilters.departmentId = user?.department?._id;
-          if (normalizedFilters.employeeId === user?.employeeId) {
-            normalizedFilters.employeeId = "";
-          }
         }
-        // Add role-based filtering for viewType
-        if (viewType === "pending") {
-          if (user?.loginType === "HOD") {
-            normalizedFilters.pendingStage =
-              viewMode === "own" ? "initial" : "initial,admin,hod";
-          } else if (user?.loginType === "CEO") {
-            normalizedFilters.pendingStage = "ceo";
-          } else if (user?.loginType === "Admin") {
-            normalizedFilters.pendingStage = "admin,finalAdmin";
-          } else if (user?.loginType === "Employee") {
-            normalizedFilters.employeeId = user?.employeeId || "";
-            normalizedFilters.isFutureOrCurrent = true;
-          }
-        } else if (viewType === "past") {
-          if (user?.loginType === "Employee") {
-            normalizedFilters.employeeId = user?.employeeId || "";
-            normalizedFilters.isPast = true;
-          } else {
-            normalizedFilters.handledBy = user?._id;
-          }
-        }
+
         console.log("Fetching with filters:", normalizedFilters);
         const res = await api.get("/od", { params: normalizedFilters });
         console.log("API Response:", res.data);
-        let updatedRecords = res.data.odRecords.map((od) => ({
-          ...od,
-          punchPairs:
-            od.actualPunchTimes &&
-            Array.isArray(od.actualPunchTimes) &&
-            od.actualPunchTimes.length > 1
-              ? od.actualPunchTimes.slice(1, -1).map((punch, index) => ({
-                  actualTimeOut: punch.actualTimeOut,
-                  actualTimeIn: od.actualPunchTimes[index + 2]?.actualTimeIn,
-                }))
-              : [],
-        }));
+        
+        let updatedRecords = res.data.odRecords || [];
+        
         // Frontend fallback for month filtering
         if (viewType === "past" && selectedMonth !== "all") {
           const [year, month] = selectedMonth.split("-").map(Number);
@@ -181,14 +243,12 @@ function ODList() {
             );
           });
         }
-        setOdRecords(updatedRecords || []);
+
+        setOdRecords(updatedRecords);
         setTotal(res.data.total || updatedRecords.length);
+        
         if (updatedRecords.length === 0) {
-          setError(
-            filterParams.employeeId
-              ? "No OD records found for the specified Employee ID."
-              : "No OD records found for the selected filters."
-          );
+          setError("No OD records found for the selected filters.");
         }
       } catch (err) {
         console.error("Error fetching OD list:", err);
@@ -201,7 +261,7 @@ function ODList() {
         setLoading(false);
       }
     },
-    [currentPage, itemsPerPage, user, viewMode, viewType, selectedMonth]
+    [currentPage, itemsPerPage, user, viewType, selectedMonth]
   );
 
   const fetchDepartments = useCallback(async () => {
@@ -214,61 +274,29 @@ function ODList() {
     }
   }, []);
 
-  const fetchEmployees = useCallback(
-    async (departmentId = null) => {
-      try {
-        let res;
-        if (user?.loginType === "HOD" && departmentId && departmentId !== "all") {
-          res = await api.get(`/employees/by-department/${departmentId}`);
-        } else {
-          const params = departmentId && departmentId !== "all" ? { departmentId } : {};
-          res = await api.get("/employees", { params });
-        }
-        const filtered = res.data.filter(emp => emp.employeeId !== user?.employeeId);
-        setEmployees(filtered);
-      } catch (err) {
-        console.error("Error fetching employees:", err);
-        setError("Failed to load employees");
-      }
-    },
-    [user?.loginType]
-  );
+  const fetchEmployees = useCallback(async () => {
+    try {
+      const res = await api.get("/employees");
+      setEmployees(res.data);
+    } catch (err) {
+      console.error("Error fetching employees:", err);
+      setError("Failed to load employees");
+    }
+  }, []);
 
   useEffect(() => {
     if (!user) return;
-    let newFilters = { ...initialFilters };
-    let departmentIdForEmployees = null;
-
-    if (user?.loginType === "HOD" && user?.department) {
-      setDepartments([{ _id: user.department._id, name: user.department.name }]);
-      newFilters = {
-        ...initialFilters,
-        departmentId: viewMode === "approval" ? user.department._id : "all",
-        employeeId: viewMode === "own" ? user.employeeId : "",
-        name: viewMode === "own" ? user.name : "",
-      };
-      departmentIdForEmployees = viewMode === "own" ? null : user.department._id;
-      setFilters(newFilters);
-      setTempFilters(newFilters);
-      fetchODs(newFilters);
-      fetchEmployees(departmentIdForEmployees);
-    } else if (user?.loginType === "Employee") {
-      newFilters = {
-        ...initialFilters,
-        employeeId: user?.employeeId || "",
-        name: user?.name || "",
-      };
-      setFilters(newFilters);
-      setTempFilters(newFilters);
-      fetchODs(newFilters);
+    
+    if (user?.loginType === "Employee") {
+      // For employees, only fetch their own records
+      fetchODs(initialFilters);
     } else {
+      // For other roles, fetch departments and employees as well
       fetchDepartments();
       fetchEmployees();
-      setFilters(initialFilters);
-      setTempFilters(initialFilters);
       fetchODs(initialFilters);
     }
-  }, [user, fetchDepartments, fetchEmployees, fetchODs, initialFilters, viewMode]);
+  }, [user, fetchODs, initialFilters]);
 
   useEffect(() => {
     fetchODs(filters);
@@ -295,340 +323,121 @@ function ODList() {
 
   const handleApproval = async (id, status, stage, reason = "") => {
     try {
-      const odToUpdate = odRecords.find((record) => record._id === id);
-      const isWithin30Days =
-        new Date(odToUpdate.dateOut) >=
-        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-      if (
-        !isWithin30Days &&
-        (odToUpdate.initialStatus !== "Pending" ||
-          odToUpdate.status[stage] !== "Pending")
-      ) {
-        alert("Cannot change status after 30 days.");
-        return;
-      }
+      const odData = { status, reason: reason.trim() || "No reason provided" };
+      await api.put(`/od/${id}/approve`, odData);
 
-      const odData = {
-        status,
-        reason:
-          status === "Denied" || status === "Rejected" || unlockStatus[id]
-            ? reason.trim() || "No reason provided"
-            : reason,
-      };
-      const response = await api.put(`/od/${id}/approve`, odData, {
-        headers: { Authorization: `Bearer ${localStorage.getItem("token")}` },
-      });
-
-      const updatedODs = odRecords.map((record) => {
-        if (record._id === id) {
-          let newStatus = { ...record.status };
-          let newInitialStatus = record.initialStatus;
-          if (stage === "initial") {
-            newInitialStatus = status;
-            if (status === "Denied") {
-              newStatus.admin = "N/A";
-              newStatus.hod = "N/A";
-              newStatus.ceo = "N/A";
-              newStatus.finalAdmin = "N/A";
-            } else if (status === "Allowed") {
-              newStatus.admin = "Pending";
-            }
-          } else if (stage === "admin") {
-            newStatus.admin = status;
-            if (status === "Denied") {
-              newStatus.hod = "N/A";
-              newStatus.ceo = "N/A";
-              newStatus.finalAdmin = "N/A";
-            } else if (status === "Allowed") {
-              newStatus.hod = "Pending";
-            }
-          } else if (stage === "hod") {
-            newStatus.hod = status;
-            if (status === "Rejected") {
-              newStatus.ceo = "N/A";
-              newStatus.finalAdmin = "N/A";
-            } else if (status === "Approved") {
-              newStatus.ceo = "Pending";
-            }
-          } else if (stage === "ceo") {
-            newStatus.ceo = status;
-            if (status === "Rejected") {
-              newStatus.finalAdmin = "N/A";
-            } else if (status === "Approved") {
-              newStatus.finalAdmin = "Pending";
-            }
-          } else if (stage === "finalAdmin") {
-            newStatus.finalAdmin = status;
-          }
-          return {
-            ...record,
-            status: newStatus,
-            initialStatus: newInitialStatus,
-            statusHistory: [
-              ...(record.statusHistory || []),
-              {
-                stage,
-                status,
-                reason: reason || "No reason provided",
-                changedBy: user._id,
-                changedAt: new Date(),
-              },
-            ],
-          };
-        }
-        return record;
-      });
-      setOdRecords(updatedODs);
-      setUnlockStatus((prev) => ({ ...prev, [id]: false }));
-      alert(`OD ${status.toLowerCase()} successfully.`);
-
-      await api.post("/notifications", {
-        userId: odToUpdate.employeeId,
-        adminId: "admin-user-id",
-        message: `OD status for ${odToUpdate.name} has been updated to ${status} by ${user.loginType}. Reason: ${reason || "No reason provided"}`,
-      });
+      // Refresh the data
+      fetchODs(filters);
+      setShowApprovalModal(null);
+      setApprovalReason("");
     } catch (err) {
       console.error("Approval error:", err);
-      // alert(
-      //   `Failed to update OD status: ${
-      //     err.response?.data?.message || err.message || "Server error"
-      //   }`
-      // );
+      setError(`Failed to update OD status: ${err.response?.data?.message || err.message}`);
     }
-  };
-
-  const handleUnlock = (id) => {
-    setUnlockStatus((prev) => ({ ...prev, [id]: true }));
-  };
-
-  const hodDepartmentName =
-    user?.loginType === "HOD" && user?.department
-      ? departments.find((dep) => dep._id === user.department._id)?.name ||
-        "Unknown"
-      : "";
-
- const filteredOdRecords = useMemo(() => {
-  let records = [...odRecords];
-
-  // HOD shouldn't see own records
-  if (user?.loginType === "HOD" && viewMode === "approval" && user?.employeeId) {
-    records = records.filter(
-      (od) =>
-        od.employeeId !== user.employeeId &&
-        (od.name && user.name ? od.name !== user.name : true)
-    );
-  }
-
-  // CEO should not see certain records
-  if (user?.loginType === "CEO" && viewType === "pending") {
-    records = records.filter(
-      (od) =>
-        !(
-          (od.initialStatus === "Allowed" && od.status?.hod === "Rejected") ||
-          od.initialStatus === "Denied"
-        )
-    );
-  }
-
-  return records;
-}, [odRecords, user, viewMode, viewType]);
-
-
-  const filteredEmployees = useMemo(() => {
-    let result = employees;
-    if (tempFilters.departmentId && tempFilters.departmentId !== "all") {
-      result = result.filter((emp) => {
-        const deptId =
-          typeof emp.department === "object"
-            ? emp.department._id
-            : emp.department;
-        return deptId === tempFilters.departmentId;
-      });
-    }
-    return result;
-  }, [employees, tempFilters.departmentId]);
-
-  const isExtendODAllowed = (od) => {
-    const dateOut = new Date(od.dateOut);
-    const dateIn = new Date(od.dateIn);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    return dateOut.toDateString() !== dateIn.toDateString() && dateIn >= today;
-  };
-
-  const isFinalized = (od) => {
-    return (
-      od.status.finalAdmin === "Acknowledged" ||
-      od.initialStatus === "Denied" ||
-      od.status.admin === "Denied" ||
-      od.status.hod === "Rejected" ||
-      od.status.ceo === "Rejected"
-    );
   };
 
   return (
-    <ContentLayout title={user?.loginType === "Employee" ? "My ODs" : "OD List"}>
-      <Card className="w-full mx-auto shadow-lg border">
-        <CardContent className="p-6">
-          {error && (
-            <div className="mb-4 p-4 bg-red-100 text-red-700 rounded">
-              {error}
-            </div>
-          )}
-          <div className="mb-4 flex gap-4">
-            {user?.loginType === "HOD" && (
-              <>
-                {/* <Button
-                  onClick={() => setViewMode("approval")}
-                  className={`px-4 py-2 rounded-lg ${
-                    viewMode === "approval"
-                      ? "bg-blue-600 text-white"
-                      : "bg-gray-200 text-gray-700"
-                  } hover:bg-blue-600 hover:text-white transition-colors`}
-                >
-                  Approval Requests
-                </Button> */}
-                {/* <Button
-                  onClick={() => setViewMode("own")}
-                  className={`px-4 py-2 rounded-lg ${
-                    viewMode === "own"
-                      ? "bg-blue-600 text-white"
-                      : "bg-gray-200 text-gray-700"
-                  } hover:bg-blue-600 hover:text-white transition-colors`}
-                >
-                  My ODs
-                </Button> */}
-               
-              </>
-            )}
-            <Button
-              onClick={() => {
-                setViewType("pending");
-                setSelectedMonth("all");
-                setCurrentPage(1);
-              }}
-              className={`px-4 py-2 rounded-lg ${
-                viewType === "pending"
-                  ? "bg-blue-600 text-white"
-                  : "bg-gray-200 text-gray-700"
-              } hover:bg-blue-600 hover:text-white transition-colors`}
-            >
-              {user?.loginType === "Employee" ? "Pending ODs" : "Pending Approvals"}
-            </Button>
-            <Button
-              onClick={() => {
-                setViewType("past");
-                setSelectedMonth("all");
-                setCurrentPage(1);
-              }}
-              className={`px-4 py-2 rounded-lg ${
-                viewType === "past"
-                  ? "bg-blue-600 text-white"
-                  : "bg-gray-200 text-gray-700"
-              } hover:bg-blue-600 hover:text-white transition-colors`}
-            >
-              {user?.loginType === "Employee" ? "Past ODs" : "Past Approvals"}
-            </Button>
-            {viewType === "past" && (
-              <Select
-                onValueChange={(value) => {
-                  setSelectedMonth(value);
+    <ContentLayout title={user?.loginType === "Employee" ? "My OD Requests" : "OD Management"}>
+      <div className="space-y-2">
+        
+        {/* Header Section with User Info (for employees) */}
+        {user?.loginType === "Employee" && (
+          <Card className=" border-0 bg-gradient-primary">
+            <CardContent className="p-2">
+              <div className="flex items-center space-x-4 text-primary-foreground">
+                <div className="flex-shrink-0">
+                  <div className="w-12 h-12 bg-white/20 rounded-full flex items-center justify-center">
+                    <User className="w-6 h-6" />
+                  </div>
+                </div>
+                <div>
+                  <h2 className="text-xl font-semibold">{user.name}</h2>
+                  <p className="text-primary-foreground/80">
+                    Employee ID: {user.employeeId} • Department: {user.department?.name || "N/A"}
+                  </p>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* Filter Section */}
+        <Card className="shadow-card">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Filter className="w-5 h-5" />
+              Filters & View Options
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            
+            {/* View Type Selection */}
+            <div className="flex gap-2 mb-4">
+              <Button
+                onClick={() => {
+                  setViewType("pending");
+                  setSelectedMonth("all");
                   setCurrentPage(1);
                 }}
-                value={selectedMonth}
+                variant={viewType === "pending" ? "default" : "outline"}
               >
-                <SelectTrigger className="w-[200px]">
-                  <SelectValue placeholder="Select Month" />
-                </SelectTrigger>
-                <SelectContent>
-                  {months.map((month) => (
-                    <SelectItem key={month.value} value={month.value}>
-                      {month.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-             <Button
-                  onClick={() => setShowGuidelinesModal(true)}
-                  className="px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 hover:text-white transition-colors"
+                <Clock3 className="w-4 h-4 mr-2" />
+                {user?.loginType === "Employee" ? "Pending ODs" : "Pending Approvals"}
+              </Button>
+              <Button
+                onClick={() => {
+                  setViewType("past");
+                  setSelectedMonth("all");
+                  setCurrentPage(1);
+                }}
+                variant={viewType === "past" ? "default" : "outline"}
+              >
+                <History className="w-4 h-4 mr-2" />
+                {user?.loginType === "Employee" ? "Past ODs" : "Past Approvals"}
+              </Button>
+              {viewType === "past" && (
+                <Select
+                  onValueChange={(value) => {
+                    setSelectedMonth(value);
+                    setCurrentPage(1);
+                  }}
+                  value={selectedMonth}
                 >
-                  Module Usage
-                </Button>
-          </div>
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="mb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4"
-          >
-            {user?.loginType === "HOD" ? (
-              viewMode === "own" ? (
-                <>
-                  <div className="flex-1 min-w-[200px]">
-                    <Label htmlFor="employeeName" className="text-sm font-medium">
-                      Employee Name
-                    </Label>
-                    <Input
-                      id="employeeName"
-                      value={user?.name || "Unknown"}
-                      readOnly
-                      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                      placeholder="Your Name"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-[200px]">
-                    <Label htmlFor="employeeId" className="text-sm font-medium">
-                      Employee ID
-                    </Label>
-                    <Input
-                      id="employeeId"
-                      value={user?.employeeId || "Unknown"}
-                      readOnly
-                      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                      placeholder="Your Employee ID"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-[200px]">
-                    <Label htmlFor="departmentId" className="text-sm font-medium">
-                      Department
-                    </Label>
-                    <Input
-                      id="departmentId"
-                      value={hodDepartmentName}
-                      readOnly
-                      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                      placeholder="Your Department"
-                    />
-                  </div>
-                </>
-              ) : (
-                <div className="flex-1 min-w-[200px] relative">
-                  <Label htmlFor="employeeName" className="text-sm font-medium">
-                    Employee Name or ID
-                  </Label>
+                  <SelectTrigger className="w-[200px]">
+                    <SelectValue placeholder="Select Month" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {months.map((month) => (
+                      <SelectItem key={month.value} value={month.value}>
+                        {month.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+
+            {/* Filter Controls */}
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+              
+              {/* Employee Selection (for non-employees) */}
+              {user?.loginType !== "Employee" && (
+                <div>
+                  <Label htmlFor="employeeId">Employee</Label>
                   <Select
                     onValueChange={(value) => {
-                      const selectedEmployee = employees.find(
-                        (emp) => emp.employeeId === value
-                      );
+                      const selectedEmployee = employees.find(emp => emp.employeeId === value);
                       handleChange("name", selectedEmployee?.name || "");
                       handleChange("employeeId", value);
-                      fetchODs({
-                        ...tempFilters,
-                        name: selectedEmployee?.name || "",
-                        employeeId: value,
-                      });
                     }}
                     value={tempFilters.employeeId || ""}
-                    disabled={viewMode === "own"}
                   >
-                    <SelectTrigger className="border px-3 py-2 rounded-md w-full">
-                      <SelectValue placeholder="Select Employee Name" />
+                    <SelectTrigger>
+                      <SelectValue placeholder="Select Employee" />
                     </SelectTrigger>
-                    <SelectContent className="z-50 max-h-60 overflow-y-auto">
+                    <SelectContent className="max-h-60">
                       <SelectItem value="all">All Employees</SelectItem>
-                      {filteredEmployees.map((emp) => (
+                      {employees.map((emp) => (
                         <SelectItem key={emp._id} value={emp.employeeId}>
                           {emp.name} ({emp.employeeId})
                         </SelectItem>
@@ -636,825 +445,426 @@ function ODList() {
                     </SelectContent>
                   </Select>
                 </div>
-              )
-            ) : user?.loginType === "Employee" ? (
-              <>
-                <div className="flex-1 min-w-[200px]">
-                  <Label htmlFor="employeeName" className="text-sm font-medium">
-                    Employee Name
-                  </Label>
-                  <Input
-                    id="employeeName"
-                    value={user?.name || "Unknown"}
-                    readOnly
-                    className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                    placeholder="Your Name"
-                  />
+              )}
+
+              {/* Department Filter (for non-employees) */}
+              {user?.loginType !== "Employee" && (
+                <div>
+                  <Label htmlFor="departmentId">Department</Label>
+                  <Select
+                    onValueChange={(value) => handleChange("departmentId", value)}
+                    value={tempFilters.departmentId}
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="All Departments" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Departments</SelectItem>
+                      {departments.map((dep) => (
+                        <SelectItem key={dep._id} value={dep._id}>
+                          {dep.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
-                <div className="flex-1 min-w-[200px]">
-                  <Label htmlFor="employeeId" className="text-sm font-medium">
-                    Employee ID
-                  </Label>
-                  <Input
-                    id="employeeId"
-                    value={tempFilters.employeeId}
-                    readOnly
-                    className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                    placeholder="Employee ID"
-                  />
-                </div>
-              </>
-            ) : (
-              <div className="flex-1 min-w-[200px] relative">
-                <Label htmlFor="employeeName" className="text-sm font-medium">
-                  Employee Name or ID
-                </Label>
+              )}
+
+              {/* OD Type Filter */}
+              <div>
+                <Label htmlFor="odType">OD Type</Label>
                 <Select
-                  onValueChange={(value) => {
-                    const selectedEmployee = employees.find(
-                      (emp) => emp.employeeId === value
-                    );
-                    handleChange("name", selectedEmployee?.name || "");
-                    handleChange("employeeId", value);
-                    fetchODs({
-                      ...tempFilters,
-                      name: selectedEmployee?.name || "",
-                      employeeId: value,
-                    });
-                  }}
-                  value={tempFilters.employeeId || ""}
+                  onValueChange={(value) => handleChange("odType", value)}
+                  value={tempFilters.odType}
                 >
-                  <SelectTrigger className="border px-3 py-2 rounded-md w-full">
-                    <SelectValue placeholder="Select Employee Name" />
+                  <SelectTrigger>
+                    <SelectValue placeholder="All Types" />
                   </SelectTrigger>
-                  <SelectContent className="z-50 max-h-60 overflow-y-auto">
-                    <SelectItem value="all">All Employees</SelectItem>
-                    {filteredEmployees.map((emp) => (
-                      <SelectItem key={emp._id} value={emp.employeeId}>
-                        {emp.name} ({emp.employeeId})
-                      </SelectItem>
-                    ))}
+                  <SelectContent>
+                    <SelectItem value="all">All Types</SelectItem>
+                    <SelectItem value="hour">Hour-based</SelectItem>
+                    <SelectItem value="single">Single Day</SelectItem>
+                    <SelectItem value="multiple">Multiple Days</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-            )}
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="departmentId">Department</Label>
-              {user?.loginType === "HOD" ? (
-                <Input
-                  id="departmentId"
-                  value={hodDepartmentName}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Department"
-                />
-              ) : user?.loginType === "Employee" ? (
-                <Input
-                  id="departmentId"
-                  value={user?.department?.name || "Unknown"}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Department"
-                />
-              ) : (
+
+              {/* Status Filter */}
+              <div>
+                <Label htmlFor="status">Status</Label>
                 <Select
-                  onValueChange={(value) => {
-                    handleChange("departmentId", value);
-                    fetchEmployees(value);
-                  }}
-                  value={tempFilters.departmentId}
-                  disabled={loading}
+                  onValueChange={(value) => handleChange("status", value)}
+                  value={tempFilters.status}
                 >
-                  <SelectTrigger
-                    id="departmentId"
-                    className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <SelectValue placeholder="All Departments" />
+                  <SelectTrigger>
+                    <SelectValue placeholder="All Statuses" />
                   </SelectTrigger>
-                  <SelectContent className="z-50">
-                    <SelectItem value="all">All Departments</SelectItem>
-                    {departments.map((dep) => (
-                      <SelectItem key={dep._id} value={dep._id}>
-                        {dep.name}
-                      </SelectItem>
-                    ))}
+                  <SelectContent>
+                    <SelectItem value="all">All Statuses</SelectItem>
+                    <SelectItem value="Pending">Pending</SelectItem>
+                    <SelectItem value="Approved">Approved</SelectItem>
+                    <SelectItem value="Rejected">Rejected</SelectItem>
+                    <SelectItem value="Acknowledged">Acknowledged</SelectItem>
                   </SelectContent>
                 </Select>
-              )}
+              </div>
+
+              {/* Date Range */}
+              <div>
+                <Label htmlFor="fromDate">From Date</Label>
+                <Input
+                  id="fromDate"
+                  type="date"
+                  value={tempFilters.fromDate}
+                  onChange={(e) => handleChange("fromDate", e.target.value)}
+                />
+              </div>
+
+              <div>
+                <Label htmlFor="toDate">To Date</Label>
+                <Input
+                  id="toDate"
+                  type="date"
+                  value={tempFilters.toDate}
+                  onChange={(e) => handleChange("toDate", e.target.value)}
+                />
+              </div>
+
+              {/* Filter Button */}
+              <div className="flex items-end">
+                <Button onClick={handleFilter} className="w-full">
+                  Apply Filters
+                </Button>
+              </div>
             </div>
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="status">Approval Status (Any Stage)</Label>
-              <Select
-                onValueChange={(value) => handleChange("status", value)}
-                value={tempFilters.status}
-                disabled={loading}
-              >
-                <SelectTrigger
-                  id="status"
-                  className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <SelectValue placeholder="All Statuses" />
-                </SelectTrigger>
-                <SelectContent className="z-50">
-                  <SelectItem value="all">All Statuses</SelectItem>
-                  <SelectItem value="Pending">Pending</SelectItem>
-                  <SelectItem value="Allowed">Allowed</SelectItem>
-                  <SelectItem value="Denied">Denied</SelectItem>
-                  <SelectItem value="Approved">Approved</SelectItem>
-                  <SelectItem value="Rejected">Rejected</SelectItem>
-                  <SelectItem value="Acknowledged">Acknowledged</SelectItem>
-                  <SelectItem value="N/A">N/A</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="fromDate">From Date</Label>
-              <Input
-                id="fromDate"
-                name="fromDate"
-                type="date"
-                value={tempFilters.fromDate}
-                onChange={(e) => handleChange("fromDate", e.target.value)}
-                className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                disabled={loading}
-              />
-            </div>
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="toDate">To Date</Label>
-              <Input
-                id="toDate"
-                name="toDate"
-                type="date"
-                value={tempFilters.toDate}
-                onChange={(e) => handleChange("toDate", e.target.value)}
-                className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                disabled={loading}
-              />
-            </div>
-            <div className="flex gap-2 items-end">
-              <Button
-                onClick={handleFilter}
-                className="px-4 py-2 bg-blue-600 text-white"
-              >
-                Filter
-              </Button>
-            </div>
-          </motion.div>
-          <div className="overflow-x-auto">
-            <Table className="min-w-full">
-              <TableHeader>
-                <TableRow className="border-b">
-                  <TableHead className="font-semibold">Employee</TableHead>
-                  <TableHead className="font-semibold">Date Out</TableHead>
-                  <TableHead className="font-semibold">Date In</TableHead>
-                  <TableHead className="font-semibold">Purpose</TableHead>
-                  <TableHead className="font-semibold">Place/Unit</TableHead>
-                  <TableHead className="font-semibold">View Details</TableHead>
-                  <TableHead className="font-semibold">Punch Details</TableHead>
-                  <TableHead className="font-semibold">Initial Status (HoD)</TableHead>
-                  <TableHead className="font-semibold">Initial Status (Admin)</TableHead>
-                  <TableHead className="font-semibold">Status (HOD)</TableHead>
-                  <TableHead className="font-semibold">Status (CEO)</TableHead>
-                  <TableHead className="font-semibold">Status (Admin)</TableHead>
-                  {["HOD", "CEO", "Admin"].includes(user?.loginType) &&
-                    viewMode !== "own" && (
-                      <TableHead className="font-semibold">Action</TableHead>
+          </CardContent>
+        </Card>
+
+        {/* Error Message */}
+        {error && (
+          <Card className="border-destructive/20 bg-destructive/5">
+            <CardContent className="p-4">
+              <div className="flex items-center space-x-2 text-destructive">
+                <AlertCircle className="w-4 h-4" />
+                <span>{error}</span>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {/* OD Records Table */}
+        <Card className="shadow-card">
+          <CardContent className="p-0">
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow className="border-b border-border/60">
+                    {user?.loginType !== "Employee" && (
+                      <TableHead className="font-semibold">Employee</TableHead>
                     )}
-                  {user?.loginType === "Employee" && (
-                    <TableHead className="font-semibold">Extend OD</TableHead>
-                  )}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={
-                        user?.loginType === "Employee"
-                          ? 13
-                          : ["HOD", "CEO", "Admin"].includes(user?.loginType) &&
-                            viewMode !== "own"
-                          ? 13
-                          : 12
-                      }
-                      className="text-center py-4"
-                    >
-                      Loading...
-                    </TableCell>
+                    <TableHead className="font-semibold">
+                      <div className="flex items-center gap-1">
+                        <Calendar className="w-4 h-4" />
+                        Dates
+                      </div>
+                    </TableHead>
+                    <TableHead className="font-semibold">
+                      <div className="flex items-center gap-1">
+                        <FileText className="w-4 h-4" />
+                        Purpose & Place
+                      </div>
+                    </TableHead>
+                    <TableHead className="font-semibold">OD Type</TableHead>
+                    {/* Gate Pass column only for hour-based ODs */}
+                    <TableHead className="font-semibold">Gate Pass</TableHead>
+                    <TableHead className="font-semibold">Approver 1</TableHead>
+                    <TableHead className="font-semibold">Approver 2</TableHead>
+                    <TableHead className="font-semibold">Approver 3</TableHead>
+                    <TableHead className="font-semibold">Actions</TableHead>
                   </TableRow>
-                ) : filteredOdRecords.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={
-                        user?.loginType === "Employee"
-                          ? 13
-                          : ["HOD", "CEO", "Admin"].includes(user?.loginType) &&
-                            viewMode !== "own"
-                          ? 13
-                          : 12
-                      }
-                      className="text-center py-4"
-                    >
-                      No OD records found.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredOdRecords.map((od) => {
-                    const isWithin30Days =
-                      new Date(od.dateOut) >=
-                      new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-                    return (
-                      <TableRow key={od._id} className="hover:bg-gray-50">
-                        <TableCell>{od.name}</TableCell>
-                        <TableCell>{formatDate(od.dateOut)}</TableCell>
-                        <TableCell>{formatDate(od.dateIn)}</TableCell>
-                        <TableCell>{od.purpose}</TableCell>
-                        <TableCell>{od.placeUnitVisit}</TableCell>
-                        <TableCell>
-                          <Button
-                            size="sm"
-                            onClick={() => setSelectedOD(od)}
-                            className="bg-blue-600 text-white"
-                          >
-                            View
-                          </Button>
-                        </TableCell>
-                        <TableCell>
-                          <Button
-                            size="sm"
-                            onClick={() => setSelectedPunchOD(od)}
-                            className="bg-green-600 text-white"
-                          >
-                            Punch Details
-                          </Button>
-                        </TableCell>
-                        <TableCell>{od.initialStatus || "Pending"}</TableCell>
-                        <TableCell>{od.status.admin || "Pending"}</TableCell>
-                        <TableCell>{od.status.hod || "Pending"}</TableCell>
-                        <TableCell>{od.status.ceo || "Pending"}</TableCell>
-                        <TableCell>{od.status.finalAdmin || "Pending"}</TableCell>
-                        {["HOD", "CEO", "Admin"].includes(user?.loginType) &&
-                          viewMode !== "own" && (
+                </TableHeader>
+                <TableBody>
+                  {loading ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={user?.loginType === "Employee" ? 8 : 9}
+                        className="text-center py-8"
+                      >
+                        <div className="flex items-center justify-center space-x-2">
+                          <div className="animate-spin rounded-full h-6 w-6 border-b-2 border-primary"></div>
+                          <span>Loading OD records...</span>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ) : odRecords.length === 0 ? (
+                    <TableRow>
+                      <TableCell
+                        colSpan={user?.loginType === "Employee" ? 8 : 9}
+                        className="text-center py-8 text-muted-foreground"
+                      >
+                        No OD records found.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    <AnimatePresence>
+                      {odRecords.map((od, index) => (
+                        <motion.tr
+                          key={od._id}
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -20 }}
+                          transition={{ duration: 0.3, delay: index * 0.1 }}
+                          className="hover:bg-muted/50 transition-colors"
+                        >
+                          {user?.loginType !== "Employee" && (
                             <TableCell>
-                              {user.loginType === "HOD" &&
-                                od.initialStatus === "Pending" && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="default"
-                                      size="sm"
-                                      className="bg-blue-600 hover:bg-blue-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "allow",
-                                          stage: "initial",
-                                        })
-                                      }
-                                      disabled={loading || od.initialStatus !== "Pending"}
-                                      aria-label={`Allow OD for ${od.name}`}
-                                    >
-                                      Allow
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="sm"
-                                      className="bg-red-600 hover:bg-red-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "deny",
-                                          stage: "initial",
-                                        })
-                                      }
-                                      disabled={loading || od.initialStatus !== "Pending"}
-                                      aria-label={`Deny OD for ${od.name}`}
-                                    >
-                                      Deny
-                                    </Button>
-                                  </div>
-                                )}
-                              {user.loginType === "Admin" &&
-                                od.initialStatus === "Allowed" &&
-                                od.status.admin === "Pending" && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="default"
-                                      size="sm"
-                                      className="bg-blue-600 hover:bg-blue-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "allow",
-                                          stage: "admin",
-                                        })
-                                      }
-                                      disabled={loading || od.status.admin !== "Pending"}
-                                      aria-label={`Allow OD for ${od.name}`}
-                                    >
-                                      Allow
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="sm"
-                                      className="bg-red-600 hover:bg-red-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "deny",
-                                          stage: "admin",
-                                        })
-                                      }
-                                      disabled={loading || od.status.admin !== "Pending"}
-                                      aria-label={`Deny OD for ${od.name}`}
-                                    >
-                                      Deny
-                                    </Button>
-                                  </div>
-                                )}
-                              {user.loginType === "HOD" &&
-                                od.initialStatus === "Allowed" &&
-                                od.status.admin === "Allowed" &&
-                                od.status.hod === "Pending" && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="default"
-                                      size="sm"
-                                      className="bg-blue-600 hover:bg-blue-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "approve",
-                                          stage: "hod",
-                                        })
-                                      }
-                                      disabled={loading || od.status.hod !== "Pending"}
-                                      aria-label={`Approve OD for ${od.name}`}
-                                    >
-                                      Approve
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="sm"
-                                      className="bg-red-600 hover:bg-red-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "reject",
-                                          stage: "hod",
-                                        })
-                                      }
-                                      disabled={loading || od.status.hod !== "Pending"}
-                                      aria-label={`Reject OD for ${od.name}`}
-                                    >
-                                      Reject
-                                    </Button>
-                                  </div>
-                                )}
-                              {user.loginType === "CEO" &&
-                                od.initialStatus === "Allowed" &&
-                                od.status.admin === "Allowed" &&
-                                od.status.hod === "Approved" &&
-                                od.status.ceo === "Pending" && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="default"
-                                      size="sm"
-                                      className="bg-blue-600 hover:bg-blue-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "approve",
-                                          stage: "ceo",
-                                        })
-                                      }
-                                      disabled={loading || od.status.ceo !== "Pending"}
-                                      aria-label={`Approve OD for ${od.name}`}
-                                    >
-                                      Approve
-                                    </Button>
-                                    <Button
-                                      variant="destructive"
-                                      size="sm"
-                                      className="bg-red-600 hover:bg-red-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "reject",
-                                          stage: "ceo",
-                                        })
-                                      }
-                                      disabled={loading || od.status.ceo !== "Pending"}
-                                      aria-label={`Reject OD for ${od.name}`}
-                                    >
-                                      Reject
-                                    </Button>
-                                  </div>
-                                )}
-                              {user.loginType === "Admin" &&
-                                od.initialStatus === "Allowed" &&
-                                od.status.admin === "Allowed" &&
-                                od.status.hod === "Approved" &&
-                                od.status.ceo === "Approved" &&
-                                od.status.finalAdmin === "Pending" && (
-                                  <div className="flex gap-2">
-                                    <Button
-                                      variant="default"
-                                      size="sm"
-                                      className="bg-blue-600 hover:bg-blue-700 text-white"
-                                      onClick={() =>
-                                        setShowApprovalModal({
-                                          id: od._id,
-                                          action: "acknowledge",
-                                          stage: "finalAdmin",
-                                        })
-                                      }
-                                      disabled={loading || od.status.finalAdmin !== "Pending"}
-                                      aria-label={`Acknowledge OD for ${od.name}`}
-                                    >
-                                      Acknowledge
-                                    </Button>
-                                  </div>
-                                )}
-                              {isFinalized(od) && !unlockStatus[od._id] && (
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  className="bg-yellow-500 hover:bg-yellow-600 text-white"
-                                  onClick={() => handleUnlock(od._id)}
-                                  disabled={loading || !isWithin30Days}
-                                  aria-label={`Unlock OD for ${od.name}`}
-                                >
-                                  Unlock
-                                </Button>
-                              )}
-                              {isFinalized(od) && unlockStatus[od._id] && (
-                                <div className="flex gap-2">
-                                  <Button
-                                    variant="default"
-                                    size="sm"
-                                    className="bg-blue-600 hover:bg-blue-700 text-white"
-                                    onClick={() =>
-                                      setShowApprovalModal({
-                                        id: od._id,
-                                        action:
-                                          user.loginType === "Admin" ? "acknowledge" : "approve",
-                                        stage:
-                                          user.loginType === "Admin" &&
-                                          od.status.admin === "Pending"
-                                            ? "admin"
-                                            : user.loginType === "Admin"
-                                            ? "finalAdmin"
-                                            : user.loginType.toLowerCase(),
-                                      })
-                                    }
-                                    disabled={loading}
-                                    aria-label={`Grant Approval for ${od.name}`}
-                                  >
-                                    {user.loginType === "Admin" ? "Acknowledge" : "Approve"}
-                                  </Button>
-                                  <Button
-                                    variant="destructive"
-                                    size="sm"
-                                    className="bg-red-600 hover:bg-red-700 text-white"
-                                    onClick={() =>
-                                      setShowApprovalModal({
-                                        id: od._id,
-                                        action: "reject",
-                                        stage:
-                                          user.loginType === "Admin" &&
-                                          od.status.admin === "Pending"
-                                            ? "admin"
-                                            : user.loginType === "Admin"
-                                            ? "finalAdmin"
-                                            : user.loginType.toLowerCase(),
-                                      })
-                                    }
-                                    disabled={loading}
-                                    aria-label={`Dismiss Approval for ${od.name}`}
-                                  >
-                                    Reject
-                                  </Button>
+                              <div className="flex items-center space-x-2">
+                                <div className="w-8 h-8 bg-primary/10 rounded-full flex items-center justify-center">
+                                  <User className="w-4 h-4 text-primary" />
                                 </div>
-                              )}
+                                <div>
+                                  <div className="font-medium">{od.name}</div>
+                                  <div className="text-xs text-muted-foreground">{od.employeeId}</div>
+                                </div>
+                              </div>
                             </TableCell>
                           )}
-                        {user?.loginType === "Employee" && (
+                          
                           <TableCell>
-                            <Button
-                              size="sm"
-                              onClick={() =>
-                                navigate("/employee/od", { state: { od: od } })
-                              }
-                              className="bg-red-600 text-white hover:bg-red-700"
-                              disabled={!isExtendODAllowed(od)}
-                              aria-label={`Extend OD for ${od.name}`}
-                            >
-                              Extend OD
-                            </Button>
+                            <div className="space-y-1">
+                              <div className="flex items-center gap-1 text-sm">
+                                <Calendar className="w-3 h-3" />
+                                <span className="font-medium">Out:</span> {formatDate(od.dateOut)}
+                              </div>
+                              <div className="flex items-center gap-1 text-sm text-muted-foreground">
+                                <Calendar className="w-3 h-3" />
+                                <span className="font-medium">In:</span> {formatDate(od.dateIn)}
+                              </div>
+                              {od.timeOut && (
+                                <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                                  <Clock className="w-3 h-3" />
+                                  {od.timeOut} {od.timeIn && `- ${od.timeIn}`}
+                                </div>
+                              )}
+                            </div>
                           </TableCell>
-                        )}
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
+
+                          <TableCell>
+                            <div className="space-y-1">
+                              <div className="font-medium text-sm line-clamp-2">{od.purpose}</div>
+                              <div className="flex items-center gap-1 text-xs text-muted-foreground">
+                                <MapPin className="w-3 h-3" />
+                                {od.placeUnitVisit}
+                              </div>
+                            </div>
+                          </TableCell>
+
+                          <TableCell>
+                            <span className="inline-flex items-center px-2 py-1 rounded-md text-xs font-medium border bg-muted/50 text-muted-foreground border-border capitalize">
+                              {od.odType}
+                              {od.subtype && ` (${od.subtype})`}
+                            </span>
+                            {od.numberOfDays && (
+                              <div className="text-xs text-muted-foreground mt-1">
+                                {od.numberOfDays} day{od.numberOfDays !== 1 ? 's' : ''}
+                              </div>
+                            )}
+                          </TableCell>
+
+                          {/* Gate Pass Status */}
+                          <TableCell>
+                            <StatusBadge status={getEffectiveStatus(od, "initial")}>
+                              {getEffectiveStatus(od, "initial")}
+                            </StatusBadge>
+                          </TableCell>
+
+                          {/* Approver Levels */}
+                          {["level1", "level2", "level3"].map((level) => (
+                            <TableCell key={level}>
+                              <StatusBadge status={getEffectiveStatus(od, level)}>
+                                {getEffectiveStatus(od, level)}
+                              </StatusBadge>
+                            </TableCell>
+                          ))}
+
+                          <TableCell>
+                            <div className="flex items-center space-x-2">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setSelectedOD(od)}
+                              >
+                                <Eye className="w-3 h-3 mr-1" />
+                                View
+                              </Button>
+                              
+                              {od.statusHistory && od.statusHistory.length > 0 && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setShowStatusHistory(od)}
+                                >
+                                  <History className="w-3 h-3 mr-1" />
+                                  History
+                                </Button>
+                              )}
+                            </div>
+                          </TableCell>
+                        </motion.tr>
+                      ))}
+                    </AnimatePresence>
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Pagination */}
+        {total > itemsPerPage && (
+          <div className="flex justify-center">
             <Pagination
               currentPage={currentPage}
-              itemsPerPage={itemsPerPage}
-              totalItems={total}
+              totalPages={Math.ceil(total / itemsPerPage)}
               onPageChange={setCurrentPage}
-              onPageSizeChange={(size) => {
-                setItemsPerPage(size);
-                setCurrentPage(1);
-              }}
             />
-            <Dialog
-              open={showGuidelinesModal}
-              onOpenChange={() => setShowGuidelinesModal(false)}
-            >
-              <DialogContent className="max-w-lg max-h-[530px] p-6 bg-white shadow-lg rounded-lg border border-gray-200">
-                <DialogHeader>
-                  <DialogTitle className="text-2xl font-bold text-red-800">
-                    OD Approval Guidelines
-                  </DialogTitle>
-                  <DialogDescription className="text-gray-600">
-                    Guidelines for Heads of Department (HODs) and Admins on managing OD requests.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4 mt-4">
-                  <ul className="list-disc pl-5 space-y-2 text-sm text-gray-700">
-                    <li>
-                      <strong className="text-base text-blue-800">Review OD Details:</strong> The details provided in the OD request, accessible via the "View Details" button, include the purpose, place/unit of visit, and requested dates/times. Verify these details for accuracy and relevance to the employee's duties.
-                    </li>
-                    <li>
-                      <strong className="text-base text-blue-800">Cross-Check Punch Details:</strong> Use the "Punch Details" button to review the actual punch-in and punch-out times recorded for the OD. These should align with the submitted OD details to confirm the employee's activities during the OD period.
-                    </li>
-                    <li>
-                      <strong className="text-base text-blue-800">Approval Flow:</strong>
-                      <ul className="list-circle pl-5 mt-1">
-                        <li><strong>HOD Initial Decision:</strong> HODs first decide to "Allow" or "Deny" the OD request. If denied, a reason is required.</li>
-                        <li><strong>Admin Permission:</strong> If HOD allows, Admins decide to "Allow" or "Deny" the OD, determining if the employee can leave the premises. A reason is required for denial.</li>
-                        <li><strong>HOD Approval:</strong> If Admin allows, HODs can "Approve" or "Reject" the OD based on criteria (e.g., punch times). A reason is required for rejection.</li>
-                        <li><strong>CEO Approval:</strong> If HOD approves, CEOs can "Approve" or "Reject" the OD. A reason is required for rejection.</li>
-                        <li><strong>Admin Acknowledgment:</strong> If CEO approves, Admins acknowledge the OD to finalize the process.</li>
-                      </ul>
-                    </li>
-                    <li>
-                      <strong className="text-base text-blue-800">Re-evaluate Decisions:</strong> A <span className="text-red-800">30 Days Window</span> is provided for re-evaluation. Use the "Unlock" button, available after final acknowledgment or denial/rejection, to revisit a previously finalized OD if new information (e.g., punch time discrepancies) suggests misuse. Upon unlocking, you can either:
-                      <ul className="list-circle pl-5 mt-1">
-                        <li><strong className="text-base text-blue-800">Grant Approval:</strong> Re-approve, re-allow, or acknowledge the OD request with an optional reason.</li>
-                        <li><strong className="text-base text-blue-800">Dismiss Approval:</strong> Reject or deny the OD request, providing a mandatory reason for the change.</li>
-                      </ul>
-                    </li>
-                  </ul>
-                </div>
-              </DialogContent>
-            </Dialog>
-            <Dialog
-              open={!!selectedOD}
-              onOpenChange={() => setSelectedOD(null)}
-              className="relative"
-            >
-              <DialogContent className="max-w-md p-4 bg-white shadow-lg rounded-lg border border-gray-200">
-                <DialogHeader>
-                  <DialogTitle className="text-lg font-semibold">
-                    OD Details for {selectedOD?.name}
-                  </DialogTitle>
-                  <DialogDescription>
-                    Detailed information about the selected OD request.
-                  </DialogDescription>
-                </DialogHeader>
-                {selectedOD && (
-                  <div className="space-y-3 mt-4">
- <p>
-   <span className="text-blue-800 font-bold">Initial Status: </span>{" "}
-  {selectedOD?.initialStatus === "Denied" || selectedOD?.status?.admin === "Denied" 
-    ? <span className="text-red-600 font-semibold">Denied</span> 
-    : selectedOD?.initialStatus === "Pending" || selectedOD?.status?.admin === "Pending"  
-      ? <span className="text-yellow-600 font-semibold">Pending</span> 
-      : selectedOD?.initialStatus === "Allowed" && selectedOD?.status?.admin === "Allowed" 
-        ? <span className="text-green-600 font-semibold">Allowed</span> 
-        : <span className="text-gray-600">N/A</span>}
-</p>
-                    <p>
-                      <strong>Date Out:</strong>{" "}
-                      {formatDate(selectedOD.dateOut)}
-                    </p>
-                    <p>
-                      <strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}
-                    </p>
-                    <p>
-                      <strong>Date In:</strong>{" "}
-                      {formatDate(selectedOD.dateIn)}
-                    </p>
-                    <p>
-                      <strong>Time In:</strong> {selectedOD.timeIn || "N/A"}
-                    </p>
-                    <p>
-                      <strong>Purpose:</strong> {selectedOD.purpose}
-                    </p>
-                    <p>
-                      <strong>Place/Unit Visit:</strong>{" "}
-                      {selectedOD.placeUnitVisit}
-                    </p>
-    <p>
-  <strong>Status History:</strong>
-  <ul className="list-disc pl-5 mt-2">
-    {selectedOD?.statusHistory?.length > 0 ? (
-      selectedOD.statusHistory.map((history, index) => {
-        const stageDisplay = index === 0 ? "INITIAL REQUEST" :
-                            index === 1 || history.stage === "hod" ? "HOD" : 
-                            index === 2 && history.stage === "admin" ? "ADMIN" :
-                            history.stage === "admin" ? "ADMIN" :
-                            history.stage === "hod" ? "HOD" :
-                            history.stage === "ceo" ? "CEO" :
-                            history.stage === "finalAdmin" ? "ADMIN" :
-                            history.stage;
-        const stageColor = index === 0 ? "" :
-                          index === 1 || history.stage === "hod" ? "" : 
-                          index === 2 && history.stage === "admin" ? "" :
-                          history.stage === "admin" ? "" :
-                          history.stage === "ceo" ? "" :
-                          "";
-        return (
-          <li key={index} className={`text-sm ${stageColor}`}>
-            <strong>{stageDisplay}:</strong>{" "}
-            {history.status}
-         {(history.reason && history.reason.trim() !== "" && history.status !== "Allowed" && history.status !== "Acknowledged" && history.status !== "Approved") && ` (Reason: ${history.reason})`}
-            {" on "}
-           {(() => {
-  const date = new Date(history.changedAt);
-  const day = String(date.getDate()).padStart(2, '0');
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const year = date.getFullYear();
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  return `${day}/${month}/${year}, ${time}`;
-})()}
-
-          </li>
-        );
-      })
-    ) : (
-      <li className="text-sm">No status history available</li>
-    )}
-  </ul>
-</p>
-                  </div>
-                )}
-              </DialogContent>
-            </Dialog>
-            <Dialog
-              open={!!selectedPunchOD}
-              onOpenChange={() => setSelectedPunchOD(null)}
-              className="relative"
-            >
-              <DialogContent className="max-w-md p-4 bg-white shadow-lg rounded-lg border border-gray-200">
-                <DialogHeader>
-                  <DialogTitle className="text-lg font-semibold">
-                    Punch Details for {selectedPunchOD?.name}
-                  </DialogTitle>
-                </DialogHeader>
-                {selectedPunchOD && selectedPunchOD.actualPunchTimes && (
-                  <div className="space-y-2 mt-2">
-                    <u>Actual Punch Times:</u>
-                    <ul className="list-disc pl-5 mt-2">
-                      {selectedPunchOD.actualPunchTimes.length > 1 &&
-                        selectedPunchOD.actualPunchTimes.map(
-                          (punch, index, array) => {
-                            if (index >= array.length - 1) return null;
-
-                            const timeOut = punch.actualTimeOut
-                              ? new Date(punch.actualTimeOut)
-                                  .toISOString()
-                                  .split("T")[1]
-                                  .split(".")[0]
-                              : "N/A";
-                            const timeIn = array[index + 1]?.actualTimeIn
-                              ? new Date(array[index + 1].actualTimeIn)
-                                  .toISOString()
-                                  .split("T")[1]
-                                  .split(".")[0]
-                              : "N/A";
-
-                            return (
-                              <li key={punch.punchId} className="text-sm">
-                                <strong>Pair {index + 1}:</strong>{" "}
-                                <span>Time Out: {timeOut}</span>{" "}
-                                <span>→ Time In: {timeIn}</span>
-                              </li>
-                            );
-                          }
-                        )}
-                    </ul>
-                  </div>
-                )}
-              </DialogContent>
-            </Dialog>
-            <Dialog
-              open={!!showApprovalModal}
-              onOpenChange={() => {
-                setShowApprovalModal(null);
-                setApprovalReason("");
-              }}
-            >
-              <DialogContent className="max-w-md p-4 bg-white shadow-lg rounded-lg border border-gray-200">
-                <DialogHeader>
-                  <DialogTitle className="text-lg font-semibold">
-                    {showApprovalModal?.action === "allow"
-                      ? "Allow OD"
-                      : showApprovalModal?.action === "deny"
-                      ? "Deny OD"
-                      : showApprovalModal?.action === "approve"
-                      ? "Approve OD"
-                      : showApprovalModal?.action === "reject"
-                      ? "Reject OD"
-                      : "Acknowledge OD"}
-                  </DialogTitle>
-                  <DialogDescription>
-                    {showApprovalModal?.action === "allow" ||
-                    showApprovalModal?.action === "approve" ||
-                    showApprovalModal?.action === "acknowledge"
-                      ? "Optionally provide a reason for this action."
-                      : "Please provide a reason for this action."}
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-4 mt-4">
-                  <div>
-                    <Label htmlFor="reason">
-                      Reason{" "}
-                      {showApprovalModal?.action === "allow" ||
-                      showApprovalModal?.action === "approve" ||
-                      showApprovalModal?.action === "acknowledge"
-                        ? "(Optional)"
-                        : "(Required)"}
-                    </Label>
-                    <Textarea
-                      id="reason"
-                      value={approvalReason}
-                      onChange={(e) => setApprovalReason(e.target.value)}
-                      placeholder={
-                        showApprovalModal?.action === "allow" ||
-                        showApprovalModal?.action === "approve" ||
-                        showApprovalModal?.action === "acknowledge"
-                          ? "Enter reason (optional)"
-                          : "Enter reason (required)"
-                      }
-                      className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                    />
-                  </div>
-                  <div className="flex gap-2 justify-end">
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setShowApprovalModal(null);
-                        setApprovalReason("");
-                      }}
-                      className="border-gray-300"
-                    >
-                      Cancel
-                    </Button>
-                    <Button
-                      onClick={() => {
-                        const odRecord = odRecords.find(
-                          (record) => record._id === showApprovalModal?.id
-                        );
-                        const status =
-                          showApprovalModal.action === "allow"
-                            ? "Allowed"
-                            : showApprovalModal.action === "deny"
-                            ? "Denied"
-                            : showApprovalModal.action === "approve"
-                            ? "Approved"
-                            : showApprovalModal.action === "reject"
-                            ? "Rejected"
-                            : "Acknowledged";
-                        handleApproval(
-                          showApprovalModal.id,
-                          status,
-                          showApprovalModal.stage,
-                          approvalReason
-                        );
-                        setShowApprovalModal(null);
-                        setApprovalReason("");
-                      }}
-                      className="bg-blue-600 text-white hover:bg-blue-700"
-                      disabled={
-                        (showApprovalModal?.action === "deny" ||
-                          showApprovalModal?.action === "reject" ||
-                          unlockStatus[showApprovalModal?.id]) &&
-                        !approvalReason.trim()
-                      }
-                    >
-                      Save
-                    </Button>
-                  </div>
-                </div>
-              </DialogContent>
-            </Dialog>
           </div>
-        </CardContent>
-      </Card>
+        )}
+
+        {/* OD Details Modal */}
+        <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
+          <DialogContent className="max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>OD Request Details</DialogTitle>
+              <DialogDescription>
+                Complete information about the OD request
+              </DialogDescription>
+            </DialogHeader>
+            {selectedOD && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-sm font-medium text-muted-foreground">Employee</Label>
+                    <p className="font-medium">{selectedOD.name} ({selectedOD.employeeId})</p>
+                  </div>
+                  <div>
+                    <Label className="text-sm font-medium text-muted-foreground">OD Type</Label>
+                    <p className="font-medium capitalize">
+                      {selectedOD.odType}
+                      {selectedOD.subtype && ` (${selectedOD.subtype})`}
+                    </p>
+                  </div>
+                  <div>
+                    <Label className="text-sm font-medium text-muted-foreground">Date Out</Label>
+                    <p className="font-medium">{formatDate(selectedOD.dateOut)}</p>
+                  </div>
+                  <div>
+                    <Label className="text-sm font-medium text-muted-foreground">Date In</Label>
+                    <p className="font-medium">{formatDate(selectedOD.dateIn)}</p>
+                  </div>
+                  {selectedOD.timeOut && (
+                    <>
+                      <div>
+                        <Label className="text-sm font-medium text-muted-foreground">Time Out</Label>
+                        <p className="font-medium">{selectedOD.timeOut}</p>
+                      </div>
+                      <div>
+                        <Label className="text-sm font-medium text-muted-foreground">Time In</Label>
+                        <p className="font-medium">{selectedOD.timeIn || "Not specified"}</p>
+                      </div>
+                    </>
+                  )}
+                </div>
+                
+                <div>
+                  <Label className="text-sm font-medium text-muted-foreground">Purpose</Label>
+                  <p className="font-medium">{selectedOD.purpose}</p>
+                </div>
+                
+                <div>
+                  <Label className="text-sm font-medium text-muted-foreground">Place/Unit to Visit</Label>
+                  <p className="font-medium">{selectedOD.placeUnitVisit}</p>
+                </div>
+
+                {selectedOD.numberOfDays && (
+                  <div>
+                    <Label className="text-sm font-medium text-muted-foreground">Number of Days</Label>
+                    <p className="font-medium">{selectedOD.numberOfDays}</p>
+                  </div>
+                )}
+
+                <div className="border-t pt-4">
+                  <h4 className="font-semibold mb-3">Approval Status</h4>
+                  <div className="space-y-2">
+                    {selectedOD.odType === "hour" && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-sm font-medium">Gate Pass:</span>
+                        <StatusBadge status={selectedOD.initialStatus || "Pending"}>
+                          {selectedOD.initialStatus || "Pending"}
+                        </StatusBadge>
+                      </div>
+                    )}
+                    
+                    {["level1", "level2", "level3"].map((level) => (
+                      <div key={level} className="flex justify-between items-center">
+                        <span className="text-sm font-medium">{getApproverLevelName(level)}:</span>
+                        <StatusBadge status={getEffectiveStatus(selectedOD, level)}>
+                          {getEffectiveStatus(selectedOD, level)}
+                        </StatusBadge>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+
+        {/* Status History Modal */}
+        <Dialog open={!!showStatusHistory} onOpenChange={() => setShowStatusHistory(null)}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle>Status History</DialogTitle>
+              <DialogDescription>
+                Track the approval journey of this OD request
+              </DialogDescription>
+            </DialogHeader>
+            {showStatusHistory && (
+              <div className="space-y-3">
+                {showStatusHistory.statusHistory?.map((history, index) => (
+                  <div key={index} className="flex items-start space-x-3 p-3 rounded-lg bg-muted/30">
+                    <div className="flex-shrink-0 mt-1">
+                      {history.status === "Approved" || history.status === "Allowed" ? (
+                        <CheckCircle className="w-4 h-4 text-success" />
+                      ) : history.status === "Rejected" || history.status === "Denied" ? (
+                        <XCircle className="w-4 h-4 text-destructive" />
+                      ) : (
+                        <Clock3 className="w-4 h-4 text-warning" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between mb-1">
+                        <span className="text-sm font-medium">
+                          {getApproverLevelName(history.stage)}
+                        </span>
+                        <StatusBadge status={history.status} className="text-xs">
+                          {history.status}
+                        </StatusBadge>
+                      </div>
+                      {history.reason && (
+                        <p className="text-xs text-muted-foreground mb-1">{history.reason}</p>
+                      )}
+                      <p className="text-xs text-muted-foreground">
+                        {new Date(history.changedAt).toLocaleString()}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      </div>
     </ContentLayout>
   );
 }

@@ -31,6 +31,7 @@ const attendanceSchema = new mongoose.Schema({
       'FN: Present [LA: Approval Pending] & AN: -',
       'FN: Present [LA: Allowed] & AN: -',
       'FN: Present [LA: Deducted(CL)]& AN: -',
+      'FN: Present [LA: Deducted(Salary)]',
       'FN: Present [LA: Deducted(Salary)]& AN: -',
       'FN: Present [LA: Deducted(CL)]',
       'FN: Present [LA: Deducted(CL)] & AN: -',

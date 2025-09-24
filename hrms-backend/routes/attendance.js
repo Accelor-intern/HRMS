@@ -617,7 +617,7 @@ router.put('/:id', auth, async (req, res) => {
     // Validate status if provided using the model
     if (status) {
       const validStatuses = [
-        'Present', 'Absent', 'Half Day', 'Present (HD)', 'Present & Absent (HD)', 'Present(-)', 
+        'Present','FN: Present [LA: Deducted(Salary)]','Absent', 'Half Day', 'Present (HD)', 'Present & Absent (HD)', 'Present(-)', 
         'Present (HD: First Half)', 'Present (HD: Afternoon)', 'Present & Absent (HD: Afternoon)', 
         'AWI', 'LA', 'FN: Late Arrival', 'AN: Late Arrival', 'FN: Present', 'FN: AWI & AN: LA', 
         'FN: LA', 'Leave (Approved)', 'Leave (Approval Pending)', 'Leave (Approved) & Present (HD)', 
@@ -639,7 +639,7 @@ router.put('/:id', auth, async (req, res) => {
         'Present [LA: Deducted(CL)]', 'FN: Present [LA: Allowed] & AN: -','Present [LA: Deducted(Compensatory)]', 'Present [LA: Deducted(Salary)]',
         'FN: Present (LA) & AN: Present', 'FN: Present [LA: Approval Pending] & AN: Present', 
         'FN: Present [LA: Allowed] & AN: Present', 'FN: Present [LA: Approval Pending] & AN: -','FN: Present [LA: Approval Pending]' ,'FN: Present (LA) & AN: -','FN: Present [LA: Deducted(CL)] & AN: Present', 
-        'FN: Present [LA: Deducted(Compensatory)] & AN: Present', 'FN: Present [LA: Deducted(Salary)] & AN: Present',
+        'FN: Present [LA: Deducted(Compensatory)] & AN: Present', 'FN: Present [LA: Deducted(Salary)] & AN: Present', 'FN: Present [LA: Deducted(Salary)]',
         'AN: Present (LA) & FN: Present','FN: Present (LA)' ,'AN: Present [LA: Approval Pending] & FN: Present', 
         'AN: Present [LA: Allowed] & FN: Present', 'AN: Present [LA: Deducted(CL)] & FN: Present', 
         'AN: Present [LA: Deducted(Compensatory)] & FN: Present', 'AN: Present [LA: Deducted(Salary)] & FN: Present'

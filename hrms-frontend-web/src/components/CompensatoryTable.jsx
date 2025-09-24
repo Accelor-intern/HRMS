@@ -39,7 +39,7 @@ function CompensatoryTable({ unclaimedCompRecords, claimedCompRecords, onClaimSu
     };
 
     updateTimers();
-    const interval = setInterval(updateTimers, 60000);
+    const interval = setInterval(updateTimers, 60000); // Update every minute
     return () => clearInterval(interval);
   }, [unclaimedCompRecords]);
 
@@ -83,7 +83,7 @@ function CompensatoryTable({ unclaimedCompRecords, claimedCompRecords, onClaimSu
                     {timers[record._id] || "."}
                   </TableCell>
                   <TableCell>
-                    {record.hours >= 1 ? (
+                    {record.hours >= 4 ? (
                       <Button
                         size="sm"
                         onClick={() => setSelectedComp(record)}

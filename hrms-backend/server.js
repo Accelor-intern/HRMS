@@ -15,6 +15,9 @@ import { processPunchLogAttendance } from './utils/processAttendance.js';
 import { processLateArrivalStatus } from './utils/processAttendance.js';
 import { updateAttendanceWithShift } from './utils/processAttendance.js';
 import { updateAttendanceWithLeaves } from './utils/processAttendance.js';
+import { processUnclaimedOT } from './utils/processUnclaimedOT.js'
+import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensatory.js';
+
 
 
 dotenv.config();
@@ -25,6 +28,7 @@ const server = http.createServer(app);
 const allowedOrigins = [
   'http://192.168.1.20:5001',
   'http://localhost:5174',
+  'http://localhost:5173',
   'http://localhost:3000',
   'http://192.168.59.225:5001',
   'https://hrms-rho-brown.vercel.app',
@@ -76,6 +80,7 @@ import odRouter from './routes/od.js';
 import punchMissedRouter from './routes/punchMissed.js';
 import payrollRouter from './routes/payroll.js';
 import holidaysRouter from './routes/holidays.js';
+import compensatoryRouter from './routes/compensatory.js'
 
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes);
@@ -89,6 +94,7 @@ app.use('/api/od', odRouter);
 app.use('/api/punch-missed', punchMissedRouter);
 app.use('/api/payroll', payrollRouter);
 app.use('/api/holidays', holidaysRouter);
+app.use('/api/compensatory' , compensatoryRouter);
 
 // Reusable ESSL sync function
 async function syncESSLAttendance() {
@@ -97,7 +103,7 @@ async function syncESSLAttendance() {
 
   try {
     console.log('Sending SOAP request to ESSL API...');
-    const response = await axios.post('http://www.iseorg.com/accelore/webapiservice.asmx', soapRequest, {
+    const response = await axios.post('http://www.iseorg.com/accelor/webapiservice.asmx', soapRequest, {
       headers: {
         'Content-Type': 'application/soap+xml; charset=utf-8',
         'SOAPAction': 'http://tempuri.org/GetTransactionsLog',
@@ -318,7 +324,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 09 09 * * *', async () => {
+        cron.schedule('0 20 16 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -342,14 +348,14 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('12 09 * * *', async () => {
+  cron.schedule('21 16 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('13 09 * * *', async () => {
+        cron.schedule('54 09 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
@@ -368,6 +374,21 @@ mongoose.connect(process.env.MONGO_URI)
           console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
           await  updateAttendanceWithLeaves();
           console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
+
+       
+
+         cron.schedule('49 13 * * *', async () => {
+          console.log('Running   processUnclaimedOT at 11:52 AM...');
+          await   processUnclaimedOT();
+          console.log('  processUnclaimedOT at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
+
+        
+         cron.schedule('19 14 * * *', async () => {
+          console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
+          await   processUnclaimedCompensatory();
+          console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 

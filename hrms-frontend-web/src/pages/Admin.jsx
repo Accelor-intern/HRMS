@@ -15,6 +15,7 @@ import GenerateLetters from '../components/GenerateLetters';
 import SetApprovalChain from '../components/SetApprovalChain';
 import ODFlowSetup from '../components/ODFlowSetup';
 import ODApprovals from '../components/ODApprovals';
+import ApprovalPage from '../components/ApprovalPage';
 
 function Admin() {
   return (
@@ -36,6 +37,7 @@ function Admin() {
           <Route path="/set-approval-chain" element={<SetApprovalChain />} />
           <Route path="/od-flow-setup" element={<ODFlowSetup />} />
           <Route path="/od-approval-page" element={<ODApprovals />} />
+          <Route path="/approval-page" element={<ApprovalPage />} />
         </Routes>
       </div>
     </div>
