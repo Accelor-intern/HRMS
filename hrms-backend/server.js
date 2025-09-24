@@ -35,6 +35,9 @@ const allowedOrigins = [
   'https://hrms-0fcn.onrender.com',
   'https://hrms-git-deep-interns-projects-743d24eb.vercel.app',
   'https://hrms-1gsb2bj02-interns-projects-743d24eb.vercel.app',
+  'https://hrms-git-main-interns-projects-743d24eb.vercel.app',
+  'hrms-git-main-interns-projects-743d24eb.vercel.app',
+
 ];
 
 app.use(cors({
