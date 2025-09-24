@@ -179,17 +179,23 @@ function ODApprovals() {
   };
 
   const getUserStage = (od) => {
-    console.log("Checking user stage for OD:", od?._id, "user id:", user?.id); // Updated debug to log user?.id
+    console.log("Checking user stage for OD:", od?._id, "user id:", user?.id);
     if (!od || !od.status || typeof od.status !== "object") {
-      console.log("Invalid OD or status:", od); // Debug
+      console.log("Invalid OD or status:", od);
       return null;
     }
     if (!user || !user.id) {
-      console.log("User or user.id is undefined"); // Additional debug for user.id
+      console.log("User or user.id is undefined");
       return null;
     }
     const isPendingTab = activeTab === "pending";
-    for (const [level, info] of Object.entries(od.status)) {
+    let entries = Object.entries(od.status);
+    entries.sort((a, b) => {
+      const numA = parseInt(a[0].replace('level', ''));
+      const numB = parseInt(b[0].replace('level', ''));
+      return isPendingTab ? numA - numB : numB - numA;
+    });
+    for (const [level, info] of entries) {
       if (
         info &&
         info.approverId &&
@@ -198,11 +204,11 @@ function ODApprovals() {
           ? info.status === "Pending"
           : info.status !== "Pending" && info.status !== "N/A")
       ) {
-        console.log("User stage found:", level); // Debug
+        console.log("User stage found:", level);
         return level;
       }
     }
-    console.log("No user stage found"); // Debug
+    console.log("No user stage found");
     return null;
   };
 
@@ -213,62 +219,64 @@ function ODApprovals() {
   };
 
   const handleAction = async (id, action) => {
-    console.log("handleAction triggered with id:", id, "action:", action); // Debug
+    console.log("handleAction triggered with id:", id, "action:", action);
     const od = odRecords.find((record) => record._id === id);
     if (!od) {
-      console.log("OD not found in records:", id); // Debug
+      console.log("OD not found in records:", id);
       toast.error("OD record not found.");
       return;
     }
     const stage = getUserStage(od);
     if (!stage) {
-      console.log("No valid stage for user:", user?.id); // Updated debug to user?.id
+      console.log("No valid stage for user:", user?.id);
       toast.error("You are not authorized to act on this OD.");
       return;
     }
 
-    if (action === "reject" && !actionReason.trim()) {
-      console.log("Reject action requires reason, none provided"); // Debug
+    const isRejectAction = action === "reject" ||
+      (action === "undo" && ["Allowed", "Approved"].includes(od.status[stage]?.status));
+
+    if (isRejectAction && !actionReason.trim()) {
+      console.log("Reject action requires reason, none provided");
       toast.error("Reason is required for rejection.");
       return;
     }
 
-    const endpoint = `/od/${id}/approve`; // Single endpoint as per backend
+    const endpoint = `/od/${id}/approve`;
 
     try {
-      console.log("Sending PUT request to:", endpoint, "with data:", { requestedStatus: action, reason: actionReason || undefined, level: stage }); // Debug
+      console.log("Sending PUT request to:", endpoint, "with data:", { requestedStatus: action, reason: actionReason || undefined, level: stage });
       const response = await api.put(endpoint, {
         requestedStatus: action,
         reason: actionReason || undefined,
         level: stage,
       });
-      console.log("API response received:", response.data); // Debug
-      toast.success(`OD ${action === "undo" ? "undone" : action + "d"} successfully.`);
+      console.log("API response received:", response.data);
+      toast.success(`OD ${action === "undo" ? "reverted" : action + "d"} successfully.`);
       setShowActionModal(null);
       setActionReason("");
       await fetchODApprovals();
     } catch (err) {
-      console.error("API error details:", err.response || err); // Debug full error
+      console.error("API error details:", err.response || err);
       toast.error(err.response?.data?.message || "Failed to update OD status.");
     }
-  };   
+  };
 
   const handleUndo = async (id) => {
-    console.log("handleUndo triggered with id:", id); // Debug
+    console.log("handleUndo triggered with id:", id);
     const od = odRecords.find((record) => record._id === id);
     if (!od) {
-      console.log("OD not found for undo:", id); // Debug
+      console.log("OD not found for undo:", id);
       toast.error("OD record not found.");
       return;
     }
     const stage = getUserStage(od);
     if (!stage || !isWithin30Days(od.dateOut)) {
-      console.log("Undo not allowed for stage:", stage, "or date:", od.dateOut); // Debug
+      console.log("Undo not allowed for stage:", stage, "or date:", od.dateOut);
       toast.error("Undo not allowed or outside 30-day window.");
       return;
     }
-    setUndoMode((prev) => ({ ...prev, [id]: true }));
-    setShowActionModal({ id, action: "undo" });
+    setShowActionModal({ id, action: "undo", currentStatus: od.status[stage]?.status });
   };
 
   return (
@@ -640,18 +648,19 @@ function ODApprovals() {
                   const stage = getUserStage(od);
                   const isGatepass = isGatepassStage(stage, od);
                   const action = showActionModal?.action;
-                  let title = "Undo Action";
+                  let title = "Revert Decision";
                   if (action === "approve") {
                     title = isGatepass ? "Allow OD" : "Approve OD";
                   } else if (action === "reject") {
                     title = isGatepass ? "Deny OD" : "Reject OD";
+                  } else if (action === "undo") {
+                    const currentStatus = showActionModal.currentStatus;
+                    title = `Revert to ${["Allowed", "Approved"].includes(currentStatus) ? (isGatepass ? "Deny" : "Reject") : (isGatepass ? "Allow" : "Approve")} OD`;
                   }
                   return <DialogTitle>{title}</DialogTitle>;
                 })()}
                 <DialogDescription>
-                  {showActionModal?.action === "reject"
-                    ? "Provide a mandatory reason."
-                    : "Provide an optional reason."}
+                  Provide a reason {showActionModal?.action === "reject" || (showActionModal?.action === "undo" && ["Allowed", "Approved"].includes(showActionModal?.currentStatus)) ? "(mandatory)." : "(optional)."}
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">

@@ -450,9 +450,22 @@ router.put('/:id/approve', auth, async (req, res) => {
     if (requestedStatus === "approve") {
       status = isGatepassLevel ? "Allowed" : "Approved";
     } else if (requestedStatus === "reject") {
+      if (!reason) {
+        return res.status(400).json({ message: "Reason required for rejection" });
+      }
       status = isGatepassLevel ? "Denied" : "Rejected";
     } else if (requestedStatus === "undo") {
-      status = "Pending";
+      const currentStatus = levelInfo.status;
+      if (currentStatus === "Allowed" || currentStatus === "Approved") {
+        if (!reason) {
+          return res.status(400).json({ message: "Reason required for rejection" });
+        }
+        status = isGatepassLevel ? "Denied" : "Rejected";
+      } else if (currentStatus === "Denied" || currentStatus === "Rejected") {
+        status = isGatepassLevel ? "Allowed" : "Approved";
+      } else {
+        return res.status(400).json({ message: "Invalid status for undo" });
+      }
     }
 
     // Update the current level's status
@@ -468,26 +481,54 @@ router.put('/:id/approve', auth, async (req, res) => {
         if (nextInfo.status === "N/A") {
           nextInfo.status = "Pending";
           od.status.set(nextLevel, nextInfo);
+          // Notify next approver
+          const nextApprover = await Employee.findById(nextInfo.approverId);
+          if (nextApprover) {
+            const msg = `OD request for ${od.name} has been reverted to ${status} at ${level.toUpperCase()}, now awaiting your approval at ${nextLevel.toUpperCase()}.`;
+            await Notification.create({
+              userId: nextApprover.employeeId,
+              message: msg,
+            });
+            if (global._io) {
+              global._io.to(nextApprover.employeeId).emit("notification", { message: msg });
+              console.log('Notification sent to next approver:', nextApprover.employeeId); // Debug
+            }
+          }
+          console.log('Activated and notified next level:', nextLevel); // Debug
         }
-        console.log('Activated next level:', nextLevel); // Debug
       }
-    } else if (status === "Rejected" || status === "Denied" || status === "Pending") {
-      // For reject, deny, or undo (Pending): Set all subsequent levels to "N/A"
+    } else if (status === "Rejected" || status === "Denied") {
+      // Set all subsequent levels to "N/A" and notify if changed
       for (let i = currentIndex + 1; i < levels.length; i++) {
         const nextLevel = levels[i];
         const nextInfo = od.status.get(nextLevel);
-        nextInfo.status = "N/A";
-        od.status.set(nextLevel, nextInfo);
-        console.log('Set subsequent level to N/A:', nextLevel); // Debug
+        if (nextInfo.status !== "N/A") {
+          // Notify the approver
+          const nextApprover = await Employee.findById(nextInfo.approverId);
+          if (nextApprover) {
+            const msg = `OD request for ${od.name} has been reverted to ${status} at ${level.toUpperCase()}, approval no longer needed at ${nextLevel.toUpperCase()}.`;
+            await Notification.create({
+              userId: nextApprover.employeeId,
+              message: msg,
+            });
+            if (global._io) {
+              global._io.to(nextApprover.employeeId).emit("notification", { message: msg });
+              console.log('Notification sent to subsequent approver:', nextApprover.employeeId); // Debug
+            }
+          }
+          nextInfo.status = "N/A";
+          od.status.set(nextLevel, nextInfo);
+          console.log('Set and notified subsequent level to N/A:', nextLevel); // Debug
+        }
       }
     }
 
     // Update initialStatus based on level using the existing levels variable
     const lastLevel = levels[levels.length - 1];
-    if (level === lastLevel && (status === "Approved" || status === "Allowed")) {
+    if (level === lastLevel && (status === "Approved" || status === "Allowed" || status === "Rejected" || status === "Denied")) {
       od.initialStatus = status;
-    } else if (level === "level1" && status === "Allowed") {
-      od.initialStatus = "Allowed"; // Temporary for gatepass
+    } else if (level === "level1" && (status === "Allowed" || status === "Denied")) {
+      od.initialStatus = status; // Temporary for gatepass
     }
 
     // Add to status history
@@ -515,8 +556,8 @@ router.put('/:id/approve', auth, async (req, res) => {
     // Notify employee
     const employee = await Employee.findById(od.employee);
     if (employee) {
-      const message = status === "Pending"
-        ? `The approval at ${level.toUpperCase()} for your OD request has been undone. Reason: ${reason || "No reason provided"}`
+      const message = requestedStatus === "undo"
+        ? `Your OD request has been reverted to ${status.toLowerCase()} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`
         : `Your OD request has been ${status.toLowerCase()} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`;
       await Notification.create({
         userId: employee.employeeId,
@@ -528,32 +569,11 @@ router.put('/:id/approve', auth, async (req, res) => {
       }
     }
 
-    // Notify next approver if applicable
-    if (status === "Approved" || status === "Allowed") {
-      if (currentIndex + 1 < levels.length) {
-        const nextLevel = levels[currentIndex + 1];
-        const nextApproverId = od.status.get(nextLevel).approverId;
-        const nextApprover = await Employee.findById(nextApproverId);
-        if (nextApprover) {
-          await Notification.create({
-            userId: nextApprover.employeeId,
-            message: `OD request from ${od.name} awaiting your approval at ${nextLevel.toUpperCase()}`,
-          });
-          if (global._io) {
-            global._io.to(nextApprover.employeeId).emit("notification", {
-              message: `OD request from ${od.name} awaiting your approval at ${nextLevel.toUpperCase()}`,
-            });
-            console.log('Notification sent to next approver:', nextApprover.employeeId); // Debug
-          }
-        }
-      }
-    }
-
     // Notify admin of status change (except for Admin's own actions)
     const admin = await Employee.findOne({ loginType: "Admin" });
     if (admin && user.loginType !== "Admin") {
-      const message = status === "Pending"
-        ? `OD request status for ${od.name} undone to Pending at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`
+      const message = requestedStatus === "undo"
+        ? `OD request status for ${od.name} reverted to ${status} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`
         : `OD request status for ${od.name} changed to ${status} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`;
       await Notification.create({
         userId: admin.employeeId,
