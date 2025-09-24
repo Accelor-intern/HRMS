@@ -26,9 +26,9 @@ function ODFlowSetup() {
   const navigate = useNavigate();
   const [employees, setEmployees] = useState([]);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
-  const flowKeys = ['hour', 'single_local', 'single_outstation', 'multiple_local', 'multiple_outstation'];
+  const flowKeys = ['hour', 'single_local', 'single_outstation', 'multiple_local', 'multiple_outstation', 'gatepass'];
   const [odFlows, setOdFlows] = useState(
-    flowKeys.reduce((acc, key) => ({ ...acc, [key]: { odType: key === 'hour' ? 'hour' : key.split('_')[0], subtype: key === 'hour' ? null : key.split('_')[1], approvalChain: [] } }), {})
+    flowKeys.reduce((acc, key) => ({ ...acc, [key]: { odType: key === 'hour' ? 'hour' : key === 'gatepass' ? 'gatepass' : key.split('_')[0], subtype: key === 'hour' || key === 'gatepass' ? null : key.split('_')[1], approvalChain: [] } }), {})
   );
   const [approverSearch, setApproverSearch] = useState(
     flowKeys.reduce((acc, key) => ({ ...acc, [key]: [] }), {})
@@ -96,10 +96,10 @@ function ODFlowSetup() {
     const currentFlows = emp.odApprovalFlows || [];
     const updatedFlows = flowKeys.reduce((acc, key) => ({
       ...acc,
-      [key]: { odType: key === 'hour' ? 'hour' : key.split('_')[0], subtype: key === 'hour' ? null : key.split('_')[1], approvalChain: [] }
+      [key]: { odType: key === 'hour' ? 'hour' : key === 'gatepass' ? 'gatepass' : key.split('_')[0], subtype: key === 'hour' || key === 'gatepass' ? null : key.split('_')[1], approvalChain: [] }
     }), {});
     currentFlows.forEach(flow => {
-      const key = flow.odType === 'hour' ? 'hour' : `${flow.odType}_${flow.subtype}`;
+      const key = flow.odType === 'hour' ? 'hour' : flow.odType === 'gatepass' ? 'gatepass' : `${flow.odType}_${flow.subtype}`;
       updatedFlows[key] = {
         ...flow,
         approvalChain: flow.approvalChain.sort((a, b) => a.level - b.level)
@@ -220,6 +220,7 @@ function ODFlowSetup() {
 
   const getFlowTitle = (flowKey) => {
     if (flowKey === 'hour') return 'Hour-Based OD';
+    if (flowKey === 'gatepass') return 'Gate Pass';
     const [type, sub] = flowKey.split('_');
     return `${type.charAt(0).toUpperCase() + type.slice(1)} Day OD - ${sub.charAt(0).toUpperCase() + sub.slice(1)}`;
   };

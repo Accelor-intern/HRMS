@@ -1,3 +1,4 @@
+// ODApprovals.jsx
 import React, { useState, useEffect, useContext, useCallback } from "react";
 import { motion } from "framer-motion";
 import { Card, CardContent } from "../components/ui/card";
@@ -102,6 +103,31 @@ function ODApprovals() {
     return `${day}/${month}/${year}`;
   };
 
+  const isGatepassRequired = (od) => {
+    const outDate = new Date(od.dateOut);
+    const isSunday = outDate.getDay() === 0;
+
+    if (od.odType === "hour") return true;
+
+    if (isSunday) return false;
+
+    const [hours, minutes] = od.timeOut.split(":").map(Number);
+    const timeOutDate = new Date(outDate);
+    timeOutDate.setHours(hours, minutes, 0, 0);
+
+    const startOfficeHours = new Date(outDate);
+    startOfficeHours.setHours(9, 0, 0, 0);
+    const endOfficeHours = new Date(outDate);
+    endOfficeHours.setHours(17, 30, 0, 0);
+
+    return timeOutDate >= startOfficeHours && timeOutDate <= endOfficeHours;
+  };
+
+  const isGatepassStage = (stage, od) => {
+    if (!isGatepassRequired(od)) return false;
+    return stage === "level1" || stage === "level2";
+  };
+
   const fetchODApprovals = useCallback(async () => {
     console.log("Fetching OD approvals with params:", { activeTab, filters, currentPage, itemsPerPage }); // Debug
     setLoading(true);
@@ -162,8 +188,16 @@ function ODApprovals() {
       console.log("User or user.id is undefined"); // Additional debug for user.id
       return null;
     }
+    const isPendingTab = activeTab === "pending";
     for (const [level, info] of Object.entries(od.status)) {
-      if (info && info.approverId && info.approverId.toString() === user.id) {
+      if (
+        info &&
+        info.approverId &&
+        info.approverId.toString() === user.id &&
+        (isPendingTab
+          ? info.status === "Pending"
+          : info.status !== "Pending" && info.status !== "N/A")
+      ) {
         console.log("User stage found:", level); // Debug
         return level;
       }
@@ -179,7 +213,7 @@ function ODApprovals() {
   };
 
   const handleAction = async (id, action) => {
-    console.log("handleAction triggered with id:", id, "action:", action); // Debug start
+    console.log("handleAction triggered with id:", id, "action:", action); // Debug
     const od = odRecords.find((record) => record._id === id);
     if (!od) {
       console.log("OD not found in records:", id); // Debug
@@ -200,16 +234,16 @@ function ODApprovals() {
     }
 
     const endpoint = `/od/${id}/approve`; // Single endpoint as per backend
-    const status = action === "approve" ? "Approved" : "Rejected";
 
     try {
-      console.log("Sending PUT request to:", endpoint, "with data:", { status, reason: actionReason || undefined }); // Debug
+      console.log("Sending PUT request to:", endpoint, "with data:", { requestedStatus: action, reason: actionReason || undefined, level: stage }); // Debug
       const response = await api.put(endpoint, {
-        status,
+        requestedStatus: action,
         reason: actionReason || undefined,
+        level: stage,
       });
       console.log("API response received:", response.data); // Debug
-      toast.success(`OD ${status.toLowerCase()} successfully.`);
+      toast.success(`OD ${action === "undo" ? "undone" : action + "d"} successfully.`);
       setShowActionModal(null);
       setActionReason("");
       await fetchODApprovals();
@@ -217,7 +251,7 @@ function ODApprovals() {
       console.error("API error details:", err.response || err); // Debug full error
       toast.error(err.response?.data?.message || "Failed to update OD status.");
     }
-  };
+  };   
 
   const handleUndo = async (id) => {
     console.log("handleUndo triggered with id:", id); // Debug
@@ -297,6 +331,7 @@ function ODApprovals() {
                     <p className="text-red-500">{error}</p>
                   ) : (
                     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.5 }}>
+                      <h2 className="text-xl font-semibold mb-4">Pending Gatepass Approvals</h2>
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -309,50 +344,148 @@ function ODApprovals() {
                           </TableRow>
                         </TableHeader>
                         <TableBody>
-                          {odRecords.map((od) => {
-                            const stage = getUserStage(od);
-                            const currentStatus = od.status[stage]?.status || "Pending";
-                            return (
-                              <TableRow key={od._id}>
-                                <TableCell>{od.name}</TableCell>
-                                <TableCell>{od.odType} {od.subtype ? `(${od.subtype})` : ""}</TableCell>
-                                <TableCell>{formatDate(od.dateOut)}</TableCell>
-                                <TableCell>{od.purpose}</TableCell>
-                                <TableCell>
-                                  <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                                    currentStatus === "Pending" ? "bg-yellow-200 text-yellow-800" :
-                                    (currentStatus === "Allowed" || currentStatus === "Approved") ? "bg-green-200 text-green-800" :
-                                    (currentStatus === "Denied" || currentStatus === "Rejected") ? "bg-red-200 text-red-800" : ""
-                                  }`}>
-                                    {currentStatus}
-                                  </span>
-                                </TableCell>
-                                <TableCell>
-                                  <Button variant="outline" size="sm" onClick={() => setSelectedOD(od)} className="mr-2">
-                                    Details
-                                  </Button>
-                                  {currentStatus === "Pending" && (
-                                    <>
-                                      <Button
-                                        size="sm"
-                                        onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
-                                        className="mr-2 bg-green-600 text-white"
-                                      >
-                                        Approve
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
-                                        className="bg-red-600 text-white"
-                                      >
-                                        Reject
-                                      </Button>
-                                    </>
-                                  )}
-                                </TableCell>
-                              </TableRow>
-                            );
-                          })}
+                          {odRecords
+                            .filter((od) => {
+                              const stage = getUserStage(od);
+                              return stage && isGatepassStage(stage, od);
+                            })
+                            .map((od) => {
+                              const stage = getUserStage(od);
+                              const isGatepass = isGatepassStage(stage, od);
+                              const currentStatus = od.status[stage]?.status || "Pending";
+                              return (
+                                <TableRow key={od._id}>
+                                  <TableCell>{od.name}</TableCell>
+                                  <TableCell>
+                                    {od.odType} {od.subtype ? `(${od.subtype})` : ""}
+                                  </TableCell>
+                                  <TableCell>{formatDate(od.dateOut)}</TableCell>
+                                  <TableCell>{od.purpose}</TableCell>
+                                  <TableCell>
+                                    <span
+                                      className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                        currentStatus === "Pending"
+                                          ? "bg-yellow-200 text-yellow-800"
+                                          : (currentStatus === "Allowed" || currentStatus === "Approved")
+                                          ? "bg-green-200 text-green-800"
+                                          : (currentStatus === "Denied" || currentStatus === "Rejected")
+                                          ? "bg-red-200 text-red-800"
+                                          : ""
+                                      }`}
+                                    >
+                                      {currentStatus}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setSelectedOD(od)}
+                                      className="mr-2"
+                                    >
+                                      Details
+                                    </Button>
+                                    {currentStatus === "Pending" && (
+                                      <>
+                                        <Button
+                                          size="sm"
+                                          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+                                          className="mr-2 bg-green-600 text-white"
+                                        >
+                                          {isGatepass ? "Allow" : "Approve"}
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
+                                          className="bg-red-600 text-white"
+                                        >
+                                          {isGatepass ? "Deny" : "Reject"}
+                                        </Button>
+                                      </>
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                        </TableBody>
+                      </Table>
+
+                      <h2 className="text-xl font-semibold mb-4 mt-8">Pending OD Approvals</h2>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Employee Name</TableHead>
+                            <TableHead>OD Type</TableHead>
+                            <TableHead>Date Out</TableHead>
+                            <TableHead>Purpose</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Actions</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {odRecords
+                            .filter((od) => {
+                              const stage = getUserStage(od);
+                              return stage && !isGatepassStage(stage, od);
+                            })
+                            .map((od) => {
+                              const stage = getUserStage(od);
+                              const isGatepass = isGatepassStage(stage, od);
+                              const currentStatus = od.status[stage]?.status || "Pending";
+                              return (
+                                <TableRow key={od._id}>
+                                  <TableCell>{od.name}</TableCell>
+                                  <TableCell>
+                                    {od.odType} {od.subtype ? `(${od.subtype})` : ""}
+                                  </TableCell>
+                                  <TableCell>{formatDate(od.dateOut)}</TableCell>
+                                  <TableCell>{od.purpose}</TableCell>
+                                  <TableCell>
+                                    <span
+                                      className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                        currentStatus === "Pending"
+                                          ? "bg-yellow-200 text-yellow-800"
+                                          : (currentStatus === "Allowed" || currentStatus === "Approved")
+                                          ? "bg-green-200 text-green-800"
+                                          : (currentStatus === "Denied" || currentStatus === "Rejected")
+                                          ? "bg-red-200 text-red-800"
+                                          : ""
+                                      }`}
+                                    >
+                                      {currentStatus}
+                                    </span>
+                                  </TableCell>
+                                  <TableCell>
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={() => setSelectedOD(od)}
+                                      className="mr-2"
+                                    >
+                                      Details
+                                    </Button>
+                                    {currentStatus === "Pending" && (
+                                      <>
+                                        <Button
+                                          size="sm"
+                                          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+                                          className="mr-2 bg-green-600 text-white"
+                                        >
+                                          {isGatepass ? "Allow" : "Approve"}
+                                        </Button>
+                                        <Button
+                                          size="sm"
+                                          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
+                                          className="bg-red-600 text-white"
+                                        >
+                                          {isGatepass ? "Deny" : "Reject"}
+                                        </Button>
+                                      </>
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
                         </TableBody>
                       </Table>
                     </motion.div>
@@ -383,20 +516,33 @@ function ODApprovals() {
                             return (
                               <TableRow key={od._id}>
                                 <TableCell>{od.name}</TableCell>
-                                <TableCell>{od.odType} {od.subtype ? `(${od.subtype})` : ""}</TableCell>
+                                <TableCell>
+                                  {od.odType} {od.subtype ? `(${od.subtype})` : ""}
+                                </TableCell>
                                 <TableCell>{formatDate(od.dateOut)}</TableCell>
                                 <TableCell>{od.purpose}</TableCell>
                                 <TableCell>
-                                  <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                                    (currentStatus === "Allowed" || currentStatus === "Approved") ? "bg-green-200 text-green-800" :
-                                    (currentStatus === "Denied" || currentStatus === "Rejected") ? "bg-red-200 text-red-800" :
-                                    currentStatus === "Acknowledged" ? "bg-blue-200 text-blue-800" : ""
-                                  }`}>
+                                  <span
+                                    className={`px-2 py-1 rounded-full text-xs font-semibold ${
+                                      (currentStatus === "Allowed" || currentStatus === "Approved")
+                                        ? "bg-green-200 text-green-800"
+                                        : (currentStatus === "Denied" || currentStatus === "Rejected")
+                                        ? "bg-red-200 text-red-800"
+                                        : currentStatus === "Acknowledged"
+                                        ? "bg-blue-200 text-blue-800"
+                                        : ""
+                                    }`}
+                                  >
                                     {currentStatus || "N/A"}
                                   </span>
                                 </TableCell>
                                 <TableCell>
-                                  <Button variant="outline" size="sm" onClick={() => setSelectedOD(od)} className="mr-2">
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => setSelectedOD(od)}
+                                    className="mr-2"
+                                  >
                                     Details
                                   </Button>
                                   {isWithin30Days(od.dateOut) && (
@@ -437,16 +583,37 @@ function ODApprovals() {
               </DialogHeader>
               {selectedOD && (
                 <div className="space-y-4">
-                  <p><strong>Name:</strong> {selectedOD.name}</p>
-                  <p><strong>Designation:</strong> {selectedOD.designation}</p>
-                  <p><strong>Department:</strong> {selectedOD.department?.name}</p>
-                  <p><strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}</p>
-                  <p><strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}</p>
-                  <p><strong>Date In:</strong> {formatDate(selectedOD.dateIn)}</p>
-                  <p><strong>Time In:</strong> {selectedOD.timeIn || "N/A"}</p>
-                  <p><strong>Purpose:</strong> {selectedOD.purpose}</p>
-                  <p><strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}</p>
-                  <p><strong>OD Type:</strong> {selectedOD.odType} {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}</p>
+                  <p>
+                    <strong>Name:</strong> {selectedOD.name}
+                  </p>
+                  <p>
+                    <strong>Designation:</strong> {selectedOD.designation}
+                  </p>
+                  <p>
+                    <strong>Department:</strong> {selectedOD.department?.name}
+                  </p>
+                  <p>
+                    <strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}
+                  </p>
+                  <p>
+                    <strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}
+                  </p>
+                  <p>
+                    <strong>Date In:</strong> {formatDate(selectedOD.dateIn)}
+                  </p>
+                  <p>
+                    <strong>Time In:</strong> {selectedOD.timeIn || "N/A"}
+                  </p>
+                  <p>
+                    <strong>Purpose:</strong> {selectedOD.purpose}
+                  </p>
+                  <p>
+                    <strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}
+                  </p>
+                  <p>
+                    <strong>OD Type:</strong> {selectedOD.odType}{" "}
+                    {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}
+                  </p>
                   <p>
                     <strong>Status History:</strong>
                     <ul className="list-disc pl-5 mt-2">
@@ -467,9 +634,24 @@ function ODApprovals() {
           <Dialog open={!!showActionModal} onOpenChange={() => { setShowActionModal(null); setActionReason(""); }}>
             <DialogContent className="max-w-md p-6">
               <DialogHeader>
-                <DialogTitle>{showActionModal?.action === "approve" ? "Approve OD" : showActionModal?.action === "reject" ? "Reject OD" : "Undo Action"}</DialogTitle>
+                {(() => {
+                  const od = odRecords.find((record) => record._id === showActionModal?.id);
+                  if (!od) return null;
+                  const stage = getUserStage(od);
+                  const isGatepass = isGatepassStage(stage, od);
+                  const action = showActionModal?.action;
+                  let title = "Undo Action";
+                  if (action === "approve") {
+                    title = isGatepass ? "Allow OD" : "Approve OD";
+                  } else if (action === "reject") {
+                    title = isGatepass ? "Deny OD" : "Reject OD";
+                  }
+                  return <DialogTitle>{title}</DialogTitle>;
+                })()}
                 <DialogDescription>
-                  {showActionModal?.action === "approve" || showActionModal?.action === "undo" ? "Provide an optional reason." : "Provide a mandatory reason."}
+                  {showActionModal?.action === "reject"
+                    ? "Provide a mandatory reason."
+                    : "Provide an optional reason."}
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-4">
@@ -484,9 +666,7 @@ function ODApprovals() {
                   <Button variant="outline" onClick={() => { setShowActionModal(null); setActionReason(""); }}>
                     Cancel
                   </Button>
-                  <Button
-                    onClick={() => handleAction(showActionModal.id, showActionModal.action)}
-                  >
+                  <Button onClick={() => handleAction(showActionModal.id, showActionModal.action)}>
                     Submit
                   </Button>
                 </div>

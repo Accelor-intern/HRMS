@@ -25,7 +25,7 @@ function Navbar() {
       {
         text: "Acknowledge",
         subItems: [
-          { text: "Acknowledge Leave", path: "/admin/approve-leave" },
+          { text: "Acknowledge Leave", path: "/admin/approval-page" },
           { text: "Acknowledge OD", path: "/admin/approve-od" },
           { text: "Acknowledge OT", path: "/admin/approve-ot" },
           { text: "Acknowledge Punch Missed", path: "/admin/approve-punch-missed" },
@@ -54,11 +54,11 @@ function Navbar() {
             { text: "Employees", path: "/hod/employees" },
             { text: "Shift Manager", path: "/hod/shift-management" },
             { text: "Attendance", path: "/hod/attendance" },
-            { text: "Approval Page", path: "/hod/approval-page" },
+           
             {
               text: "Approvals",
               subItems: [
-                { text: "Approve Leave", path: "/hod/approve-leave" },
+                 { text: "Approve Leave", path: "/hod/approval-page" },
                 { text: "Approve OD", path: "/hod/approve-od" },
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL"].includes(user.department.name)
