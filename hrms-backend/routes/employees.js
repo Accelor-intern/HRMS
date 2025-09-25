@@ -18,6 +18,7 @@ import Docxtemplater from 'docxtemplater';
 import PizZip from 'pizzip';
 import numberToWords from 'number-to-words';
 import moment from 'moment';
+import PasswordChangeCount from '../models/PasswordChangeCount.js';
 
 dotenv.config();
 
@@ -167,33 +168,38 @@ router.get('/', auth, role(['Admin', 'CEO']), async (req, res) => {
   }
 });
 
-// Get employees in the same department, excluding those assigned to overlapping leaves or on leave themselves
 router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
   try {
     const { id, loginType } = req.user;
-    const { startDate, endDate, fromDuration, fromSession, toDuration, toSession } = req.query;
+    const { startDate, endDate } = req.query;
+
+    // Validate user ID
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid user ID format' });
     }
-    const user = await Employee.findById(id).populate('department');
-    if (!user?.department?._id) {
+
+    // Fetch user with department (lean for performance)
+    const user = await Employee.findById(id).select('department loginType').lean();
+    if (!user?.department) {
       return res.status(400).json({ message: 'User department not found' });
     }
 
+    // Build base query for employees in the same department
     const query = {
-      department: user.department._id,
+      department: user.department,
       _id: { $ne: id }, // Exclude logged-in user
     };
     if (loginType === 'Employee') {
-      query.loginType = { $nin: ['HOD', 'CEO', 'Admin'] }; // Exclude HOD, CEO, Admin for regular employees
+      query.loginType = { $nin: ['HOD', 'CEO', 'Admin'] };
     } else if (loginType === 'HOD') {
-      query.loginType = { $nin: ['CEO', 'Admin'] }; // Exclude CEO, Admin for HODs
+      query.loginType = { $nin: ['CEO', 'Admin'] };
     }
 
+    // Handle date-based filtering
     let excludedEmployeeIds = [];
     if (startDate && endDate) {
-      const parsedStart = new Date(Date.parse(startDate + 'T00:00:00Z'));
-      const parsedEnd = new Date(Date.parse(endDate + 'T23:59:59.999Z'));
+      const parsedStart = new Date(startDate + 'T00:00:00Z');
+      const parsedEnd = new Date(endDate + 'T23:59:59.999Z');
 
       if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
         return res.status(400).json({ message: 'Invalid date format' });
@@ -202,83 +208,66 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
         return res.status(400).json({ message: 'End date must be after start date' });
       }
 
-      console.log('Half-day session handling:', { fromDuration, fromSession, toDuration, toSession });
-
-      // Optimized query combining chargeGivenTo and employee leaves
+      // Query leaves to exclude employees who are on leave or assigned as chargeGivenTo
       const overlappingLeaves = await Leave.find({
         $or: [
           {
+            employee: { $exists: true },
+            'approvalChain.status': { $in: ['Pending', 'Approved'] },
             $or: [
-              { chargeGivenTo: { $exists: true } },
-              { employee: { $exists: true } }
+              { 'fullDay.from': { $lte: parsedEnd, $gte: parsedStart } },
+              { 'fullDay.to': { $lte: parsedEnd, $gte: parsedStart } },
+              { $and: [{ 'fullDay.from': { $lte: parsedStart } }, { 'fullDay.to': { $gte: parsedEnd } }] },
+              { $and: [{ 'fullDay.from': { $gte: parsedStart, $lte: parsedEnd } }, { 'fullDay.to': null }] },
             ],
-            'fullDay.from': { $lte: parsedEnd },
-            'fullDay.to': { $gte: parsedStart },
-            $and: [
-              { 'status.hod': { $in: ['Pending', 'Approved'] } },
-              { 'status.ceo': { $in: ['Pending', 'Approved'] } },
-              { 'status.admin': { $in: ['Pending', 'Acknowledged'] } }
-            ],
-            $or: [
-              { 'fullDay.fromDuration': 'full' },
-              { 'fullDay.fromDuration': 'half', 'fullDay.fromSession': { $in: ['forenoon', 'afternoon'] } }
-            ],
-            ...(parsedStart.toISOString().split('T')[0] !== parsedEnd.toISOString().split('T')[0] && {
-              $or: [
-                { 'fullDay.toDuration': 'full' },
-                { 'fullDay.toDuration': 'half', 'fullDay.toSession': 'forenoon' }
-              ]
-            })
           },
           {
+            chargeGivenTo: { $exists: true },
+            'approvalChain.status': { $in: ['Pending', 'Approved'] },
             $or: [
-              { chargeGivenTo: { $exists: true } },
-              { employee: { $exists: true } }
+              { 'fullDay.from': { $lte: parsedEnd, $gte: parsedStart } },
+              { 'fullDay.to': { $lte: parsedEnd, $gte: parsedStart } },
+              { $and: [{ 'fullDay.from': { $lte: parsedStart } }, { 'fullDay.to': { $gte: parsedEnd } }] },
+              { $and: [{ 'fullDay.from': { $gte: parsedStart, $lte: parsedEnd } }, { 'fullDay.to': null }] },
             ],
-            'fullDay.from': { $gte: parsedStart, $lte: parsedEnd },
-            'fullDay.to': { $gte: parsedStart, $lte: parsedEnd },
-            'fullDay.fromDuration': 'half',
-            'fullDay.fromSession': { $in: ['forenoon', 'afternoon'] },
-            $and: [
-              { 'status.hod': { $in: ['Pending', 'Approved'] } },
-              { 'status.ceo': { $in: ['Pending', 'Approved'] } },
-              { 'status.admin': { $in: ['Pending', 'Acknowledged'] } }
-            ]
-          }
-        ]
-      }).select('chargeGivenTo employee');
+          },
+        ],
+      })
+        .select('employee chargeGivenTo')
+        .lean();
 
       excludedEmployeeIds = [
         ...overlappingLeaves
-          .map((leave) => leave.chargeGivenTo?.toString())
+          .map((leave) => leave.employee?.toString())
           .filter((id) => id && mongoose.Types.ObjectId.isValid(id)),
         ...overlappingLeaves
-          .map((leave) => leave.employee?.toString())
-          .filter((id) => id && mongoose.Types.ObjectId.isValid(id))
+          .map((leave) => leave.chargeGivenTo?.toString())
+          .filter((id) => id && mongoose.Types.ObjectId.isValid(id)),
       ];
       excludedEmployeeIds = [...new Set(excludedEmployeeIds)];
 
-      if (excludedEmployeeIds.includes('6831b42e22d3b8e6c3ce0fc0')) {
-        console.log('Excluding employee 6831b42e22d3b8e6c3ce0fc0 due to existing leave on June 27, 2025');
+      if (excludedEmployeeIds.length > 0) {
+        console.log('Excluded employees:', excludedEmployeeIds);
       }
     }
 
+    // Add excluded IDs to query
     if (excludedEmployeeIds.length > 0) {
-      query._id = { ...query._id, $nin: excludedEmployeeIds };
+      query._id = { $nin: excludedEmployeeIds };
     }
 
+    // Fetch valid employees (lean for performance)
     const employees = await Employee.find(query)
       .select('_id name employeeId gender department')
-      .populate('department', 'name');
-    console.log('Fetching department employees for:', loginType, user.department._id);
-    console.log('Employees found:', employees.length);
-    res.json(employees);
+      .lean();
+
+    console.log(`Fetched ${employees.length} employees for department ${user.department} (loginType: ${loginType})`);
+    res.status(200).json(employees);
   } catch (err) {
     console.error('Error fetching department employees:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
 // Get all departments
 router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
   try {
@@ -303,6 +292,62 @@ router.get('/:id', auth, async (req, res) => {
     if (!employee) return res.status(404).json({ message: 'Employee not found' });
     res.json(employee);
   } catch (err) {
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
+router.post('/change-password', async (req, res) => {
+  try {
+    const { email, oldPassword, newPassword } = req.body;
+
+    if (!email || !oldPassword || !newPassword) {
+      return res.status(400).json({ message: 'Email, old password, and new password are required' });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters long' });
+    }
+
+    const employee = await Employee.findOne({ email });
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    if (employee.password !== oldPassword) {
+      return res.status(401).json({ message: 'Incorrect old password' });
+    }
+
+    // Check or initialize password change count for this employee
+    let changeCount = await PasswordChangeCount.findOne({ employeeId: employee._id });
+    if (!changeCount) {
+      changeCount = new PasswordChangeCount({ employeeId: employee._id, count: 0 });
+      await changeCount.save();
+    }
+
+    if (changeCount.count >= 3) {
+      return res.status(403).json({ message: 'Password change limit of 3 reached for this employee' });
+    }
+
+    employee.password = newPassword;
+    await employee.save();
+
+    changeCount.count += 1;
+    await changeCount.save();
+
+    try {
+      await Audit.create({
+        action: 'change_password',
+        user: 'system',
+        details: `Password changed for employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    res.json({ message: 'Password changed successfully' });
+  } catch (err) {
+    console.error('Error changing password:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
@@ -573,237 +618,70 @@ router.post('/', auth, role(['Admin']), ensureGfs, ensureDbConnection, checkForF
   }
 });
 
-// Update employee (Admin or authorized Employee)
-router.put('/:id', auth, ensureGfs, ensureDbConnection, checkForFiles, async (req, res) => {
+router.patch('/:id', auth, role(['Admin']), ensureDbConnection, ensureGfs, checkForFiles, async (req, res) => {
   try {
-    console.log('Received PUT request body:', req.body);
-    console.log('Received files:', req.uploadedFiles);
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
-    const employee = await Employee.findById(req.params.id);
-    if (!employee) return res.status(404).json({ message: 'Employee not found' });
 
-    const isAdmin = req.user.role === 'Admin';
-    const isSelf = req.user.employeeId === employee.employeeId;
-
-    if (!isAdmin && !isSelf) {
-      return res.status(403).json({ message: 'Unauthorized to update this employee' });
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
     }
 
-    const updates = req.body;
-    const files = req.uploadedFiles || {};
-
-    // Log file details for debugging
-    if (files.profilePicture) {
-      console.log('Profile picture details:', files.profilePicture);
-      if (!files.profilePicture[0]?.id) {
-        console.error('Profile picture file ID is missing');
-        return res.status(500).json({ message: 'Failed to process profile picture upload' });
-      }
+    // Validate required fields
+    if (!req.body.employeeId) {
+      return res.status(400).json({ message: 'Employee ID is required' });
+    }
+    if (!req.body.userId) {
+      return res.status(400).json({ message: 'User ID is required' });
+    }
+    if (!req.body.email) {
+      return res.status(400).json({ message: 'Email is required' });
     }
 
-    // Define fields by section
-    const basicInfoFields = [
-      'employeeId', 'userId', 'email', 'password', 'name', 'dateOfBirth', 'fatherName',
-      'motherName', 'mobileNumber', 'permanentAddress', 'currentAddress', 'aadharNumber',
-      'bloodGroup', 'gender', 'maritalStatus', 'spouseName', 'emergencyContactName', 'emergencyContactNumber',
-      'dateOfJoining', 'reportingManager', 'status', 'dateOfResigning', 'employeeType', 'probationPeriod', 'confirmationDate',
-      'referredBy', 'loginType', 'serviceAgreement'
-    ];
-    const positionFields = ['designation', 'location', 'department'];
-    const statutoryFields = ['panNumber', 'pfNumber', 'uanNumber', 'esiNumber'];
-    const documentFields = [
-      'tenthTwelfthDocs', 'graduationDocs', 'postgraduationDocs', 'experienceCertificate',
-      'salarySlips', 'panCard', 'aadharCard', 'bankPassbook', 'medicalCertificate',
-      'backgroundVerification', 'profilePicture',
-    ];
-    const paymentFields = ['paymentType', 'bankName', 'bankBranch', 'accountNumber', 'ifscCode', 'ctc', 'basic', 'inHand'];
+    // Update text fields
+    Object.keys(req.body).forEach(key => {
+      if (key === 'password' && !req.body[key]) return; // Skip empty password
+      employee[key] = req.body[key];
+    });
 
-    // Check lock status for each section
-    if (!isAdmin) {
-      const unauthorizedFields = [];
-      if (employee.basicInfoLocked && basicInfoFields.some(field => updates[field] || files[field])) {
-        unauthorizedFields.push('Basic Information');
-      }
-      if (employee.positionLocked && positionFields.some(field => updates[field])) {
-        unauthorizedFields.push('Employee Position');
-      }
-      if (employee.statutoryLocked && statutoryFields.some(field => updates[field])) {
-        unauthorizedFields.push('Statutory Information');
-      }
-      if (employee.documentsLocked && documentFields.some(field => files[field])) {
-        unauthorizedFields.push('Document Upload');
-      }
-      if (employee.paymentLocked && paymentFields.some(field => updates[field])) {
-        unauthorizedFields.push('Payment Information');
-      }
-      if (unauthorizedFields.length > 0) {
-        return res.status(403).json({ message: `Cannot update locked sections: ${unauthorizedFields.join(', ')}` });
-      }
+    // Handle profile picture (optional)
+    if (req.uploadedFiles && req.uploadedFiles.profilePicture && req.uploadedFiles.profilePicture.length > 0) {
+      employee.profilePicture = req.uploadedFiles.profilePicture[0].id;
     }
 
-    // Validate updates
-    if (updates.department) {
-      if (!mongoose.Types.ObjectId.isValid(updates.department)) {
-        return res.status(400).json({ message: 'Invalid department ID format' });
-      }
-      const departmentExists = await Department.findById(updates.department);
-      if (!departmentExists) return res.status(400).json({ message: 'Invalid department' });
-    }
-    if (updates.reportingManager) {
-      if (!mongoose.Types.ObjectId.isValid(updates.reportingManager)) {
-        return res.status(400).json({ message: 'Invalid reporting manager ID format' });
-      }
-      const reportingManagerExists = await Employee.findById(updates.reportingManager);
-      if (!reportingManagerExists) {
-        return res.status(400).json({ message: 'Invalid reporting manager' });
-      }
-    }
-    if (updates.aadharNumber && !/^\d{12}$/.test(updates.aadharNumber)) {
-      return res.status(400).json({ message: 'Aadhar Number must be exactly 12 digits' });
-    }
-    if (updates.bloodGroup && !['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].includes(updates.bloodGroup)) {
-      return res.status(400).json({ message: 'Invalid blood group' });
-    }
-    if (updates.mobileNumber && !/^\d{10}$/.test(updates.mobileNumber)) {
-      return res.status(400).json({ message: 'Mobile Number must be 10 digits' });
-    }
-    if (updates.password && updates.password.length < 6) {
-      return res.status(400).json({ message: 'Password must be at least 6 characters long' });
-    }
-    if (updates.status === 'Resigned' && !updates.dateOfResigning) {
-      return res.status(400).json({ message: 'Date of Resigning is required for Resigned status' });
-    }
-    if (updates.status === 'Working' && !updates.employeeType) {
-      return res.status(400).json({ message: 'Employee Type is required for Working status' });
-    }
-    if (updates.status === 'Working' && updates.employeeType === 'Probation' && (!updates.probationPeriod || !updates.confirmationDate)) {
-      return res.status(400).json({ message: 'Probation period and confirmation date are required for Probation' });
-    }
-    if (updates.status === 'Working' && updates.employeeType === 'OJT' && (!updates.serviceAgreement || updates.serviceAgreement.toString().trim() === '')) {
-      return res.status(400).json({ message: 'Service Agreement is required for OJT employee type' });
-    }
-    if (updates.panNumber && !/^[A-Z0-9]{10}$/.test(updates.panNumber)) {
-      return res.status(400).json({ message: 'PAN Number must be 10 alphanumeric characters' });
-    }
-    if (updates.pfNumber && !/^\d{18}$/.test(updates.pfNumber)) {
-      return res.status(400).json({ message: 'PF Number must be 18 digits' });
-    }
-    if (updates.uanNumber && !/^\d{12}$/.test(updates.uanNumber)) {
-      return res.status(400).json({ message: 'UAN Number must be 12 digits' });
-    }
-    if (updates.esiNumber && !/^\d{12}$/.test(updates.esiNumber)) {
-      return res.status(400).json({ message: 'ESI Number must be 12 digits' });
-    }
-    if (updates.dateOfBirth) updates.dateOfBirth = new Date(Date.parse(updates.dateOfBirth + 'T00:00:00Z'));
-    if (updates.dateOfJoining) updates.dateOfJoining = new Date(Date.parse(updates.dateOfJoining + 'T00:00:00Z'));
-    if (updates.dateOfResigning) updates.dateOfResigning = new Date(Date.parse(updates.dateOfResigning + 'T00:00:00Z'));
-    if (updates.confirmationDate) updates.confirmationDate = new Date(Date.parse(updates.confirmationDate + 'T00:00:00Z'));
-    if (updates.paymentType === 'Bank Transfer' && (!updates.bankName || !updates.bankBranch || !updates.accountNumber || !updates.ifscCode)) {
-      return res.status(400).json({ message: 'Bank details are required for bank transfer payment type' });
-    }
-    if (updates.ctc && (isNaN(updates.ctc) || Number(updates.ctc) < 0)) {
-      return res.status(400).json({ message: 'CTC must be a valid non-negative number' });
-    }
-    if (updates.basic && (isNaN(updates.basic) || Number(updates.basic) < 0)) {
-      return res.status(400).json({ message: 'Basic must be a valid non-negative number' });
-    }
-    if (updates.inHand && (isNaN(updates.inHand) || Number(updates.inHand) < 0)) {
-      return res.status(400).json({ message: 'In Hand must be a valid non-negative number' });
-    }
-
-    // Handle file uploads
-    if (files.profilePicture) {
-      console.log('Processing profile picture upload:', files.profilePicture);
-      if (employee.profilePicture) {
-        console.log('Deleting old profile picture:', employee.profilePicture);
-        try {
-          if (mongoose.Types.ObjectId.isValid(employee.profilePicture)) {
-            await getGfs().delete(new mongoose.Types.ObjectId(employee.profilePicture));
-          } else {
-            console.warn(`Invalid profile picture ID: ${employee.profilePicture}`);
-          }
-        } catch (err) {
-          console.warn(`Failed to delete old profile picture: ${err.message}`);
+    // Handle documents (optional) - append new ones
+    if (req.uploadedFiles) {
+      const newDocuments = [];
+      Object.keys(req.uploadedFiles).forEach(field => {
+        if (field !== 'profilePicture' && req.uploadedFiles[field]) {
+          req.uploadedFiles[field].forEach(file => {
+            newDocuments.push(file.id);
+          });
         }
-      }
-      if (files.profilePicture[0]?.id) {
-        employee.profilePicture = files.profilePicture[0].id;
-      } else {
-        console.error('Profile picture file ID is missing:', files.profilePicture);
-        return res.status(500).json({ message: 'Failed to process profile picture upload' });
+      });
+      if (newDocuments.length > 0) {
+        employee.documents = [...employee.documents, ...newDocuments];
       }
     }
 
-    const docFields = [
-      'tenthTwelfthDocs', 'graduationDocs', 'postgraduationDocs', 'experienceCertificate',
-      'salarySlips', 'panCard', 'aadharCard', 'bankPassbook', 'medicalCertificate',
-      'backgroundVerification',
-    ];
-    const newDocumentIds = docFields
-      .map(field => {
-        if (files[field] && files[field][0]?.id) {
-          return files[field][0].id;
-        }
-        return null;
-      })
-      .filter(id => id !== null);
-    if (newDocumentIds.length > 0) {
-      console.log('Processing new document uploads:', newDocumentIds);
-      if (employee.documents.length > 0) {
-        for (const docId of employee.documents) {
-          console.log('Deleting old document:', docId);
-          try {
-            if (mongoose.Types.ObjectId.isValid(docId)) {
-              await getGfs().delete(new mongoose.Types.ObjectId(docId));
-            } else {
-              console.warn(`Invalid document ID: ${docId}`);
-            }
-          } catch (err) {
-            console.warn(`Failed to delete old document ${docId}: ${err.message}`);
-          }
-        }
-      }
-      employee.documents = newDocumentIds;
-    }
-
-    // Apply updates
-    Object.assign(employee, updates);
-    if (updates.paymentType) {
-      employee.bankDetails = updates.paymentType === 'Bank Transfer' ? {
-        bankName: updates.bankName,
-        bankBranch: updates.bankBranch,
-        accountNumber: updates.accountNumber,
-        ifscCode: updates.ifscCode,
-      } : {};
-    }
-    if (updates.status === 'Working' && updates.employeeType === 'OJT') {
-      employee.serviceAgreement = Number(updates.serviceAgreement);
-    } else {
-      employee.serviceAgreement = null;
-    }
-    if (updates.ctc) employee.ctc = Number(updates.ctc);
-    if (updates.basic) employee.basic = Number(updates.basic);
-    if (updates.inHand) employee.inHand = Number(updates.inHand);
-
+    // Save and validate via schema
     const updatedEmployee = await employee.save();
-    const populatedEmployee = await Employee.findById(employee._id).populate('department reportingManager');
-    console.log('Employee updated successfully:', updatedEmployee.employeeId);
 
+    // Audit logging
     try {
       await Audit.create({
-        type: 'update_employee',
-        action: 'update',
-        user: req.user?.id || 'unknown',
-        dept: 'HR',
+        action: 'update_employee',
+        user: req.user.id,
         details: `Updated employee ${employee.employeeId}`,
       });
     } catch (auditErr) {
       console.warn('Audit logging failed:', auditErr.message);
     }
 
-    res.json(populatedEmployee);
+    res.json(updatedEmployee);
   } catch (err) {
     console.error('Error updating employee:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
