@@ -34,8 +34,6 @@ const authenticateToken = (req, res, next) => {
     return res.status(403).json({ message: 'Invalid or expired token' });
   }
 };
-
-// POST /api/auth/login - Login an employee
 router.post('/login', loginLimiter, async (req, res) => {
   const { email, password } = req.body;
 
@@ -44,7 +42,14 @@ router.post('/login', loginLimiter, async (req, res) => {
     console.log('Found user:', user);
     if (!user) return res.status(400).json({ message: 'Invalid credentials' });
 
-    const isMatch = await bcrypt.compare(password, user.password);
+    let isMatch;
+    const isHashed = user.password.startsWith('$2'); // Check if password is bcrypt hashed
+    if (isHashed) {
+      isMatch = await bcrypt.compare(password, user.password);
+    } else {
+      isMatch = user.password === password;
+    }
+
     if (!isMatch) return res.status(400).json({ message: 'Invalid credentials' });
 
     const token = jwt.sign(

@@ -12,6 +12,25 @@ import { getGfs } from "../utils/gridfs.js";
 import generateNextCompositeLeaveId from "../utils/generateCompositeLeaveId.js";
 
 const router = express.Router();
+const FIXED_HOLIDAYS = [
+  new Date(2025, 9, 2), // Gandhi Jayanti
+  new Date(2025, 9, 21), // Vishwakarma Jayanti
+  new Date(2025, 9, 22), // Diwali
+  new Date(2025, 10, 5), // Guru Nanak Jayanti
+];
+
+const RH_DATES = [
+  new Date(2025, 9, 9), // Karva Chauth
+  new Date(2025, 11, 25), // Christmas
+];
+
+const isHoliday = (date) => {
+  const dateStr = date.toISOString().split("T")[0];
+  return (
+    date.getDay() === 0 ||
+    FIXED_HOLIDAYS.some(h => h.toISOString().split("T")[0] === dateStr)
+  );
+};
 router.post(
   "/",
   auth,
@@ -31,9 +50,6 @@ router.post(
       const sevenDaysFuture = new Date(today);
       sevenDaysFuture.setDate(today.getDate() + 7);
 
-      console.log("Raw req.body:", req.body);
-      console.log("Raw req.files:", req.files);
-
       if (!req.body.leaveData) {
         return res.status(400).json({ message: "Missing leaveData" });
       }
@@ -49,8 +65,6 @@ router.post(
       const chargeGivenTo = leaveData.chargeGivenTo;
       const emergencyContact = leaveData.emergencyContact;
       const genre = leaveData.genre;
-
-      console.log("Parsed leaveSegments:", leaveSegments);
 
       if (!leaveSegments.length) {
         return res.status(400).json({ message: "No leave segments provided" });
@@ -79,25 +93,19 @@ router.post(
       const todayStr = today.toISOString().split("T")[0];
       const errors = [];
       const savedLeaves = [];
-      let totalLeaveDays = 0;
+      let totalWorkingDays = 0;
 
-      const fixedHolidays = [
-        new Date(2025, 0, 26), // Republic Day
-        new Date(2025, 2, 14), // Holi (approx)
-        new Date(2025, 7, 15), // Independence Day
-        new Date(2025, 9, 2), // Gandhi Jayanti
-        new Date(2025, 9, 21), // Dussehra (approx)
-        new Date(2025, 9, 22), // Diwali (approx)
-        new Date(2025, 10, 5), // Christmas
+      // Define RH dates for validation (adjust years as needed)
+      const RH_DATES = [
+        new Date('2025-10-09T00:00:00Z'),
+        new Date('2025-12-25T00:00:00Z')
       ];
-
-      const isHoliday = (date) => date.getDay() === 0 || fixedHolidays.some(h => h.toDateString() === date.toDateString());
 
       for (const [index, segment] of leaveSegments.entries()) {
         try {
           segment.isEmergency = !!segment.isEmergency;
 
-          if (!segment.leaveType) throw new Error("Leave Type is required");
+          if (!segment.leaveType) segment.leaveType = "Leave Without Pay(LWP)";  // Default to LWP if not specified
           if (!segment.fullDay.from) throw new Error("From date is required");
           if (!/^\d{4}-\d{2}-\d{2}$/.test(segment.fullDay.from)) {
             throw new Error("Invalid from date format");
@@ -109,7 +117,7 @@ router.post(
           if (!["full", "half", "short"].includes(fromDuration)) {
             throw new Error("Invalid fromDuration");
           }
-          if ((fromDuration === "half" || fromDuration === "short") && !["forenoon", "afternoon", "morning", "midday", "evening"].includes(fromSession)) {
+          if ((fromDuration === "half" || fromDuration === "short") && !["forenoon", "afternoon", "morning", "evening"].includes(fromSession)) {
             throw new Error("Invalid fromSession");
           }
           if ((fromDuration === "half" || fromDuration === "short") && !fromSession) {
@@ -120,6 +128,8 @@ router.post(
           let toDuration = segment.fullDay.toDuration || "full";
           let toSession = segment.fullDay.toSession || "";
           let segmentDays = 0;
+          let workingDays = 0;
+          let totalDays = 0;
 
           if (segment.fullDay.to) {
             if (!/^\d{4}-\d{2}-\d{2}$/.test(segment.fullDay.to)) {
@@ -130,35 +140,47 @@ router.post(
             if (!["full", "half", "short"].includes(toDuration)) {
               throw new Error("Invalid toDuration");
             }
-            if ((toDuration === "half" || toDuration === "short") && !["forenoon", "afternoon", "morning", "midday", "evening"].includes(toSession)) {
+            if ((toDuration === "half" || toDuration === "short") && !["forenoon", "afternoon", "morning", "evening"].includes(toSession)) {
               throw new Error("Invalid toSession");
             }
             if ((toDuration === "half" || toDuration === "short") && !toSession) {
               throw new Error("toSession is required for half/short-day toDuration");
             }
 
+           
+      // Normalize dates to UTC midnight for comparison
+      const leaveStartStr = leaveStart.toISOString().split("T")[0];
+      const leaveEndStr = leaveEnd.toISOString().split("T")[0];
+
             let current = new Date(leaveStart);
             current.setHours(0, 0, 0, 0);
             leaveEnd.setHours(0, 0, 0, 0);
             while (current <= leaveEnd) {
+              totalDays += 1;
               if (!isHoliday(current)) {
                 if (current.toISOString().split("T")[0] === leaveStart.toISOString().split("T")[0] && fromDuration !== "full") {
-                  segmentDays += fromDuration === "half" ? 0.5 : 0.25;
+                  workingDays += fromDuration === "half" ? 0.5 : 0.25;
                 } else if (current.toISOString().split("T")[0] === leaveEnd.toISOString().split("T")[0] && toDuration !== "full") {
-                  segmentDays += toDuration === "half" ? 0.5 : 0.25;
+                  workingDays += toDuration === "half" ? 0.5 : 0.25;
                 } else {
-                  segmentDays += 1;
+                  workingDays += 1;
                 }
               }
               current.setDate(current.getDate() + 1);
             }
+            segmentDays = workingDays;
           } else {
-            segmentDays = fromDuration === "half" ? 0.5 : (fromDuration === "short" ? 0.25 : 1);
+            totalDays = 1;
+            if (!isHoliday(leaveStart)) {
+              segmentDays = fromDuration === "half" ? 0.5 : (fromDuration === "short" ? 0.25 : 1);
+              workingDays = segmentDays;
+            }
           }
 
-          totalLeaveDays += segmentDays;
+          totalWorkingDays += workingDays;
 
-          if (leaveStart > leaveEnd) {
+          // Skip start > end check for single-day (to undefined or equal)
+          if (segment.fullDay.to && leaveStart > leaveEnd) {
             throw new Error("Leave start date cannot be after end date");
           }
 
@@ -169,22 +191,77 @@ router.post(
             throw new Error("From date must be today or in the future for non-Emergency leave");
           }
 
+          // Prevent applying leave only on non-working days (Sundays/YH), except for Medical/RH which may include them
+          if (workingDays === 0 && !["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
+            throw new Error("Cannot apply leave on non-working days (Sundays or Yearly Holidays) only");
+          }
+
           if (segment.leaveType === "Medical") {
+            if (totalDays > 7) {
+              throw new Error("Medical leave cannot exceed 7 days, including Sundays");
+            }
+            if (!segment.fullDay.to) throw new Error("To date required for Medical leave");
+            if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
+              throw new Error("Medical leave cannot be combined with other leave types");
+            }
             if (leaveStart < sevenDaysAgo || leaveStart > sevenDaysFuture) {
               throw new Error("Medical leave must be within ±7 days from today");
             }
-            if (!segment.fullDay.to) throw new Error("To date required for Medical leave");
+          } else {
+            if (totalDays > 3) {
+              throw new Error("Maximum 3 days allowed, including Sundays and holidays");
+            }
+            if (workingDays > 2) {
+              throw new Error("Maximum 2 working days allowed in a week");
+            }
+            const startDay = leaveStart.getDay();
+            if (totalDays === 3 && !isHoliday(leaveStart) && !isHoliday(leaveEnd)) {
+              if (
+                (startDay === 1 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]) ||
+                (startDay === 4 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
+              ) {
+                throw new Error("Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch");
+              }
+            }
           }
 
-          if (!segment.isEmergency) {
-            const overlappingChargeAssignments = await Leave.find({
-              chargeGivenTo: user._id,
-              status: { $ne: 'Rejected' },
-              $or: [{ "fullDay.from": { $lte: leaveEnd } }, { "fullDay.to": { $gte: leaveStart } }],
-            });
-            if (overlappingChargeAssignments.length > 0) {
-              throw new Error("Cannot apply non-Emergency leave while assigned as Charge Given To");
+          if (segment.leaveType === "Restricted Holidays") {
+            const restrictedHolidayDate = segment.restrictedHoliday;
+            if (!RH_DATES.some(d => d.toISOString().split("T")[0] === restrictedHolidayDate)) {
+              throw new Error("Selected date is not a valid restricted holiday (Karva Chauth or Christmas)");
             }
+            if (segment.fullDay.from !== restrictedHolidayDate) {
+              throw new Error("Restricted holiday date must match the selected holiday");
+            }
+            // For RH, ensure it's single day (to should be undefined or same as from)
+            if (segment.fullDay.to && segment.fullDay.to !== segment.fullDay.from) {
+              throw new Error("Restricted Holidays must be for a single day");
+            }
+          }
+
+          const overlappingLeaves = await Leave.find({
+            employee: user._id,
+            status: { $ne: 'Rejected' },
+            $or: [
+              { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
+              { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
+              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+            ],
+          });
+          if (overlappingLeaves.length > 0) {
+            throw new Error(`Leave already applied for overlapping dates: ${overlappingLeaves.map(l => l.fullDay.from.toISOString().split("T")[0]).join(", ")}`);
+          }
+
+          const overlappingChargeAssignments = await Leave.find({
+            chargeGivenTo: user._id,
+            status: { $ne: 'Rejected' },
+            $or: [
+              { "fullDay.from": { $lte: leaveEnd } },
+              { "fullDay.to": { $gte: leaveStart } },
+            ],
+          });
+          if (!segment.isEmergency && overlappingChargeAssignments.length > 0) {
+            throw new Error("Cannot apply non-Emergency leave while assigned as Charge Given To");
           }
 
           const chargeGivenToEmployee = await Employee.findById(chargeGivenTo);
@@ -192,13 +269,43 @@ router.post(
             throw new Error("Charge Given To employee not found");
           }
 
-          const overlappingLeaves = await Leave.find({
-            chargeGivenTo: chargeGivenTo,
-            status: { $in: ['Pending', 'Approved'] },
-            $or: [{ "fullDay.from": { $lte: leaveEnd } }, { "fullDay.to": { $gte: leaveStart } }],
+       // Check if charge given to is already assigned as charge to someone else
+const overlappingChargeLeaves = await Leave.find({
+  chargeGivenTo: chargeGivenTo,
+  status: { $in: ['Pending', 'Approved'] },
+  $or: [
+    // Overlap: chargeGivenTo's leave starts within the requested period
+    { "fullDay.from": { $gte: leaveStart, $lte: leaveEnd } },
+    // Overlap: chargeGivenTo's leave ends within the requested period
+    { "fullDay.to": { $gte: leaveStart, $lte: leaveEnd } },
+    // Overlap: chargeGivenTo's leave fully contains the requested period
+    { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+    // Single-day leave overlap
+    { $and: [
+      { "fullDay.from": { $gte: leaveStart, $lte: leaveEnd } },
+      { "fullDay.to": null }
+    ] },
+    { $and: [
+      { "fullDay.from": { $eq: leaveStart } },
+      { "fullDay.to": null }
+    ] }
+  ],
+});
+if (overlappingChargeLeaves.length > 0) {
+  throw new Error(`Charge Given To is already assigned to another leave on ${overlappingChargeLeaves.map(l => l.fullDay.from.toISOString().split("T")[0]).join(", ")}`);
+}
+          // Additional check: Ensure charge given to is not on leave themselves
+          const chargePersonLeaves = await Leave.find({
+            employee: chargeGivenTo,
+            status: { $ne: 'Rejected' },
+            $or: [
+              { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
+              { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
+              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+            ],
           });
-          if (overlappingLeaves.length > 0) {
-            throw new Error("Charge Given To is already assigned to another leave");
+          if (chargePersonLeaves.length > 0) {
+            throw new Error("Charge Given To is on leave during the requested period");
           }
 
           const approvalChain = user.approvalChain.map(chainItem => ({
@@ -247,11 +354,15 @@ router.post(
             newLeave.medicalCertificate = fileId;
           }
 
-          // Deduct balances immediately
           const employee = await Employee.findById(user._id);
-          let daysToDeduct = segmentDays;
+          let daysToDeduct = segmentDays; // Use precomputed segmentDays directly
+
+          if (genre === "multiple" && totalWorkingDays > 2) {
+            throw new Error("Total working days across all segments cannot exceed 2");
+          }
+
           switch (segment.leaveType) {
-            case "Casual":
+            case "Casual or LWP":
             case "Emergency":
               if (employee.paidLeaves >= daysToDeduct) {
                 await employee.deductPaidLeaves(leaveStart, leaveEnd, segment.leaveType, daysToDeduct);
@@ -284,7 +395,8 @@ router.post(
               }
               break;
             case "Leave Without Pay(LWP)":
-              await employee.incrementUnpaidLeaves(leaveStart, leaveEnd, segment.leaveType, daysToDeduct);
+            default:  // Default to LWP if leaveType is missing or invalid
+              await employee.incrementUnpaidLeaves(leaveStart, leaveEnd, segment.leaveType || "Leave Without Pay(LWP)", daysToDeduct);
               break;
             case "Maternity":
               await employee.recordMaternityClaim();
@@ -292,8 +404,6 @@ router.post(
             case "Paternity":
               await employee.recordPaternityClaim();
               break;
-            default:
-              throw new Error("Invalid leave type");
           }
 
           const savedLeave = await newLeave.save();
@@ -326,15 +436,10 @@ router.post(
         }
       }
 
-      if (genre === 'multiple' && totalLeaveDays > 3) {
-        return res.status(400).json({ message: "Total leave days cannot exceed 3 (excluding holidays)" });
-      }
-
       if (errors.length > 0) {
-        // Roll back deductions if validation fails
         const employee = await Employee.findById(user._id);
         for (const leave of savedLeaves) {
-          if (leave.leaveType === "Casual" || leave.leaveType === "Emergency") {
+          if (leave.leaveType === "Casual or LWP" || leave.leaveType === "Emergency") {
             employee.paidLeaves = leave.originalPaidLeaves;
             employee.unpaidLeavesTaken = Math.max(0, (employee.unpaidLeavesTaken || 0) - (leave.originalPaidLeaves - employee.paidLeaves));
           } else if (leave.leaveType === "Medical") {
@@ -342,7 +447,6 @@ router.post(
           } else if (leave.leaveType === "Restricted Holidays") {
             employee.restrictedHolidays = leave.originalRestrictedHolidays;
           } else if (leave.leaveType === "Compensatory") {
-            // Restore compensatory (revert claimed entry status)
             const entry = employee.compensatoryAvailable.id(leave.compensatoryEntryId);
             if (entry) entry.status = 'Available';
             employee.compensatoryLeaves = leave.originalCompensatoryLeaves;
@@ -360,6 +464,7 @@ router.post(
     }
   }
 );
+
 router.put(
   "/:id/undo",
   auth,
@@ -437,7 +542,7 @@ router.put(
         const employee = leave.employee;
         const totalApprovedDays = calculateDays(leave.approvedDates || getLeaveDays(leave));
         switch (leave.leaveType) {
-          case "Casual":
+          case "Casual or LWP":
           case "Emergency":
             await employee.restorePaidLeaves(totalApprovedDays);
             break;
@@ -554,7 +659,7 @@ router.put(
         const employee = leave.employee;
         const totalApprovedDays = calculateDays(leave.approvedDates);
         switch (leave.leaveType) {
-          case "Casual":
+          case "Casual or LWP":
             await employee.deductPaidLeaves(leave.fullDay.from, leave.fullDay.to, leave.leaveType, totalApprovedDays);
             break;
           case "Medical":
@@ -701,7 +806,7 @@ const fixedHolidays = [
   new Date(2025, 10, 5), // Christmas
 ];
 
-const isHoliday = (date) => date.getDay() === 0 || fixedHolidays.some(h => h.toDateString() === date.toDateString());
+//const isHoliday = (date) => date.getDay() === 0 || fixedHolidays.some(h => h.toDateString() === date.toDateString());
 
 function getLeaveDays(leave) {
   const days = [];

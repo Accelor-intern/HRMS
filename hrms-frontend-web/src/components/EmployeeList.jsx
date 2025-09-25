@@ -362,7 +362,7 @@ const handleEmergencyToggle = async (employeeId) => {
       setSelectedEmployeeForDetails(prev => ({ ...prev, canApplyEmergencyLeave: newCanApply }));
     }
 
-    // Update local storage with the new state
+    // Update local storage with Dnew state
     const storedStates = JSON.parse(localStorage.getItem('emergencyToggleStates') || '{}');
     storedStates[employeeId] = newCanApply;
     localStorage.setItem('emergencyToggleStates', JSON.stringify(storedStates));

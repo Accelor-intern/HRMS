@@ -327,7 +327,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 20 16 * * *', async () => {
+        cron.schedule('0 03 11 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -351,21 +351,21 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('21 16 * * *', async () => {
+  cron.schedule('04 11 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('54 09 * * *', async () => {
+        cron.schedule('54 08 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
        
-        cron.schedule('14 09 * * *', async () => {
+        cron.schedule('14 08 * * *', async () => {
           console.log('Running  updateAttendanceWithShift at 11:52 AM...');
           await  updateAttendanceWithShift();
           console.log(' updateAttendanceWithShift at 11:52 AM completed.');
@@ -373,7 +373,7 @@ mongoose.connect(process.env.MONGO_URI)
 
         
 
-         cron.schedule('21 09 * * *', async () => {
+         cron.schedule('21 08 * * *', async () => {
           console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
           await  updateAttendanceWithLeaves();
           console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
@@ -381,14 +381,14 @@ mongoose.connect(process.env.MONGO_URI)
 
        
 
-         cron.schedule('49 13 * * *', async () => {
+         cron.schedule('49 08 * * *', async () => {
           console.log('Running   processUnclaimedOT at 11:52 AM...');
           await   processUnclaimedOT();
           console.log('  processUnclaimedOT at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
         
-         cron.schedule('19 14 * * *', async () => {
+         cron.schedule('19 08 * * *', async () => {
           console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
           await   processUnclaimedCompensatory();
           console.log('  processUnclaimedCompensatory at 11:52 AM completed.');

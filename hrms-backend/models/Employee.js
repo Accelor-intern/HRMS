@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
 import Leave from './Leave.js';
-import Audit from './Audit.js'; // Import Audit model for logging
+import Audit from './Audit.js';
 
 const employeeSchema = new mongoose.Schema({
   employeeId: { type: String, unique: true },
@@ -181,14 +180,7 @@ employeeSchema.pre('save', async function(next) {
   next();
 });
 
-// Existing middleware for password hashing
-employeeSchema.pre('save', async function(next) {
-  if (this.isModified('password') && this.password) {
-    this.password = await bcrypt.hash(this.password, 10);
-  }
-  next();
-});
-// Existing middleware for shift changes
+// Middleware for shift changes
 employeeSchema.pre('save', async function(next) {
   if (this.isModified('shift') && !this.isNew) {
     try {
@@ -203,8 +195,8 @@ employeeSchema.pre('save', async function(next) {
   }
   next();
 });
-  
-// Existing middleware for leave allocation and resets
+
+// Middleware for leave allocation and resets
 employeeSchema.pre('save', async function(next) {
   const today = new Date();
   const currentYear = today.getFullYear();
@@ -357,9 +349,9 @@ employeeSchema.pre('save', async function(next) {
   next();
 });
 
-// Existing methods (unchanged)
+// Updated comparePassword method for plain text comparison
 employeeSchema.methods.comparePassword = async function(password) {
-  return await bcrypt.compare(password, this.password);
+  return this.password === password;
 };
 
 employeeSchema.methods.checkConsecutivePaidLeaves = async function(newLeaveStart, newLeaveEnd) {
@@ -456,31 +448,11 @@ employeeSchema.methods.checkConsecutivePaidLeaves = async function(newLeaveStart
   return totalDays <= 3;
 };
 
-employeeSchema.methods.deductPaidLeaves = async function(leaveStart, leaveEnd, leaveType) {
-  if (!leaveStart || !leaveEnd) return;
-
-  const normalizeDate = (date) => {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  };
-
-  leaveStart = normalizeDate(leaveStart);
-  leaveEnd = normalizeDate(leaveEnd);
-
-  let days = 0;
-  if (leaveStart.getTime() === leaveEnd.getTime()) {
-    days = 0.5;
-  } else {
-    days = ((leaveEnd - leaveStart) / (1000 * 60 * 60 * 24)) + 1;
-  }
-
-  console.log(`Deducting ${days} days for ${leaveType || 'Casual'} leave from ${leaveStart.toISOString()} to ${leaveEnd.toISOString()} for employee ${this.employeeId}`);
-
-  this.paidLeaves = Math.max(0, this.paidLeaves - days);
+employeeSchema.methods.deductPaidLeaves = async function(leaveStart, leaveEnd, leaveType, daysToDeduct) {
+  console.log(`Deducting ${daysToDeduct} days for ${leaveType || 'Casual'} leave from ${leaveStart.toISOString()} to ${leaveEnd.toISOString()} for employee ${this.employeeId}`);
+  this.paidLeaves = Math.max(0, this.paidLeaves - daysToDeduct);
   await this.save();
 };
-
 employeeSchema.methods.deductMedicalLeaves = async function(leave, days) {
   if (this.employeeType !== 'Confirmed') {
     throw new Error('Medical leaves are only allowed for Confirmed employees');
@@ -506,14 +478,15 @@ employeeSchema.methods.deductMedicalLeaves = async function(leave, days) {
   await this.save();
 };
 
+
 employeeSchema.methods.deductRestrictedHolidays = async function() {
   this.restrictedHolidays = Math.max(0, this.restrictedHolidays - 1);
   await this.save();
 };
 
 employeeSchema.methods.addCompensatoryLeave = async function(date, hours) {
-  if (![4, 8].includes(hours)) {
-    throw new Error('Compensatory leave must be 4 or 8 hours');
+  if (![5, 8].includes(hours)) {
+    throw new Error('Compensatory leave must be 5 or 8 hours');
   }
   this.compensatoryAvailable.push({ date, hours, status: 'Available' });
   this.compensatoryLeaves = (this.compensatoryLeaves || 0) + hours;
@@ -527,11 +500,10 @@ employeeSchema.methods.deductCompensatoryLeaves = async function(entryId) {
   }
   entry.status = 'Claimed';
   this.compensatoryLeaves = Math.max(0, this.compensatoryLeaves - entry.hours);
-  const days = entry.hours === 4 ? 0.5 : 1;  // Updated for 4 hours = half day
+  const days = entry.hours === 5 ? 0.5 : 1;
   this.paidLeaves = (this.paidLeaves || 0) + days;
   await this.save();
 };
-
 employeeSchema.methods.recordMaternityClaim = async function() {
   if (this.employeeType !== 'Confirmed') {
     throw new Error('Maternity leaves are only allowed for Confirmed employees');
@@ -548,29 +520,11 @@ employeeSchema.methods.recordPaternityClaim = async function() {
   await this.save();
 };
 
-employeeSchema.methods.incrementUnpaidLeaves = async function(leaveStart, leaveEnd, leaveType) {
-  if (!leaveStart || !leaveEnd) return;
-
-  const normalizeDate = (date) => {
-    const d = new Date(date);
-    d.setHours(0, 0, 0, 0);
-    return d;
-  };
-
-  leaveStart = normalizeDate(leaveStart);
-  leaveEnd = normalizeDate(leaveEnd);
-
-  let days = 0;
-  if (leaveStart.getTime() === leaveEnd.getTime()) {
-    days = 0.5;
-  } else {
-    days = ((leaveEnd - leaveStart) / (1000 * 60 * 60 * 24)) + 1;
-  }
-
+employeeSchema.methods.incrementUnpaidLeaves = async function(leaveStart, leaveEnd, leaveType, days) {
   console.log(`Incrementing ${days} days for ${leaveType || 'Unpaid'} leave from ${leaveStart.toISOString()} to ${leaveEnd.toISOString()} for employee ${this.employeeId}`);
-
   this.unpaidLeavesTaken = (this.unpaidLeavesTaken || 0) + days;
   await this.save();
 };
+
 
 export default mongoose.model('Employee', employeeSchema);
