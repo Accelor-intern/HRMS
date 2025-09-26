@@ -259,9 +259,12 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
     }
 
     // Fetch valid employees (lean for performance)
-    const employees = await Employee.find(query)
+    let employees = await Employee.find(query)
       .select('_id name employeeId gender department')
       .lean();
+
+    // Double-check to ensure the logged-in user is not included
+    employees = employees.filter(emp => emp._id.toString() !== id);
 
     console.log(`Fetched ${employees.length} employees for department ${user.department} (loginType: ${loginType})`);
     res.status(200).json(employees);
@@ -270,6 +273,7 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
 // Get all departments
 router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
   try {

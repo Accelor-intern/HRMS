@@ -235,7 +235,7 @@ router.get('/employee-info', auth, role(['Employee', 'HOD', 'Admin']), async (re
   try {
     const { employeeId } = req.user;
     const employee = await Employee.findOne({ employeeId })
-      .select('employeeType paidLeaves gender restrictedHolidays compensatoryLeaves department designation canApplyEmergencyLeave unpaidLeavesTaken medicalLeaves dateOfBirth')
+      .select('employeeType paidLeaves gender restrictedHolidays compensatoryLeaves department designation canApplyEmergencyLeave unpaidLeavesTaken medicalLeaves dateOfBirth shift shiftEffectiveFrom shiftValidUpto')
       .populate('department', 'name');
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
@@ -246,6 +246,9 @@ router.get('/employee-info', auth, role(['Employee', 'HOD', 'Admin']), async (re
       restrictedHolidays: employee.restrictedHolidays,
       compensatoryLeaves: employee.compensatoryLeaves,
       department: employee.department ? employee.department.name : null,
+      shift: employee.shift,
+      shiftEffectiveFrom: employee.shiftEffectiveFrom,
+      shiftValidUpto: employee.shiftValidUpto,
     });
     res.json({
       employeeType: employee.employeeType,
@@ -259,6 +262,9 @@ router.get('/employee-info', auth, role(['Employee', 'HOD', 'Admin']), async (re
       designation: employee.designation,
       dateOfBirth:employee.dateOfBirth,
       canApplyEmergencyLeave:employee.canApplyEmergencyLeave,
+      shift: employee.shift,
+      shiftEffectiveFrom: employee.shiftEffectiveFrom,
+      shiftValidUpto: employee.shiftValidUpto,
     });
   } catch (err) {
     console.error('Error fetching employee info:', err);

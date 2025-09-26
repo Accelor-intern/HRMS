@@ -29,6 +29,9 @@ import dayjs from "dayjs";
 
 function LeaveForm() {
   const { user } = useContext(AuthContext);
+  const [employeeData, setEmployeeData] = useState(null);
+  const [canApplyShortLeave, setCanApplyShortLeave] = useState(false);
+  
   const getToday = () => dayjs().startOf("day");
   const getTomorrow = () => getToday().add(1, "day");
   const getSevenDaysAgo = () => getToday().subtract(7, "day");
@@ -56,9 +59,30 @@ function LeaveForm() {
   ];
 
   const RH_OPTIONS = [
-    { value: "2025-10-09", label: "Karva Chauth — 09/10/2025" },
-    { value: "2025-12-25", label: "Christmas — 25/12/2025" },
+    { value: "2025-10-09", label: "Karva Chauth – 09/10/2025" },
+    { value: "2025-12-25", label: "Christmas – 25/12/2025" },
   ];
+
+  // Enhanced shift configurations
+  const shiftConfigs = {
+    "General (09:00-17:30)": {
+      half: { forenoon: "9:00 AM - 1:00 PM", afternoon: "1:30 PM - 5:30 PM" },
+      short: { morning: "9:00 AM - 11:00 AM", evening: "3:30 PM - 5:30 PM" },
+      allowsShortLeave: true
+    },
+    "Shift A (06:00-14:30)": {
+      half: { forenoon: "6:00 AM - 10:00 AM", afternoon: "10:30 AM - 2:30 PM" },
+      allowsShortLeave: false
+    },
+    "Shift B (14:00-22:30)": {
+      half: { forenoon: "2:00 PM - 6:00 PM", afternoon: "6:30 PM - 10:30 PM" },
+      allowsShortLeave: false
+    },
+    "Shift C (22:00-06:30)": {
+      half: { forenoon: "10:00 PM - 2:00 AM", afternoon: "2:30 AM - 6:30 AM" },
+      allowsShortLeave: false
+    },
+  };
 
   const getMinDate = (leaveType, isEmergency) => {
     if (leaveType === "Medical") return getSevenDaysAgo().toISOString().split("T")[0];
@@ -70,7 +94,34 @@ function LeaveForm() {
     if (!fromDate) return maxDateBase.toISOString().split("T")[0];
     const from = dayjs(fromDate);
     if (leaveType === "Medical") return from.add(6, "day").toISOString().split("T")[0];
-    return from.add(2, "day").toISOString().split("T")[0];
+    return from.add(2, "day").toISOString().split("T")[0]; // Allow 3 days max for non-medical
+  };
+
+  // Check if a date falls within shift period
+  const isDateInShiftPeriod = (dateStr) => {
+    if (!employeeData?.shiftEffectiveFrom || !employeeData?.shiftValidUpto) return false;
+    
+    const checkDate = dayjs(dateStr);
+    const effectiveFrom = dayjs(employeeData.shiftEffectiveFrom);
+    const validUpto = dayjs(employeeData.shiftValidUpto);
+    
+    return checkDate.isSame(effectiveFrom, 'day') || 
+           checkDate.isSame(validUpto, 'day') || 
+           (checkDate.isAfter(effectiveFrom) && checkDate.isBefore(validUpto));
+  };
+
+  // Get effective shift for a specific date
+  const getEffectiveShiftForDate = (dateStr) => {
+    if (isDateInShiftPeriod(dateStr)) {
+      return employeeData?.shift || "General (09:00-17:30)";
+    }
+    return "General (09:00-17:30)"; // Default to general shift outside shift period
+  };
+
+  // Check if short leave is allowed for a specific date
+  const canApplyShortLeaveForDate = (dateStr) => {
+    const effectiveShift = getEffectiveShiftForDate(dateStr);
+    return shiftConfigs[effectiveShift]?.allowsShortLeave || false;
   };
 
   const [leaveGenre, setLeaveGenre] = useState(null);
@@ -87,6 +138,7 @@ function LeaveForm() {
   const [canApplyEmergencyLeave, setCanApplyEmergencyLeave] = useState(false);
   const [restrictedHolidays, setRestrictedHolidays] = useState([]);
   const [employees, setEmployees] = useState([]);
+
   const [leaveBalances, setLeaveBalances] = useState({
     compensatoryAvailable: 0,
     paidLeaves: 0,
@@ -120,116 +172,70 @@ function LeaveForm() {
   const [isAfter7AM, setIsAfter7AM] = useState(false);
   const [showRHList, setShowRHList] = useState({});
   const [isFormFilled, setIsFormFilled] = useState(false);
-  const [shift, setShift] = useState("general");
+  const [shift, setShift] = useState("General (09:00-17:30)");
 
-  const shiftConfigs = {
-    general: {
-      half: { forenoon: "9:00 AM - 1:00 PM", afternoon: "1:30 PM - 5:30 PM" },
-      short: { morning: "9:00 AM - 11:00 AM", evening: "3:30 PM - 5:30 PM" },
-    },
-    a: {
-      half: { forenoon: "6:00 AM - 10:00 AM", afternoon: "10:30 AM - 2:30 PM" },
-      short: { morning: "6:00 AM - 8:00 AM", evening: "12:30 PM - 2:30 PM" },
-    },
-    b: {
-      half: { forenoon: "2:00 PM - 6:00 PM", afternoon: "6:30 PM - 10:30 PM" },
-      short: { morning: "2:00 PM - 4:00 PM", evening: "8:30 PM - 10:30 PM" },
-    },
-    c: {
-      half: { forenoon: "10:00 PM - 2:00 AM", afternoon: "2:30 AM - 6:30 AM" },
-      short: { morning: "10:00 PM - 12:00 AM", evening: "4:30 AM - 6:30 AM" },
-    },
+ useEffect(() => {
+  const fetchEmployeeData = async () => {
+    try {
+      const response = await api.get("/dashboard/employee-info");
+      const empData = response.data || {};
+      const { shift, shiftEffectiveFrom, shiftValidUpto, paidLeaves, compensatoryLeaves, restrictedHolidays, unpaidLeavesTaken, medicalLeaves } = empData;
+      
+      setShift(shift || "General (09:00-17:30)");
+      setEmployeeData(empData);
+      setLeaveBalances({
+        compensatoryAvailable: compensatoryLeaves || 0,
+        paidLeaves: paidLeaves || 0,
+        unpaidLeavesTaken: unpaidLeavesTaken || 0,
+        medicalLeaves: medicalLeaves || 0,
+        restrictedHolidays: restrictedHolidays || 0,
+      });
+      
+      // Set current short leave eligibility based on today's date
+      const todayCanApplyShort = canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD'));
+      setCanApplyShortLeave(todayCanApplyShort);
+
+    } catch (err) {
+      toast.error("Failed to fetch employee data");
+    }
   };
 
-  useEffect(() => {
-    const fetchEmployeeData = async () => {
-      try {
-        const res = await api.get("/dashboard/employee-info");
-        setCompensatoryBalance(res.data.compensatoryLeaves || 0);
-        setCompensatoryEntries(res.data.compensatoryAvailable || []);
-        setCanApplyEmergencyLeave(res.data.canApplyEmergencyLeave || false);
-        const balances = {
-          compensatoryAvailable: res.data.compensatoryLeaves || 0,
-          paidLeaves: res.data.paidLeaves || 0,
-          unpaidLeavesTaken: res.data.unpaidLeavesTaken || 0,
-          medicalLeaves: res.data.medicalLeaves || 0,
-          restrictedHolidays: res.data.restrictedHolidays || 0,
-        };
-        setLeaveBalances(balances);
-        if (!initialLeaveBalances) {
-          setInitialLeaveBalances(balances);
-        }
-      } catch (err) {
-        toast.error("Failed to fetch employee data");
-      }
-    };
-
-    const fetchRestrictedHolidays = async () => {
-      try {
-        const res = await api.get("/holidays/restricted");
-        setRestrictedHolidays(res.data);
-      } catch (err) {
-        toast.error("Failed to fetch restricted holidays");
-      }
-    };
-
- const fetchDepartmentEmployees = async () => {
-  try {
-    const params = {};
-    if (leaveSegments[0].fullDay.from) {
-      params.startDate = leaveSegments[0].fullDay.from;
-      params.endDate = leaveSegments[0].fullDay.to || leaveSegments[0].fullDay.from;
-    }
-    const res = await api.get("/employees/department", { params, timeout: 15000 });
-    setEmployees(res.data || []);
-    if (!res.data || res.data.length === 0) {
-      toast.warn("No available employees found for the selected dates.");
-    }
-  } catch (err) {
-    console.error('Error fetching department employees:', err);
-    toast.error(err.response?.data?.message || 'Failed to fetch department employees. Please try again later.');
-    setEmployees([]);
-  }
-};
-    const fetchExistingLeaves = async () => {
-      try {
-        const res = await api.get("/leaves/my-leaves");
-        setExistingLeaves(res.data.leaves || []);
-      } catch (err) {
-        toast.error("Failed to fetch existing leaves");
-      }
-    };
-
-    const checkTimeRestriction = () => {
-      const now = new Date();
-      const istNow = new Date(now.getTime() + istOffset);
-      const hours = istNow.getUTCHours();
-      const minutes = istNow.getUTCMinutes();
-      const isAfter = hours > 7 || (hours === 7 && minutes > 0);
-      setIsAfter7AM(isAfter);
-    };
-
-    fetchEmployeeData();
-    fetchRestrictedHolidays();
-    fetchDepartmentEmployees();
-    fetchExistingLeaves();
-    checkTimeRestriction();
-  }, [leaveSegments]);
+  fetchEmployeeData();
+}, []);
 
 useEffect(() => {
-const isFilled = leaveSegments.every(
-(segment) =>
-segment.leaveType &&
-segment.fullDay.from &&
-(segment.fullDay.fromDuration !== "half" && segment.fullDay.fromDuration !== "short" || segment.fullDay.fromSession) &&
-(!segment.fullDay.to || (segment.fullDay.toDuration !== "half" && segment.fullDay.toDuration !== "short" || segment.fullDay.toSession)) &&
-commonFields.reason &&
-commonFields.chargeGivenTo &&
-commonFields.emergencyContact &&
-(segment.leaveType !== "Restricted Holidays" || RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday))
-);
-setIsFormFilled(isFilled);
-}, [leaveSegments, commonFields]);
+  const fetchEmployees = async () => {
+    try {
+      const { from, to } = getLeaveDuration();
+      const params = from && to ? { startDate: from, endDate: to } : {};
+      const res = await api.get("/employees/department", { params, timeout: 15000 });
+      const employeesData = res.data || [];
+      // Filter out the logged-in user
+      const filteredEmployees = employeesData.filter(employee => employee._id !== user._id);
+      setEmployees(filteredEmployees);
+    } catch (err) {
+      toast.error("Failed to fetch employees for charge handover.");
+    }
+  };
+  if (leaveGenre) {
+    fetchEmployees();
+  }
+}, [leaveGenre, user._id, leaveSegments]);
+
+  useEffect(() => {
+    const isFilled = leaveSegments.every(
+      (segment) =>
+        segment.leaveType &&
+        segment.fullDay.from &&
+        (segment.fullDay.fromDuration !== "half" && segment.fullDay.fromDuration !== "short" || segment.fullDay.fromSession) &&
+        (!segment.fullDay.to || (segment.fullDay.toDuration !== "half" && segment.fullDay.toDuration !== "short" || segment.fullDay.toSession)) &&
+        commonFields.reason &&
+        commonFields.chargeGivenTo &&
+        commonFields.emergencyContact &&
+        (segment.leaveType !== "Restricted Holidays" || RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday))
+    );
+    setIsFormFilled(isFilled);
+  }, [leaveSegments, commonFields]);
 
   const isHoliday = (date) => {
     const dateStr = dayjs(date).format("YYYY-MM-DD");
@@ -261,122 +267,146 @@ setIsFormFilled(isFilled);
     return totalDeduction;
   };
 
-const validateLeaveDates = (segments) => {
-  const errors = [];
-  let totalWorkingDays = 0;
+  const validateLeaveDates = (segments) => {
+    const errors = [];
+    let totalWorkingDays = 0;
 
-  // Precompute existing leave dates for O(1) lookup
-  const existingLeaveDates = new Set();
-  existingLeaves.forEach((leave) => {
-    if (leave.status !== "Rejected") {
-      const leaveFrom = dayjs(leave.fullDay.from);
-      const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
-      let current = leaveFrom.clone();
-      while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
-        existingLeaveDates.add(current.format("YYYY-MM-DD"));
-        current = current.add(1, "day");
+    // Precompute existing leave dates for O(1) lookup
+    const existingLeaveDates = new Set();
+    existingLeaves.forEach((leave) => {
+      if (leave.status !== "Rejected") {
+        const leaveFrom = dayjs(leave.fullDay.from);
+        const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
+        let current = leaveFrom.clone();
+        while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
+          existingLeaveDates.add(current.format("YYYY-MM-DD"));
+          current = current.add(1, "day");
+        }
       }
-    }
-  });
+    });
 
-  segments.forEach((segment, index) => {
-    const fromDate = dayjs(segment.fullDay.from);
-    const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
-    let workingDays = 0;
-    let totalDays = 0;
-    let current = fromDate.clone();
+    segments.forEach((segment, index) => {
+      const fromDate = dayjs(segment.fullDay.from);
+      const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
+      let workingDays = 0;
+      let totalDays = 0;
+      let current = fromDate.clone();
 
-    while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
-      totalDays += 1;
-      if (!isHoliday(current.toDate())) {
-        workingDays +=
-          current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full"
-            ? segment.fullDay.fromDuration === "half" ? 0.5 : 0.25
-            : current.isSame(toDate, "day") && segment.fullDay.toDuration !== "full"
-            ? segment.fullDay.toDuration === "half" ? 0.5 : 0.25
-            : 1;
-      }
-      if (existingLeaveDates.has(current.format("YYYY-MM-DD"))) {
-        errors.push({
-          segmentIndex: index,
-          message: `Leave already applied for ${current.format("YYYY-MM-DD")}.`,
-        });
-      }
-      current = current.add(1, "day");
-    }
-
-    totalWorkingDays += workingDays;
-
-    if (segment.leaveType === "Medical") {
-      if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays." });
-      if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
-        errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
-      }
-    } else {
-      if (totalDays > 3) errors.push({ segmentIndex: index, message: "Maximum 3 days allowed, including Sundays and holidays." });
-      if (workingDays > 2) errors.push({ segmentIndex: index, message: "Maximum 2 working days allowed in a week." });
-      const startDay = fromDate.day();
-      if (totalDays === 3 && !isHoliday(fromDate.toDate()) && !isHoliday(toDate.toDate())) {
-        if ((startDay === 1 || startDay === 4) && toDate.isSame(fromDate.add(2, "day"), "day")) {
+      // Check if short leave is applied for dates where it's not allowed
+      if (segment.fullDay.fromDuration === "short") {
+        const dateStr = segment.fullDay.from;
+        if (!canApplyShortLeaveForDate(dateStr)) {
+          const effectiveShift = getEffectiveShiftForDate(dateStr);
           errors.push({
             segmentIndex: index,
-            message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch.",
+            message: `Short leave not allowed for ${dateStr}. Employee is on ${effectiveShift} during this period.`,
           });
         }
       }
+
+      while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
+        totalDays += 1;
+        if (!isHoliday(current.toDate())) {
+          workingDays +=
+            current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full"
+              ? segment.fullDay.fromDuration === "half" ? 0.5 : 0.25
+              : current.isSame(toDate, "day") && segment.fullDay.toDuration !== "full"
+              ? segment.fullDay.toDuration === "half" ? 0.5 : 0.25
+              : 1;
+        }
+        if (existingLeaveDates.has(current.format("YYYY-MM-DD"))) {
+          errors.push({
+            segmentIndex: index,
+            message: `Leave already applied for ${current.format("YYYY-MM-DD")}.`,
+          });
+        }
+        current = current.add(1, "day");
+      }
+
+      totalWorkingDays += workingDays;
+
+      if (segment.leaveType === "Medical") {
+        if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays." });
+        if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
+          errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
+        }
+      } else {
+        // Updated to allow 3 days maximum instead of restricting to 2
+        if (totalDays > 3) errors.push({ segmentIndex: index, message: "Maximum 3 consecutive days allowed, including Sundays and holidays." });
+        
+        // Check for consecutive 3-day restrictions (Monday-Tuesday-Wednesday or Thursday-Friday-Saturday)
+        const startDay = fromDate.day();
+        if (totalDays === 3 && !isHoliday(fromDate.toDate()) && !isHoliday(toDate.toDate())) {
+          if ((startDay === 1 || startDay === 4) && toDate.isSame(fromDate.add(2, "day"), "day")) {
+            errors.push({
+              segmentIndex: index,
+              message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch.",
+            });
+          }
+        }
+      }
+
+      if (segment.leaveType === "Restricted Holidays") {
+        if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
+          errors.push({ segmentIndex: index, message: "Selected date is not a valid restricted holiday." });
+        }
+        if (segment.fullDay.from !== segment.restrictedHoliday) {
+          errors.push({ segmentIndex: index, message: "Restricted holiday date must match the selected holiday." });
+        }
+      }
+    });
+
+    // For multiple days, ensure total working days don't exceed 3 (updated from 2)
+    if (leaveGenre === "multiple" && totalWorkingDays > 3) {
+      errors.push({ message: "Total working days across all segments cannot exceed 3." });
     }
 
-    if (segment.leaveType === "Restricted Holidays") {
-      if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
-        errors.push({ segmentIndex: index, message: "Selected date is not a valid restricted holiday." });
-      }
-      if (segment.fullDay.from !== segment.restrictedHoliday) {
-        errors.push({ segmentIndex: index, message: "Restricted holiday date must match the selected holiday." });
+    return errors;
+  };
+
+  const handleGenreChange = (genre) => {
+    // Check if short leave can be applied based on current context
+    if (genre === "short") {
+      const todayStr = getToday().format('YYYY-MM-DD');
+      const tomorrowStr = getTomorrow().format('YYYY-MM-DD');
+      
+      const canApplyShortToday = canApplyShortLeaveForDate(todayStr);
+      const canApplyShortTomorrow = canApplyShortLeaveForDate(tomorrowStr);
+      
+      if (!canApplyShortToday && !canApplyShortTomorrow) {
+        const effectiveShift = getEffectiveShiftForDate(todayStr);
+        toast.warning(`Short leave is not available during ${effectiveShift} shift period. You can plan for dates after your shift period ends.`);
       }
     }
-  });
 
-  if (leaveGenre === "multiple" && totalWorkingDays > 2) {
-    errors.push({ message: "Total working days across all segments cannot exceed 2." });
-  }
+    setLeaveGenre(genre);
 
-  return errors;
-};
+    let initialDuration = genre === "short" ? "short" : genre === "half" ? "half" : "full";
+    let initialLeaveType = genre === "medical" ? "Medical" : "";
+    let initialFrom = genre === "medical" ? getSevenDaysAgo().toISOString().split("T")[0] : "";
+    let initialTo = genre === "medical" ? getToday().toISOString().split("T")[0] : "";
 
-const handleGenreChange = (genre) => {
-  setLeaveGenre(genre);
-  let initialDuration = "full";
-  if (genre === "short") initialDuration = "short";
-  if (genre === "half") initialDuration = "half";
-  let initialLeaveType = "";
-  let initialFrom = "";
-  let initialTo = "";
-  if (genre === "medical") {
-    initialLeaveType = "Medical";
-    initialFrom = getSevenDaysAgo().toISOString().split("T")[0];
-    initialTo = getToday().toISOString().split("T")[0];
-  }
-  setLeaveSegments([
-    {
-      leaveType: initialLeaveType,
-      isEmergency: false,
-      genre: genre === "full" ? "single" : genre,  // Map 'full' to 'single'
-      fullDay: {
-        from: initialFrom,
-        to: initialTo,
-        fromDuration: initialDuration,
-        fromSession: "",
-        toDuration: initialDuration,
-        toSession: "",
+    setLeaveSegments([
+      {
+        leaveType: initialLeaveType,
+        isEmergency: false,
+        genre: genre === "full" ? "single" : genre,
+        fullDay: {
+          from: initialFrom,
+          to: initialTo,
+          fromDuration: initialDuration,
+          fromSession: "",
+          toDuration: initialDuration,
+          toSession: "",
+        },
+        compensatoryEntryId: "",
+        restrictedHoliday: "",
+        projectDetails: "",
+        medicalCertificate: null,
       },
-      compensatoryEntryId: "",
-      restrictedHoliday: "",
-      projectDetails: "",
-      medicalCertificate: null,
-    },
-  ]);
-  setIsModalOpen(false);
-};
+    ]);
+    setIsModalOpen(false);
+  };
 
   const getAvailableLeaveTypes = (genre) => {
     const types = [];
@@ -399,101 +429,102 @@ const handleGenreChange = (genre) => {
     return types;
   };
 
-const handleSegmentChange = (index, e) => {
-  const { name, value } = e.target;
-  setLeaveSegments((prev) => {
-    const newSegments = [...prev];
-    if (name === "leaveType") {
-      newSegments[index] = {
-        ...newSegments[index],
-        [name]: value,
-        fullDay: {
-          ...newSegments[index].fullDay,
-          from: value === "Medical" && !newSegments[index].fullDay.from
-            ? minDateMedical.toISOString().split("T")[0]
-            : newSegments[index].fullDay.from,
-          to: value === "Medical" && !newSegments[index].fullDay.to
-            ? getSevenDaysLater(minDateMedical.toISOString().split("T")[0]).toISOString().split("T")[0]
-            : (value === "Restricted Holidays" ? newSegments[index].fullDay.from : newSegments[index].fullDay.to),  // Ensure to = from for RH
-        },
-      };
-    } else if (name.startsWith("fromDuration")) {
-      newSegments[index] = {
-        ...newSegments[index],
-        fullDay: {
-          ...newSegments[index].fullDay,
-          fromDuration: value,
-          fromSession: value === "half" || value === "short" ? newSegments[index].fullDay.fromSession || "forenoon" : "",
-          to: value === "half" || value === "short" ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
-          toDuration: value === "half" || value === "short" ? value : newSegments[index].fullDay.toDuration,
-          toSession: value === "half" || value === "short" ? "forenoon" : newSegments[index].fullDay.toSession,
-        },
-      };
-    } else if (name.startsWith("fromSession")) {
-      newSegments[index] = {
-        ...newSegments[index],
-        fullDay: {
-          ...newSegments[index].fullDay,
-          fromSession: value,
-          to: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
-          toDuration: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.fromDuration : newSegments[index].fullDay.toDuration,
-          toSession: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? "forenoon" : newSegments[index].fullDay.toSession,
-        },
-      };
-    } else if (name.startsWith("toDuration")) {
-      newSegments[index] = {
-        ...newSegments[index],
-        fullDay: {
-          ...newSegments[index].fullDay,
-          toDuration: value,
-          toSession: value === "half" || value === "short" ? "forenoon" : "",
-        },
-      };
-    } else if (name.startsWith("toSession")) {
-      newSegments[index] = {
-        ...newSegments[index],
-        fullDay: { ...newSegments[index].fullDay, toSession: value },
-      };
-    } else if (name.includes("fullDay")) {
-      const field = name.split(".")[1];
-      let newTo = value;
-      if (field === "to" && (leaveGenre === "multiple" || leaveGenre === "medical")) {
-        const fromDate = dayjs(newSegments[index].fullDay.from);
-        const maxDaysAdd = newSegments[index].leaveType === "Medical" ? 6 : 2;
-        const maxTo = fromDate.add(maxDaysAdd, "day");
-        if (dayjs(value).isAfter(maxTo)) {
-          toast.error(`Maximum ${maxDaysAdd + 1} days allowed.`);
-          newTo = maxTo.toISOString().split("T")[0];
+  const handleSegmentChange = (index, e) => {
+    const { name, value } = e.target;
+    setLeaveSegments((prev) => {
+      const newSegments = [...prev];
+      if (name === "leaveType") {
+        newSegments[index] = {
+          ...newSegments[index],
+          [name]: value,
+          fullDay: {
+            ...newSegments[index].fullDay,
+            from: value === "Medical" && !newSegments[index].fullDay.from
+              ? minDateMedical.toISOString().split("T")[0]
+              : newSegments[index].fullDay.from,
+            to: value === "Medical" && !newSegments[index].fullDay.to
+              ? getSevenDaysLater(minDateMedical.toISOString().split("T")[0]).toISOString().split("T")[0]
+              : (value === "Restricted Holidays" ? newSegments[index].fullDay.from : newSegments[index].fullDay.to),
+          },
+        };
+      } else if (name.startsWith("fromDuration")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            fromDuration: value,
+            fromSession: value === "half" || value === "short" ? newSegments[index].fullDay.fromSession || "forenoon" : "",
+            to: value === "half" || value === "short" ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
+            toDuration: value === "half" || value === "short" ? value : newSegments[index].fullDay.toDuration,
+            toSession: value === "half" || value === "short" ? "forenoon" : newSegments[index].fullDay.toSession,
+          },
+        };
+      } else if (name.startsWith("fromSession")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            fromSession: value,
+            to: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
+            toDuration: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.fromDuration : newSegments[index].fullDay.toDuration,
+            toSession: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? "forenoon" : newSegments[index].fullDay.toSession,
+          },
+        };
+      } else if (name.startsWith("toDuration")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            toDuration: value,
+            toSession: value === "half" || value === "short" ? "forenoon" : "",
+          },
+        };
+      } else if (name.startsWith("toSession")) {
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: { ...newSegments[index].fullDay, toSession: value },
+        };
+      } else if (name.includes("fullDay")) {
+        const field = name.split(".")[1];
+        let newTo = value;
+        if (field === "to" && (leaveGenre === "multiple" || leaveGenre === "medical")) {
+          const fromDate = dayjs(newSegments[index].fullDay.from);
+          const maxDaysAdd = newSegments[index].leaveType === "Medical" ? 6 : 2; // Allow up to 3 days for non-medical
+          const maxTo = fromDate.add(maxDaysAdd, "day");
+          if (dayjs(value).isAfter(maxTo)) {
+            toast.error(`Maximum ${maxDaysAdd + 1} days allowed.`);
+            newTo = maxTo.toISOString().split("T")[0];
+          }
         }
+        newSegments[index] = {
+          ...newSegments[index],
+          fullDay: {
+            ...newSegments[index].fullDay,
+            [field]: field === "to" ? newTo : value,
+            ...(field === "from" && newSegments[index].leaveType === "Medical" && {
+              to: dayjs(value).add(6, "day").toISOString().split("T")[0]
+            }),
+            ...(field === "from" && newSegments[index].leaveType === "Restricted Holidays" && { to: value }),
+            ...(field === "from" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") && newSegments[index].fullDay.fromSession === "forenoon" && {
+              to: value
+            }),
+          },
+        };
+      } else if (name === "medicalCertificate") {
+        const file = e.target.files[0];
+        if (file && file.size > 5 * 1024 * 1024) {
+          toast.error("File size exceeds 5MB limit");
+          e.target.value = null;
+          return prev;
+        }
+        newSegments[index][name] = file;
+      } else {
+        newSegments[index][name] = value;
       }
-      newSegments[index] = {
-        ...newSegments[index],
-        fullDay: {
-          ...newSegments[index].fullDay,
-          [field]: field === "to" ? newTo : value,
-          ...(field === "from" && newSegments[index].leaveType === "Medical" && {
-            to: dayjs(value).add(6, "day").toISOString().split("T")[0]
-          }),
-          ...(field === "from" && newSegments[index].leaveType === "Restricted Holidays" && { to: value }),
-          ...(field === "from" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") && newSegments[index].fullDay.fromSession === "forenoon" && {
-            to: value
-          }),
-        },
-      };
-    } else if (name === "medicalCertificate") {
-      const file = e.target.files[0];
-      if (file && file.size > 5 * 1024 * 1024) {
-        toast.error("File size exceeds 5MB limit");
-        e.target.value = null;
-        return prev;
-      }
-      newSegments[index][name] = file;
-    } else {
-      newSegments[index][name] = value;
-    }
-    return newSegments;
-  });
-};
+      return newSegments;
+    });
+  };
+
   const handleCommonFieldChange = (e) => {
     const { name, value } = e.target;
     setCommonFields((prev) => ({ ...prev, [name]: value }));
@@ -605,100 +636,85 @@ const handleSegmentChange = (index, e) => {
     return null;
   };
 
-const handleSubmit = async (e) => {
-  e.preventDefault();
-  if (submitting) return; // Prevent double-clicks
-  setSubmitting(true);
-  
-  setValidationErrors([]);
-  console.log("Starting submission...");
-
-  try {
-    console.log("Validating dates...");
-    const errors = validateLeaveDates(leaveSegments);
-    if (errors.length > 0) {
-      console.log("Validation errors:", errors);
-      setValidationErrors(errors);
-      setSubmitting(false);
-      return;
-    }
-
-    console.log("Building FormData...");
-    const formData = new FormData();
-    const leaveData = {
-      segments: leaveSegments.map((segment) => ({
-        ...segment,
-        fullDay: {
-          ...segment.fullDay,
-          from: dayjs(segment.fullDay.from).format("YYYY-MM-DD"),
-          to: segment.fullDay.to ? dayjs(segment.fullDay.to).format("YYYY-MM-DD") : undefined,
-        },
-      })),
-      reason: commonFields.reason,
-      chargeGivenTo: commonFields.chargeGivenTo,
-      emergencyContact: commonFields.emergencyContact,
-      genre: leaveGenre,
-    };
-
-    leaveData.segments.forEach((segment, index) => {
-      if (segment.medicalCertificate) {
-        console.log(`Appending file for segment ${index}: ${segment.medicalCertificate.name}`);
-        formData.append(`medicalCertificate[${index}]`, segment.medicalCertificate);
-      }
-    });
-    formData.append("leaveData", JSON.stringify(leaveData));
-
-    console.log("Sending API request...");
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => {
-      controller.abort();
-      console.log("API request timed out");
-    }, 15000); // 15-second timeout
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setValidationErrors([]);
 
     try {
-      const res = await api.post("/leaves", formData, {
-        headers: { "Content-Type": "multipart/form-data" },
-        signal: controller.signal,
-      });
-      clearTimeout(timeoutId);
-      console.log("API response:", res.data);
-      toast.success(res.data.message);
-      setLeaveGenre(null);
-      setLeaveDurationType(null);
-      setIsModalOpen(true);
-      setCommonFields({ reason: "", chargeGivenTo: "", emergencyContact: "" });
-      setLeaveSegments([
-        {
-          leaveType: "",
-          isEmergency: false,
-          genre: "",
-          fullDay: { from: "", to: "", fromDuration: "full", fromSession: "", toDuration: "full", toSession: "" },
-          compensatoryEntryId: "",
-          restrictedHoliday: "",
-          projectDetails: "",
-          medicalCertificate: null,
-        },
-      ]);
-    } catch (apiError) {
-      clearTimeout(timeoutId);
-      console.error("API error:", apiError);
-      if (apiError.name === "AbortError") {
-        toast.error("Request timed out. Please try again.");
-      } else {
-        toast.error(apiError.response?.data?.message || "Failed to submit leave");
-        setValidationErrors(apiError.response?.data?.errors || []);
+      const errors = validateLeaveDates(leaveSegments);
+      if (errors.length > 0) {
+        setValidationErrors(errors);
+        setSubmitting(false);
+        return;
       }
+
+      const formData = new FormData();
+      const leaveData = {
+        segments: leaveSegments.map((segment) => ({
+          ...segment,
+          fullDay: {
+            ...segment.fullDay,
+            from: dayjs(segment.fullDay.from).format("YYYY-MM-DD"),
+            to: segment.fullDay.to ? dayjs(segment.fullDay.to).format("YYYY-MM-DD") : undefined,
+          },
+        })),
+        reason: commonFields.reason,
+        chargeGivenTo: commonFields.chargeGivenTo,
+        emergencyContact: commonFields.emergencyContact,
+        genre: leaveGenre,
+      };
+
+      leaveData.segments.forEach((segment, index) => {
+        if (segment.medicalCertificate) {
+          formData.append(`medicalCertificate[${index}]`, segment.medicalCertificate);
+        }
+      });
+      formData.append("leaveData", JSON.stringify(leaveData));
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+      try {
+        const res = await api.post("/leaves", formData, {
+          headers: { "Content-Type": "multipart/form-data" },
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+        toast.success(res.data.message);
+        setLeaveGenre(null);
+        setLeaveDurationType(null);
+        setIsModalOpen(true);
+        setCommonFields({ reason: "", chargeGivenTo: "", emergencyContact: "" });
+        setLeaveSegments([
+          {
+            leaveType: "",
+            isEmergency: false,
+            genre: "",
+            fullDay: { from: "", to: "", fromDuration: "full", fromSession: "", toDuration: "full", toSession: "" },
+            compensatoryEntryId: "",
+            restrictedHoliday: "",
+            projectDetails: "",
+            medicalCertificate: null,
+          },
+        ]);
+      } catch (apiError) {
+        clearTimeout(timeoutId);
+        if (apiError.name === "AbortError") {
+          toast.error("Request timed out. Please try again.");
+        } else {
+          toast.error(apiError.response?.data?.message || "Failed to submit leave");
+          setValidationErrors(apiError.response?.data?.errors || []);
+        }
+      }
+    } catch (err) {
+      toast.error("An unexpected error occurred.");
+    } finally {
+      setSubmitting(false);
     }
-  } catch (err) {
-    console.error("Submission error:", err);
-    toast.error("An unexpected error occurred.");
-  } finally {
-    setSubmitting(false);
-    
-    console.log("Submission complete");
-   
-  }
-};
+  };
+
   return (
     <ContentLayout>
       <div className="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -708,7 +724,13 @@ const handleSubmit = async (e) => {
               <DialogTitle>Select Leave Type</DialogTitle>
             </DialogHeader>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <Button onClick={() => handleGenreChange("short")}>Short Leave (0.25 Day)</Button>
+              <Button 
+                onClick={() => handleGenreChange("short")}
+                disabled={!canApplyShortLeave}
+                title={!canApplyShortLeave ? "Short leave not available during current shift period" : ""}
+              >
+                Short Leave (0.25 Day)
+              </Button>
               <Button onClick={() => handleGenreChange("half")}>Half Day (0.5 Day)</Button>
               <Button onClick={() => handleGenreChange("full")}>Single Day</Button>
               <Button onClick={() => handleGenreChange("multiple")}>Multiple Days</Button>
@@ -789,7 +811,9 @@ const handleSubmit = async (e) => {
                                   <SelectValue placeholder="Select duration" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value={leaveGenre}> {leaveGenre === "short" ? "Short (0.25 Day)" : "Half (0.5 Day)"}</SelectItem>
+                                  <SelectItem value={leaveGenre}> 
+                                    {leaveGenre === "short" ? "Short (0.25 Day)" : "Half (0.5 Day)"}
+                                  </SelectItem>
                                 </SelectContent>
                               </Select>
                             </div>
@@ -806,17 +830,29 @@ const handleSubmit = async (e) => {
                                   <SelectValue placeholder="Select session" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {segment.fullDay.fromDuration === "half" ? (
-                                    <>
-                                      <SelectItem value="forenoon">{shiftConfigs[shift].half.forenoon}</SelectItem>
-                                      <SelectItem value="afternoon">{shiftConfigs[shift].half.afternoon}</SelectItem>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <SelectItem value="morning">{shiftConfigs[shift].short.morning}</SelectItem>
-                                      <SelectItem value="evening">{shiftConfigs[shift].short.evening}</SelectItem>
-                                    </>
-                                  )}
+                                  {segment.fullDay.from && (() => {
+                                    const effectiveShift = getEffectiveShiftForDate(segment.fullDay.from);
+                                    const config = shiftConfigs[effectiveShift];
+                                    
+                                    if (segment.fullDay.fromDuration === "half" && config?.half) {
+                                      return (
+                                        <>
+                                          <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
+                                          <SelectItem value="afternoon">{config.half.afternoon}</SelectItem>
+                                        </>
+                                      );
+                                    } else if (leaveGenre === "short" && config?.short) {
+                                      return (
+                                        <>
+                                          <SelectItem value="morning">{config.short.morning}</SelectItem>
+                                          <SelectItem value="evening">{config.short.evening}</SelectItem>
+                                        </>
+                                      );
+                                    } else if (leaveGenre === "short") {
+                                      return <SelectItem disabled>Short leave not available for this shift/date</SelectItem>;
+                                    }
+                                    return null;
+                                  })()}
                                 </SelectContent>
                               </Select>
                             </div>
@@ -937,29 +973,29 @@ const handleSubmit = async (e) => {
                             placeholder="Please provide a detailed reason for your leave..."
                           />
                         </div>
-                        <div className="space-y-2">
-                          <Label className="text-sm font-medium">
-                            Charge Given To <span className="text-destructive text-red-700">*</span>
-                          </Label>
-                          <Select
-                            value={commonFields.chargeGivenTo}
-                            onValueChange={handleChargeGivenToChange}
-                            disabled={employees.length === 0}
-                          >
-                            <SelectTrigger>
-                              <SelectValue
-                                placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
-                              />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {employees.map((employee) => (
-                                <SelectItem key={employee._id} value={employee._id}>
-                                  {employee.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        </div>
+                 <div className="space-y-2">
+  <Label className="text-sm font-medium">
+    Charge Given To <span className="text-destructive text-red-700">*</span>
+  </Label>
+  <Select
+    value={commonFields.chargeGivenTo}
+    onValueChange={handleChargeGivenToChange}
+    disabled={employees.length === 0}
+  >
+    <SelectTrigger>
+      <SelectValue
+        placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
+      />
+    </SelectTrigger>
+    <SelectContent>
+      {employees.map((employee) => (
+        <SelectItem key={employee._id} value={employee._id}>
+          {employee.name}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+</div>
                         <div className="space-y-2">
                           <Label className="text-sm font-medium">Emergency Contact</Label>
                           <Input
@@ -1018,7 +1054,7 @@ const handleSubmit = async (e) => {
             <div className="sticky top-6 space-y-6">
               <Card className="shadow-lg">
                 <CardContent className="p-6">
-                  <h3 className="text-lg font-semibold text-primary mb-4">Leave Balances</h3>
+                  <h3 className="text-lg font-semibold text-primary mb-4">Leave Balances & Shift Details</h3>
                   <div className="space-y-3 text-sm">
                     <div className="flex justify-between">
                       <span>Compensatory Available:</span>
@@ -1040,6 +1076,26 @@ const handleSubmit = async (e) => {
                       <span>Unpaid Leaves Taken:</span>
                       <span className="font-medium">{leaveBalances.unpaidLeavesTaken}</span>
                     </div>
+                    <hr className="my-3" />
+                    <div className="flex justify-between">
+                      <span>Current Shift:</span>
+                      <span className="font-medium">{shift}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Shift Effective From:</span>
+                      <span className="font-medium">
+                        {employeeData?.shiftEffectiveFrom ? 
+                          new Date(employeeData.shiftEffectiveFrom).toLocaleDateString() : "N/A"}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Shift Valid Upto:</span>
+                      <span className="font-medium">
+                        {employeeData?.shiftValidUpto ? 
+                          new Date(employeeData.shiftValidUpto).toLocaleDateString() : "N/A"}
+                      </span>
+                    </div>
+                 
                   </div>
                 </CardContent>
               </Card>
@@ -1057,15 +1113,17 @@ const handleSubmit = async (e) => {
                     <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
                       <div className="space-y-2">
                         <p>1. Plan leaves in advance for more than two consecutive days.</p>
-                        <p>2. Max 3 days allowed, including Sundays and holidays, but only 2 working days deducted.</p>
+                        <p>2. Max 3 consecutive days allowed, including Sundays and holidays.</p>
                         <p>3. No Monday-Tuesday-Wednesday or Thursday-Friday-Saturday stretches for non-medical leaves.</p>
-                        <p>4. One Restricted Holiday per year, must be Karva Chauth or Christmas.</p>
-                        <p>5. Short leave deducts 0.25, half day 0.5, full day 1 from paid leaves.</p>
-                        <p>6. Insufficient paid leaves are counted as unpaid.</p>
-                        <p>7. Medical leaves up to 7 days, including Sundays, cannot combine with other leave types.</p>
-                        <p>8. Emergency leaves only for the current day.</p>
-                        <p>9. Leaves are not encashable.</p>
-                        <p>10. No leaves during notice period.</p>
+                        <p>4. Short leave (0.25 day) only available during General shift periods.</p>
+                        <p>5. Half day sessions vary by shift timings.</p>
+                        <p>6. One Restricted Holiday per year, must be Karva Chauth or Christmas.</p>
+                        <p>7. Short leave deducts 0.25, half day 0.5, full day 1 from paid leaves.</p>
+                        <p>8. Insufficient paid leaves are counted as unpaid.</p>
+                        <p>9. Medical leaves up to 7 days, including Sundays, cannot combine with other leave types.</p>
+                        <p>10. Emergency leaves only for the current day.</p>
+                        <p>11. Leaves are not encashable.</p>
+                        <p>12. No leaves during notice period.</p>
                       </div>
                     </div>
                   )}
