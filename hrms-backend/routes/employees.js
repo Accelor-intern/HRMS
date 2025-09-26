@@ -157,11 +157,13 @@ router.get('/:id/documents', auth, ensureGfs, async (req, res) => {
   }
 });
 
-// Updated employees.js route for GET /
+
+// Updated employees.js - Add populate for generalApprovalFlows in GET /
+
 router.get('/', auth, role(['Admin', 'CEO']), async (req, res) => {
   try {
     const employees = await Employee.find()
-      .populate('department reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver');
+      .populate('department reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
     res.json(employees);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -1456,6 +1458,92 @@ router.patch('/:id/od-flows', auth, role(['Admin']), async (req, res) => {
     res.json(updatedEmployee);
   } catch (err) {
     console.error('Error updating OD flows:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Updated employees.js (Express Router)
+// Add a new PATCH route for /:id/general-flows, similar to /:id/od-flows.
+// This is the dedicated router function you requested.
+// It validates the input, checks for self-approval, duplicates, etc.
+// Populates the response with approver details.
+// Add this route at the end of the file, before export default router;
+
+// Add this to the end of employees.js, before export default router;
+// This defines the missing route that is causing the 404 error.
+
+router.patch('/:id/general-flows', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { generalApprovalFlows } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    if (!Array.isArray(generalApprovalFlows)) {
+      return res.status(400).json({ message: 'generalApprovalFlows must be an array' });
+    }
+
+    // Validate generalApprovalFlows
+    const validTypes = ['ot', 'compensatory', 'punchMissed'];
+    for (const flow of generalApprovalFlows) {
+      if (!validTypes.includes(flow.type)) {
+        return res.status(400).json({ message: `Invalid type: ${flow.type}` });
+      }
+      if (!Array.isArray(flow.approvalChain)) {
+        return res.status(400).json({ message: `approvalChain must be an array for ${flow.type}` });
+      }
+      const levels = flow.approvalChain.map(c => c.level);
+      if (new Set(levels).size !== levels.length) {
+        return res.status(400).json({ message: `Duplicate levels in approval chain for ${flow.type}` });
+      }
+      if (levels.some(l => l < 1 || l > 5)) {
+        return res.status(400).json({ message: `Levels must be between 1 and 5 for ${flow.type}` });
+      }
+      for (const chain of flow.approvalChain) {
+        if (!mongoose.Types.ObjectId.isValid(chain.approver)) {
+          return res.status(400).json({ message: `Invalid approver ID in ${flow.type}` });
+        }
+      }
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Prevent self-approval
+    for (const flow of generalApprovalFlows) {
+      if (flow.approvalChain.some(c => c.approver.toString() === id)) {
+        return res.status(400).json({ message: `Self-approval not allowed in ${flow.type} flow` });
+      }
+    }
+
+    employee.generalApprovalFlows = generalApprovalFlows;
+    const updatedEmployee = await employee.save();
+
+    // Populate approvers for response
+    const populatedEmployee = await Employee.findById(updatedEmployee._id)
+      .populate('department reportingManager')
+      .populate({ path: 'approvalChain.approver', select: 'name employeeId' })
+      .populate({ path: 'odApprovalFlows.approvalChain.approver', select: 'name employeeId' })
+      .populate({ path: 'generalApprovalFlows.approvalChain.approver', select: 'name employeeId' });
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_general_flows',
+        user: req.user.id,
+        details: `Updated general approval flows for employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    res.json(populatedEmployee);
+  } catch (err) {
+    console.error('Error updating general flows:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });

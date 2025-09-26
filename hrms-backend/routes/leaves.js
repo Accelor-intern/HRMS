@@ -749,6 +749,46 @@ router.put(
     }
   }
 );
+router.get("/", auth, async (req, res) => {
+  console.log('GET /api/leaves route hit');
+  console.log('Request user ID:', req.user.id);
+  try {
+    const user = await Employee.findById(req.user.id).populate("department");
+    if (!user) {
+      console.log('User not found for ID:', req.user.id);
+      return res.status(404).json({ message: "User not found" });
+    }
+    console.log('Found user:', user);
+
+    let query = {};
+
+    if (user.role === "Admin") {
+      console.log('Admin role detected, fetching all leaves');
+      query = {};
+    } else if (user.role === "HOD") {
+      console.log('HOD role detected, fetching leaves for department:', user.department._id);
+      query = { department: user.department._id };
+    } else {
+      console.log('Employee role detected, fetching leaves for user:', user._id);
+      query = { employee: user._id };
+    }
+
+    const leaves = await Leave.find(query)
+      .populate("employee", "name employeeId designation")
+      .populate("chargeGivenTo", "name employeeId")
+      .populate("approvalChain.approver", "name employeeId")
+      .populate("department", "name")
+      .select(
+        "_id employeeId employee name designation department genre leaveType fullDay fromDuration fromSession reason chargeGivenTo emergencyContact compensatoryEntryId projectDetails restrictedHoliday medicalCertificate compositeLeaveId approvalChain approvedDates rejectedDates createdAt updatedAt __v"
+      );
+
+    console.log('Leaves fetched, count:', leaves.length);
+    res.json({ leaves });
+  } catch (err) {
+    console.error("Fetch leaves error:", err.stack);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+});
 
 router.get("/my-approvals", auth, async (req, res) => {
   try {

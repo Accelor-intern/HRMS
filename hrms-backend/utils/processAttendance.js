@@ -131,6 +131,159 @@ async function processPreviousDayLogout() {
   }
 }
 
+// data fetching but the issue is that marking awi for all
+// async function processPunchLogAttendance() {
+//   try {
+//     const now = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+//     console.log(`Running processPunchLogAttendance at ${now}...`);
+
+//     // Set date range for today in IST (UTC+5:30)
+//     const todayDate = new Date(now);
+//     todayDate.setHours(0, 0, 0, 0);
+//     const startOfDay = new Date(todayDate);
+//     const endOfDay = new Date(todayDate);
+//     endOfDay.setHours(23, 59, 59, 999);
+
+//     // Fetch all employees
+//     const employees = await Employee.find();
+//     console.log(`Fetched ${employees.length} employees`);
+
+//     // Fetch all punch logs for today (both processed and unprocessed)
+//     const todayPunches = await RawPunchlog.find({
+//       LogDate: { $gte: startOfDay, $lte: endOfDay }
+//     });
+//     console.log(`Fetched ${todayPunches.length} punch logs for ${todayDate.toISOString().split('T')[0]}`);
+
+//     // Group punches by UserID
+//     const logsByUser = {};
+//     todayPunches.forEach(log => {
+//       const key = log.UserID;
+//       if (!logsByUser[key]) logsByUser[key] = [];
+//       logsByUser[key].push(log);
+//     });
+
+//     // Process attendance for each employee
+//     for (const employee of employees) {
+//       const userId = employee.userId;
+//       const logs = logsByUser[userId] || [];
+//       console.log(`Processing employee ${userId} with ${logs.length} logs`);
+
+//       // Skip if no logs
+//       if (logs.length === 0) {
+//         console.log(`No punch logs for employee ${employee.employeeId}. Skipping attendance update.`);
+//         continue;
+//       }
+
+//       // Find existing attendance record
+//       let attendance = await Attendance.findOne({
+//         employeeId: employee.employeeId,
+//         logDate: todayDate
+//       });
+
+//       // Sort punches by LogDate and LogTime
+//       logs.sort((a, b) => {
+//         const dateA = new Date(`${a.LogDate.toISOString().split('T')[0]}T${a.LogTime}Z`);
+//         const dateB = new Date(`${b.LogDate.toISOString().split('T')[0]}T${b.LogTime}Z`);
+//         return dateA - dateB;
+//       });
+
+//       // Deduplicate logs by LogTime
+//       const uniqueLogs = [];
+//       const seenTimes = new Set();
+//       for (const log of logs) {
+//         if (!seenTimes.has(log.LogTime)) {
+//           uniqueLogs.push(log);
+//           seenTimes.add(log.LogTime);
+//         }
+//       }
+
+//       // Select first and last unique punches
+//       const firstPunch = uniqueLogs[0];
+//       const lastPunch = uniqueLogs[uniqueLogs.length - 1];
+
+//       let timeIn = firstPunch ? firstPunch.LogTime : null;
+//       let timeOut = (lastPunch && uniqueLogs.length > 1) ? lastPunch.LogTime : null; // Set timeOut only if multiple unique punches
+
+//       let status = 'AWI'; // Default status
+
+//       // Validate time formats
+//       if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
+//         console.warn(`⚠️ Invalid timeIn format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeIn}. Ignoring timeIn.`);
+//         timeIn = null;
+//       }
+//       if (timeOut && !/^\d{2}:\d{2}:\d{2}$/.test(timeOut)) {
+//         console.warn(`⚠️ Invalid timeOut format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeOut}. Ignoring timeOut.`);
+//         timeOut = null;
+//       }
+
+//       // Skip updating if no valid timeIn
+//       if (!timeIn) {
+//         console.log(`No valid timeIn for employee ${employee.employeeId}. Skipping attendance update.`);
+//         continue;
+//       }
+
+//       // Create or update attendance record
+//       if (attendance) {
+//         // Preserve or update timeIn only if new is earlier
+//         if (timeIn && (!attendance.timeIn || new Date(`1970-01-01T${timeIn}Z`) < new Date(`1970-01-01T${attendance.timeIn}Z`))) {
+//           attendance.timeIn = timeIn;
+//         }
+//         // Update timeOut only if new is later than current timeOut
+//         if (timeOut && (!attendance.timeOut || new Date(`1970-01-01T${timeOut}Z`) > new Date(`1970-01-01T${attendance.timeOut}Z`))) {
+//           attendance.timeOut = timeOut;
+//         }
+//         // Determine status based on current timeIn and timeOut
+//         if (attendance.timeIn) {
+//           const [inHours, inMinutes] = attendance.timeIn.split(':').map(Number);
+//           const inTotalMinutes = inHours * 60 + inMinutes;
+//           if (inTotalMinutes <= 9 * 60) {
+//             status = 'Present(-)';
+//           }
+//         }
+//         if (attendance.timeOut) {
+//           const [outHours, outMinutes] = attendance.timeOut.split(':').map(Number);
+//           const outTotalMinutes = outHours * 60 + outMinutes;
+//           if (outTotalMinutes >= 17.5 * 60) {
+//             status = 'Present'; // Overrides Present(-)
+//           }
+//         }
+//         attendance.status = status;
+//         attendance.halfDay = null;
+//         attendance.ot = 0;
+//         await attendance.save();
+//         console.log(`Updated attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${attendance.timeIn}, timeOut: ${attendance.timeOut}`);
+//       } else {
+//         // Create new attendance record
+//         await Attendance.create({
+//           employeeId: employee.employeeId,
+//           userId,
+//           name: employee.name,
+//           logDate: todayDate,
+//           timeIn: timeIn || null,
+//           timeOut: timeOut || null,
+//           status,
+//           halfDay: null,
+//           ot: 0
+//         });
+//         console.log(`Created attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${timeIn}, timeOut: ${timeOut}`);
+//       }
+
+//       // Mark only unprocessed logs as processed
+//       const unprocessedLogs = uniqueLogs.filter(log => !log.processed);
+//       for (const log of unprocessedLogs) {
+//         log.processed = true;
+//         await log.save();
+//         console.log(`Marked log ${log._id} as processed for employee ${userId}`);
+//       }
+//     }
+
+//     console.log(`processPunchLogAttendance completed at ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })}`);
+//   } catch (err) {
+//     console.error('❌ Error processing punch log attendance:', err.message, err.stack);
+//     throw err;
+//   }
+// }
+
 async function processPunchLogAttendance() {
   try {
     const now = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
@@ -167,12 +320,6 @@ async function processPunchLogAttendance() {
       const logs = logsByUser[userId] || [];
       console.log(`Processing employee ${userId} with ${logs.length} logs`);
 
-      // Skip if no logs
-      if (logs.length === 0) {
-        console.log(`No punch logs for employee ${employee.employeeId}. Skipping attendance update.`);
-        continue;
-      }
-
       // Find existing attendance record
       let attendance = await Attendance.findOne({
         employeeId: employee.employeeId,
@@ -203,8 +350,6 @@ async function processPunchLogAttendance() {
       let timeIn = firstPunch ? firstPunch.LogTime : null;
       let timeOut = (lastPunch && uniqueLogs.length > 1) ? lastPunch.LogTime : null; // Set timeOut only if multiple unique punches
 
-      let status = 'AWI'; // Default status
-
       // Validate time formats
       if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
         console.warn(`⚠️ Invalid timeIn format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeIn}. Ignoring timeIn.`);
@@ -215,13 +360,8 @@ async function processPunchLogAttendance() {
         timeOut = null;
       }
 
-      // Skip updating if no valid timeIn
-      if (!timeIn) {
-        console.log(`No valid timeIn for employee ${employee.employeeId}. Skipping attendance update.`);
-        continue;
-      }
+      let status = 'AWI'; // Default status
 
-      // Create or update attendance record
       if (attendance) {
         // Preserve or update timeIn only if new is earlier
         if (timeIn && (!attendance.timeIn || new Date(`1970-01-01T${timeIn}Z`) < new Date(`1970-01-01T${attendance.timeIn}Z`))) {
@@ -233,14 +373,10 @@ async function processPunchLogAttendance() {
         }
         // Determine status based on current timeIn and timeOut
         if (attendance.timeIn) {
-          const [inHours, inMinutes] = attendance.timeIn.split(':').map(Number);
-          const inTotalMinutes = inHours * 60 + inMinutes;
-          if (inTotalMinutes <= 9 * 60) {
-            status = 'Present(-)';
-          }
+          status = 'Present(-)';
         }
         if (attendance.timeOut) {
-          const [outHours, outMinutes] = attendance.timeOut.split(':').map(Number);
+          const [outHours, outMinutes] = attendance.timeOut.split(':').slice(0, 2).map(Number);
           const outTotalMinutes = outHours * 60 + outMinutes;
           if (outTotalMinutes >= 17.5 * 60) {
             status = 'Present'; // Overrides Present(-)
@@ -252,6 +388,17 @@ async function processPunchLogAttendance() {
         await attendance.save();
         console.log(`Updated attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${attendance.timeIn}, timeOut: ${attendance.timeOut}`);
       } else {
+        // Compute status for new record
+        if (timeIn) {
+          status = 'Present(-)';
+        }
+        if (timeOut) {
+          const [outHours, outMinutes] = timeOut.split(':').slice(0, 2).map(Number);
+          const outTotalMinutes = outHours * 60 + outMinutes;
+          if (outTotalMinutes >= 17.5 * 60) {
+            status = 'Present'; // Overrides Present(-)
+          }
+        }
         // Create new attendance record
         await Attendance.create({
           employeeId: employee.employeeId,
@@ -282,6 +429,7 @@ async function processPunchLogAttendance() {
     throw err;
   }
 }
+
 async function processLateArrivalStatus() {
   try {
     // Set today to UTC 18:30:00 of the current or previous day

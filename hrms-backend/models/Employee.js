@@ -133,6 +133,13 @@ const employeeSchema = new mongoose.Schema({
       level: { type: Number, min: 1, max: 5, required: true },
       approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
     }]
+  }],
+  generalApprovalFlows: [{
+    type: { type: String, enum: ['ot', 'compensatory', 'punchMissed'], required: true },
+    approvalChain: [{
+      level: { type: Number, min: 1, max: 5, required: true },
+      approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true }
+    }]
   }]
 }, { timestamps: true });
 
@@ -177,6 +184,28 @@ employeeSchema.pre('save', async function(next) {
       }
     }
   }
+
+   // New validation for generalApprovalFlows
+  if (this.isModified('generalApprovalFlows')) {
+    const flowTypes = this.generalApprovalFlows.map(f => f.type);
+    if (new Set(flowTypes).size !== flowTypes.length) {
+      return next(new Error('Duplicate general approval flows for the same type'));
+    }
+
+    for (const flow of this.generalApprovalFlows) {
+      const levels = flow.approvalChain.map(c => c.level);
+      if (new Set(levels).size !== levels.length) {
+        return next(new Error(`Duplicate levels in general approval chain for ${flow.type}`));
+      }
+      if (levels.some(l => l < 1 || l > 5)) {
+        return next(new Error(`Levels must be between 1 and 5 for general approval chain ${flow.type}`));
+      }
+      if (flow.approvalChain.some(c => c.approver.toString() === this._id.toString())) {
+        return next(new Error(`Self-approval not allowed in general approval chain for ${flow.type}`));
+      }
+    }
+  }
+
   next();
 });
 
