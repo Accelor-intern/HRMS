@@ -33,9 +33,10 @@ function Navbar() {
       },
       { text: "Payroll Download", path: "/admin/payroll-download" },
       { text: "Generate Letters", path: "/admin/generate-letters" },
-      { text: "Approver Module", path: "/admin/set-approval-chain" },
+      { text: "Leave Flow Module", path: "/admin/set-approval-chain" },
       { text: "OD Flow Set Up", path: "/admin/od-flow-setup" },
       { text: "OD Approval", path: "/admin/od-approval-page" },
+      { text: "General Approval Module", path: "/admin/general-approval" },
     ],
     CEO: [
       { text: "Dashboard", path: "/ceo/dashboard" },
@@ -82,7 +83,8 @@ function Navbar() {
             {
               text: "My Requests",
               subItems: [
-                { text: "Applied Leave", path: "/hod/hod-my-leave-list" },
+              //  { text: "Applied Leave", path: "/hod/hod-my-leave-list" },
+                { text: "Applied Leave", path: "/hod/leave-list" },
                 { text: "Applied OD", path: "/hod/hod-od-list" },
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL"].includes(user.department.name) &&

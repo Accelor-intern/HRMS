@@ -32,7 +32,7 @@ function HOD() {
           <Route path="employees" element={<EmployeeList />} />
           <Route path="leave" element={<LeaveForm />} />
           <Route path="od" element={<ODForm />} />
-           <Route path="leave-list" element={<LeaveList />} />
+          <Route path="leave-list" element={<LeaveList />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="approve-leave" element={<LeaveList />} />
           <Route path="approve-od" element={<ODList />} />

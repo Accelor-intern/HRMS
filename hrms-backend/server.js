@@ -17,6 +17,7 @@ import { updateAttendanceWithShift } from './utils/processAttendance.js';
 import { updateAttendanceWithLeaves } from './utils/processAttendance.js';
 import { processUnclaimedOT } from './utils/processUnclaimedOT.js'
 import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensatory.js';
+import { processPunchLogOD } from './utils/processAttendance.js'
 
 
 
@@ -327,7 +328,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 03 11 * * *', async () => {
+        cron.schedule('0 42 09 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -351,7 +352,7 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('04 11 * * *', async () => {
+  cron.schedule('24 09 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
@@ -373,7 +374,7 @@ mongoose.connect(process.env.MONGO_URI)
 
         
 
-         cron.schedule('21 08 * * *', async () => {
+         cron.schedule('29 09 * * *', async () => {
           console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
           await  updateAttendanceWithLeaves();
           console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
@@ -392,6 +393,14 @@ mongoose.connect(process.env.MONGO_URI)
           console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
           await   processUnclaimedCompensatory();
           console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
+
+
+        
+         cron.schedule('43 09 * * *', async () => {
+          console.log('Running   processPunchLogOD at 11:52 AM...');
+          await  processPunchLogOD();
+          console.log('  processPunchLogOD at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
