@@ -51,10 +51,14 @@ function LeaveForm() {
   const maxDateBase = new Date(istTime);
   maxDateBase.setDate(istTime.getDate() + 60);
 
+  // Updated yearly holidays for 2025
   const FIXED_HOLIDAYS = [
+    { date: "2025-01-26", label: "Republic Day" },
+    { date: "2025-03-14", label: "Holi" },
+    { date: "2025-08-15", label: "Independence Day" },
     { date: "2025-10-02", label: "Gandhi Jayanti" },
-    { date: "2025-10-21", label: "Vishwakarma Jayanti" },
-    { date: "2025-10-22", label: "Diwali" },
+    { date: "2025-10-21", label: "Diwali" },
+    { date: "2025-10-22", label: "Vishwakarma Jayanti" },
     { date: "2025-11-05", label: "Guru Nanak Jayanti" },
   ];
 
@@ -90,13 +94,12 @@ function LeaveForm() {
     return getTomorrow().toISOString().split("T")[0];
   };
 
-  const getMaxToDate = (fromDate, leaveType) => {
-    if (!fromDate) return maxDateBase.toISOString().split("T")[0];
-    const from = dayjs(fromDate);
-    if (leaveType === "Medical") return from.add(6, "day").toISOString().split("T")[0];
-    return from.add(2, "day").toISOString().split("T")[0]; // Allow 3 days max for non-medical
-  };
-
+const getMaxToDate = (fromDate, leaveType) => {
+  if (!fromDate) return maxDateBase.toISOString().split("T")[0];
+  const from = dayjs(fromDate);
+  if (leaveType === "Medical") return from.add(6, "day").toISOString().split("T")[0];
+  return from.add(2, "day").toISOString().split("T")[0]; // This gives 3 days total (from date + 2 more days)
+};
   // Check if a date falls within shift period
   const isDateInShiftPeriod = (dateStr) => {
     if (!employeeData?.shiftEffectiveFrom || !employeeData?.shiftValidUpto) return false;
@@ -124,9 +127,39 @@ function LeaveForm() {
     return shiftConfigs[effectiveShift]?.allowsShortLeave || false;
   };
 
+  // Enhanced holiday check including yearly holidays
+  const isHoliday = (date) => {
+    const dateStr = dayjs(date).format("YYYY-MM-DD");
+    return (
+      date.getDay() === 0 || // Sunday
+      FIXED_HOLIDAYS.some((h) => h.date === dateStr)
+    );
+  };
+
+  // Check if current time allows emergency leave application
+  const canApplyEmergencyLeaveNow = (durationType, session) => {
+    const now = new Date();
+    const currentHour = now.getHours();
+    const currentMinute = now.getMinutes();
+    const currentTime = currentHour * 60 + currentMinute;
+
+    if (durationType === "full" || (durationType === "half" && session === "forenoon") || 
+        (durationType === "short" && session === "morning")) {
+      // Must apply before 7:00 AM (420 minutes)
+      return currentTime < 420;
+    } else if ((durationType === "half" && session === "afternoon") || 
+               (durationType === "short" && session === "evening")) {
+      // Must apply before 1:00 PM (780 minutes)
+      return currentTime < 780;
+    }
+    return false;
+  };
+
   const [leaveGenre, setLeaveGenre] = useState(null);
   const [leaveDurationType, setLeaveDurationType] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(true);
+  const [isEmergencyModal, setIsEmergencyModal] = useState(false);
+  const [emergencyLeaveType, setEmergencyLeaveType] = useState(null);
   const [commonFields, setCommonFields] = useState({
     reason: "",
     chargeGivenTo: "",
@@ -174,53 +207,64 @@ function LeaveForm() {
   const [isFormFilled, setIsFormFilled] = useState(false);
   const [shift, setShift] = useState("General (09:00-17:30)");
 
- useEffect(() => {
-  const fetchEmployeeData = async () => {
-    try {
-      const response = await api.get("/dashboard/employee-info");
-      const empData = response.data || {};
-      const { shift, shiftEffectiveFrom, shiftValidUpto, paidLeaves, compensatoryLeaves, restrictedHolidays, unpaidLeavesTaken, medicalLeaves } = empData;
-      
-      setShift(shift || "General (09:00-17:30)");
-      setEmployeeData(empData);
-      setLeaveBalances({
-        compensatoryAvailable: compensatoryLeaves || 0,
-        paidLeaves: paidLeaves || 0,
-        unpaidLeavesTaken: unpaidLeavesTaken || 0,
-        medicalLeaves: medicalLeaves || 0,
-        restrictedHolidays: restrictedHolidays || 0,
-      });
-      
-      // Set current short leave eligibility based on today's date
-      const todayCanApplyShort = canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD'));
-      setCanApplyShortLeave(todayCanApplyShort);
+  useEffect(() => {
+    const fetchEmployeeData = async () => {
+      try {
+        const response = await api.get("/dashboard/employee-info");
+        const empData = response.data || {};
+        const { 
+          shift, 
+          shiftEffectiveFrom, 
+          shiftValidUpto, 
+          paidLeaves, 
+          compensatoryLeaves, 
+          restrictedHolidays, 
+          unpaidLeavesTaken, 
+          medicalLeaves,
+          canApplyEmergencyLeave
+        } = empData;
+        
+        setShift(shift || "General (09:00-17:30)");
+        setEmployeeData(empData);
+        setCanApplyEmergencyLeave(canApplyEmergencyLeave || false);
+        setLeaveBalances({
+          compensatoryAvailable: compensatoryLeaves || 0,
+          paidLeaves: paidLeaves || 0,
+          unpaidLeavesTaken: unpaidLeavesTaken || 0,
+          medicalLeaves: medicalLeaves || 0,
+          restrictedHolidays: restrictedHolidays || 0,
+        });
+        
+        // Set current short leave eligibility based on today's date
+        const todayCanApplyShort = canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD'));
+        setCanApplyShortLeave(todayCanApplyShort);
 
-    } catch (err) {
-      toast.error("Failed to fetch employee data");
+      } catch (err) {
+        toast.error("Failed to fetch employee data");
+      }
+    };
+
+    fetchEmployeeData();
+  }, []);
+
+  useEffect(() => {
+    const fetchEmployees = async () => {
+      try {
+        const { from, to } = getLeaveDuration();
+        const params = from && to ? { startDate: from, endDate: to } : {};
+        const res = await api.get("/employees/department", { params, timeout: 15000 });
+        const employeesData = res.data || [];
+        // Filter out the logged-in user
+        const filteredEmployees = employeesData.filter(employee => employee._id !== user._id);
+        setEmployees(filteredEmployees);
+      } catch (err) {
+        toast.error("Failed to fetch employees for charge handover.");
+      }
+    };
+    if (leaveGenre) {
+      fetchEmployees();
     }
-  };
-
-  fetchEmployeeData();
-}, []);
-
-useEffect(() => {
-  const fetchEmployees = async () => {
-    try {
-      const { from, to } = getLeaveDuration();
-      const params = from && to ? { startDate: from, endDate: to } : {};
-      const res = await api.get("/employees/department", { params, timeout: 15000 });
-      const employeesData = res.data || [];
-      // Filter out the logged-in user
-      const filteredEmployees = employeesData.filter(employee => employee._id !== user._id);
-      setEmployees(filteredEmployees);
-    } catch (err) {
-      toast.error("Failed to fetch employees for charge handover.");
-    }
-  };
-  if (leaveGenre) {
-    fetchEmployees();
-  }
-}, [leaveGenre, user._id, leaveSegments]);
+  }, [leaveGenre, user._id, leaveSegments]);
 
   useEffect(() => {
     const isFilled = leaveSegments.every(
@@ -236,14 +280,6 @@ useEffect(() => {
     );
     setIsFormFilled(isFilled);
   }, [leaveSegments, commonFields]);
-
-  const isHoliday = (date) => {
-    const dateStr = dayjs(date).format("YYYY-MM-DD");
-    return (
-      date.getDay() === 0 ||
-      FIXED_HOLIDAYS.some((h) => h.date === dateStr)
-    );
-  };
 
   const calculateLeaveBalanceDeduction = (segments) => {
     let totalDeduction = 0;
@@ -267,6 +303,7 @@ useEffect(() => {
     return totalDeduction;
   };
 
+  // Enhanced validation function with proper 3-day policy
   const validateLeaveDates = (segments) => {
     const errors = [];
     let totalWorkingDays = 0;
@@ -304,6 +341,46 @@ useEffect(() => {
         }
       }
 
+      // Validate emergency leave timing constraints
+      if (segment.isEmergency || segment.leaveType === "Emergency") {
+        const fromDateStr = segment.fullDay.from;
+        const todayStr = getToday().format('YYYY-MM-DD');
+        
+        if (fromDateStr !== todayStr) {
+          errors.push({
+            segmentIndex: index,
+            message: "Emergency leave can only be applied for today's date."
+          });
+        }
+
+        if (!canApplyEmergencyLeaveNow(segment.fullDay.fromDuration, segment.fullDay.fromSession)) {
+          const durationType = segment.fullDay.fromDuration;
+          const session = segment.fullDay.fromSession;
+          let timeLimit = "";
+          
+          if (durationType === "full" || (durationType === "half" && session === "forenoon") || 
+              (durationType === "short" && session === "morning")) {
+            timeLimit = "7:00 AM";
+          } else if ((durationType === "half" && session === "afternoon") || 
+                     (durationType === "short" && session === "evening")) {
+            timeLimit = "1:00 PM";
+          }
+          
+          errors.push({
+            segmentIndex: index,
+            message: `Emergency leave for ${durationType} ${session ? '(' + session + ')' : ''} must be applied before ${timeLimit}.`
+          });
+        }
+
+        // Emergency leave cannot be combined with other leaves
+        if (segments.length > 1) {
+          errors.push({
+            segmentIndex: index,
+            message: "Emergency leave cannot be combined with other leave types."
+          });
+        }
+      }
+
       while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
         totalDays += 1;
         if (!isHoliday(current.toDate())) {
@@ -326,24 +403,48 @@ useEffect(() => {
       totalWorkingDays += workingDays;
 
       if (segment.leaveType === "Medical") {
-        if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays." });
+        if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays and yearly holidays." });
         if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
           errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
         }
-      } else {
-        // Updated to allow 3 days maximum instead of restricting to 2
-        if (totalDays > 3) errors.push({ segmentIndex: index, message: "Maximum 3 consecutive days allowed, including Sundays and holidays." });
-        
-        // Check for consecutive 3-day restrictions (Monday-Tuesday-Wednesday or Thursday-Friday-Saturday)
-        const startDay = fromDate.day();
-        if (totalDays === 3 && !isHoliday(fromDate.toDate()) && !isHoliday(toDate.toDate())) {
-          if ((startDay === 1 || startDay === 4) && toDate.isSame(fromDate.add(2, "day"), "day")) {
+      } else if (segment.leaveType !== "Emergency" && !segment.isEmergency) {
+        // Enhanced 3-day policy validation
+        if (totalDays > 3) {
+          errors.push({ 
+            segmentIndex: index, 
+            message: "Maximum 3 consecutive days allowed, including Sundays and yearly holidays." 
+          });
+        }
+
+        // Check forbidden consecutive patterns
+        if (totalDays === 3) {
+          const startDay = fromDate.day(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+          const endDay = toDate.day();
+          
+          // Check for Monday-Tuesday-Wednesday (1-2-3)
+          if (startDay === 1 && endDay === 3) {
             errors.push({
               segmentIndex: index,
-              message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch.",
+              message: "Cannot take Monday-Tuesday-Wednesday in a stretch."
+            });
+          }
+          
+          // Check for Thursday-Friday-Saturday (4-5-6)
+          if (startDay === 4 && endDay === 6) {
+            errors.push({
+              segmentIndex: index,
+              message: "Cannot take Thursday-Friday-Saturday in a stretch."
             });
           }
         }
+      }
+
+      // Prevent applying leave only on non-working days (except Medical/RH)
+      if (workingDays === 0 && !["Medical", "Restricted Holidays", "Emergency"].includes(segment.leaveType) && !segment.isEmergency) {
+        errors.push({
+          segmentIndex: index,
+          message: "Cannot apply leave on non-working days (Sundays or yearly holidays) only."
+        });
       }
 
       if (segment.leaveType === "Restricted Holidays") {
@@ -356,7 +457,7 @@ useEffect(() => {
       }
     });
 
-    // For multiple days, ensure total working days don't exceed 3 (updated from 2)
+    // For multiple days, ensure total working days don't exceed reasonable limits
     if (leaveGenre === "multiple" && totalWorkingDays > 3) {
       errors.push({ message: "Total working days across all segments cannot exceed 3." });
     }
@@ -365,6 +466,16 @@ useEffect(() => {
   };
 
   const handleGenreChange = (genre) => {
+    // Check emergency leave eligibility
+    if (genre === "emergency") {
+      if (!canApplyEmergencyLeave) {
+        toast.error("Emergency leave not enabled. Please contact your HOD.");
+        return;
+      }
+      setIsEmergencyModal(true);
+      return;
+    }
+
     // Check if short leave can be applied based on current context
     if (genre === "short") {
       const todayStr = getToday().format('YYYY-MM-DD');
@@ -408,18 +519,63 @@ useEffect(() => {
     setIsModalOpen(false);
   };
 
+  const handleEmergencyLeaveType = (type) => {
+    setEmergencyLeaveType(type);
+    const todayStr = getToday().format('YYYY-MM-DD');
+    
+    let duration = "full";
+    let session = "";
+    
+    if (type === "half-morning") {
+      duration = "half";
+      session = "forenoon";
+    } else if (type === "half-afternoon") {
+      duration = "half";
+      session = "afternoon";
+    } else if (type === "short-morning") {
+      duration = "short";
+      session = "morning";
+    } else if (type === "short-evening") {
+      duration = "short";
+      session = "evening";
+    }
+
+    setLeaveGenre("emergency");
+    setLeaveSegments([
+      {
+        leaveType: "Emergency",
+        isEmergency: true,
+        genre: "emergency",
+        fullDay: {
+          from: todayStr,
+          to: "",
+          fromDuration: duration,
+          fromSession: session,
+          toDuration: duration,
+          toSession: session,
+        },
+        compensatoryEntryId: "",
+        restrictedHoliday: "",
+        projectDetails: "",
+        medicalCertificate: null,
+      },
+    ]);
+    setIsEmergencyModal(false);
+    setIsModalOpen(false);
+  };
+
   const getAvailableLeaveTypes = (genre) => {
     const types = [];
-    if (genre === "short" || genre === "half") {
+    if (genre === "emergency") {
+      types.push("Emergency");
+    } else if (genre === "short" || genre === "half") {
       if (compensatoryEntries.length > 0) types.push("Compensatory");
       if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
     } else if (genre === "full") {
-      if (canApplyEmergencyLeave) types.push("Emergency");
       if (compensatoryEntries.length > 0) types.push("Compensatory");
       if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
       if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
     } else if (genre === "multiple") {
-      if (canApplyEmergencyLeave) types.push("Emergency");
       if (compensatoryEntries.length > 0) types.push("Compensatory");
       if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
       if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
@@ -610,8 +766,19 @@ useEffect(() => {
 
   const tileDisabled = ({ date }) => {
     const dateStr = dayjs(date).format("YYYY-MM-DD");
+    const todayStr = getToday().format('YYYY-MM-DD');
+    
+    // Disable past dates (except for medical leave and emergency leave for today)
+    if (dayjs(dateStr).isBefore(getToday(), 'day')) {
+      return true;
+    }
+    
+    // Allow today only for emergency leave
+    if (dateStr === todayStr && leaveGenre !== "emergency") {
+      return true;
+    }
+    
     return (
-      isHoliday(date) ||
       existingLeaves.some((leave) => {
         const leaveFrom = dayjs(leave.fullDay.from);
         const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
@@ -735,6 +902,83 @@ useEffect(() => {
               <Button onClick={() => handleGenreChange("full")}>Single Day</Button>
               <Button onClick={() => handleGenreChange("multiple")}>Multiple Days</Button>
               <Button onClick={() => handleGenreChange("medical")}>Medical Leave</Button>
+              <Button 
+                onClick={() => handleGenreChange("emergency")}
+                disabled={!canApplyEmergencyLeave}
+                className="bg-orange-500 hover:bg-orange-600 text-white"
+                title={!canApplyEmergencyLeave ? "Emergency leave not enabled by HOD" : ""}
+              >
+                Unplanned Leave (Today Only)
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        <Dialog open={isEmergencyModal} onOpenChange={setIsEmergencyModal}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Select Emergency Leave Type</DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Emergency leave is only for today's date. Select the type based on your timing:
+              </p>
+              <div className="grid grid-cols-1 gap-3">
+                <Button 
+                  onClick={() => handleEmergencyLeaveType("full")}
+                  disabled={!canApplyEmergencyLeaveNow("full", "")}
+                  className="justify-start text-left"
+                >
+                  <div>
+                    <div className="font-medium">Full Day</div>
+                    <div className="text-xs text-muted-foreground">Must apply before 7:00 AM</div>
+                  </div>
+                </Button>
+                <Button 
+                  onClick={() => handleEmergencyLeaveType("half-morning")}
+                  disabled={!canApplyEmergencyLeaveNow("half", "forenoon")}
+                  className="justify-start text-left"
+                >
+                  <div>
+                    <div className="font-medium">Half Day - Morning Session</div>
+                    <div className="text-xs text-muted-foreground">Must apply before 7:00 AM</div>
+                  </div>
+                </Button>
+                <Button 
+                  onClick={() => handleEmergencyLeaveType("half-afternoon")}
+                  disabled={!canApplyEmergencyLeaveNow("half", "afternoon")}
+                  className="justify-start text-left"
+                >
+                  <div>
+                    <div className="font-medium">Half Day - Afternoon Session</div>
+                    <div className="text-xs text-muted-foreground">Must apply before 1:00 PM</div>
+                  </div>
+                </Button>
+                {canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD')) && (
+                  <>
+                    <Button 
+                      onClick={() => handleEmergencyLeaveType("short-morning")}
+                      disabled={!canApplyEmergencyLeaveNow("short", "morning")}
+                      className="justify-start text-left"
+                    >
+                      <div>
+                        <div className="font-medium">Short Leave - Morning Session</div>
+                        <div className="text-xs text-muted-foreground">Must apply before 7:00 AM</div>
+                      </div>
+                    </Button>
+                    <Button 
+                      onClick={() => handleEmergencyLeaveType("short-evening")}
+                      disabled={!canApplyEmergencyLeaveNow("short", "evening")}
+                      className="justify-start text-left"
+                    >
+                      <div>
+                        <div className="font-medium">Short Leave - Evening Session</div>
+                        <div className="text-xs text-muted-foreground">Must apply before 1:00 PM</div>
+                      </div>
+                    </Button>
+                  </>
+                )}
+              </div>
             </div>
           </DialogContent>
         </Dialog>
@@ -753,7 +997,7 @@ useEffect(() => {
                       <div key={index} className="bg-muted/20 p-6 rounded-lg border border-border space-y-6">
                         <div className="flex justify-between items-center">
                           <h3 className="text-lg font-semibold text-primary">
-                            Leave Segment {index + 1}
+                            {segment.isEmergency ? "Emergency Leave" : `Leave Segment ${index + 1}`}
                           </h3>
                           {(leaveGenre === "multiple" || leaveGenre === "medical") && leaveSegments.length > 1 && (
                             <Button
@@ -773,6 +1017,7 @@ useEffect(() => {
                             <Select
                               value={segment.leaveType}
                               onValueChange={(value) => handleSegmentChange(index, { target: { name: "leaveType", value } })}
+                              disabled={segment.isEmergency}
                             >
                               <SelectTrigger>
                                 <SelectValue placeholder="Select leave type" />
@@ -796,35 +1041,46 @@ useEffect(() => {
                               value={segment.fullDay.from}
                               onChange={(e) => handleSegmentChange(index, { target: { name: "fullDay.from", value: e.target.value } })}
                               min={getMinDate(segment.leaveType, segment.isEmergency)}
-                              max={maxDateBase.toISOString().split("T")[0]}
+                              max={segment.isEmergency ? getToday().format('YYYY-MM-DD') : maxDateBase.toISOString().split("T")[0]}
+                              disabled={segment.isEmergency}
                             />
                           </div>
 
-                          {(leaveGenre === "short" || leaveGenre === "half") && (
+                          {(leaveGenre === "short" || leaveGenre === "half" || segment.isEmergency) && (
                             <div className="space-y-2">
                               <Label className="text-sm font-medium">Duration</Label>
                               <Select
                                 value={segment.fullDay.fromDuration}
                                 onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromDuration", value } })}
+                                disabled={segment.isEmergency}
                               >
                                 <SelectTrigger>
                                   <SelectValue placeholder="Select duration" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  <SelectItem value={leaveGenre}> 
-                                    {leaveGenre === "short" ? "Short (0.25 Day)" : "Half (0.5 Day)"}
-                                  </SelectItem>
+                                  {segment.isEmergency ? (
+                                    <SelectItem value={segment.fullDay.fromDuration}>
+                                      {segment.fullDay.fromDuration === "full" ? "Full Day" : 
+                                       segment.fullDay.fromDuration === "half" ? "Half Day" : "Short Leave"}
+                                    </SelectItem>
+                                  ) : (
+                                    <SelectItem value={leaveGenre}> 
+                                      {leaveGenre === "short" ? "Short (0.25 Day)" : "Half (0.5 Day)"}
+                                    </SelectItem>
+                                  )}
                                 </SelectContent>
                               </Select>
                             </div>
                           )}
 
-                          {(leaveGenre === "short" || leaveGenre === "half") && (
+                          {((leaveGenre === "short" || leaveGenre === "half") || segment.isEmergency) && 
+                           (segment.fullDay.fromDuration === "half" || segment.fullDay.fromDuration === "short") && (
                             <div className="space-y-2">
                               <Label className="text-sm font-medium">Session</Label>
                               <Select
                                 value={segment.fullDay.fromSession}
                                 onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromSession", value } })}
+                                disabled={segment.isEmergency}
                               >
                                 <SelectTrigger>
                                   <SelectValue placeholder="Select session" />
@@ -841,14 +1097,14 @@ useEffect(() => {
                                           <SelectItem value="afternoon">{config.half.afternoon}</SelectItem>
                                         </>
                                       );
-                                    } else if (leaveGenre === "short" && config?.short) {
+                                    } else if ((leaveGenre === "short" || segment.fullDay.fromDuration === "short") && config?.short) {
                                       return (
                                         <>
                                           <SelectItem value="morning">{config.short.morning}</SelectItem>
                                           <SelectItem value="evening">{config.short.evening}</SelectItem>
                                         </>
                                       );
-                                    } else if (leaveGenre === "short") {
+                                    } else if (leaveGenre === "short" || segment.fullDay.fromDuration === "short") {
                                       return <SelectItem disabled>Short leave not available for this shift/date</SelectItem>;
                                     }
                                     return null;
@@ -858,7 +1114,7 @@ useEffect(() => {
                             </div>
                           )}
 
-                          {(leaveGenre === "multiple" || leaveGenre === "medical") && (
+                          {(leaveGenre === "multiple" || leaveGenre === "medical") && !segment.isEmergency && (
                             <div className="space-y-2">
                               <Label className="text-sm font-medium">To Date</Label>
                               <Input
@@ -946,7 +1202,7 @@ useEffect(() => {
                       </div>
                     ))}
 
-                    {(leaveGenre === "multiple" || leaveGenre === "medical") && (
+                    {(leaveGenre === "multiple" || leaveGenre === "medical") && !leaveSegments[0]?.isEmergency && (
                       <div className="flex justify-center">
                         <Button
                           type="button"
@@ -973,29 +1229,29 @@ useEffect(() => {
                             placeholder="Please provide a detailed reason for your leave..."
                           />
                         </div>
-                 <div className="space-y-2">
-  <Label className="text-sm font-medium">
-    Charge Given To <span className="text-destructive text-red-700">*</span>
-  </Label>
-  <Select
-    value={commonFields.chargeGivenTo}
-    onValueChange={handleChargeGivenToChange}
-    disabled={employees.length === 0}
-  >
-    <SelectTrigger>
-      <SelectValue
-        placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
-      />
-    </SelectTrigger>
-    <SelectContent>
-      {employees.map((employee) => (
-        <SelectItem key={employee._id} value={employee._id}>
-          {employee.name}
-        </SelectItem>
-      ))}
-    </SelectContent>
-  </Select>
-</div>
+                        <div className="space-y-2">
+                          <Label className="text-sm font-medium">
+                            Charge Given To <span className="text-destructive text-red-700">*</span>
+                          </Label>
+                          <Select
+                            value={commonFields.chargeGivenTo}
+                            onValueChange={handleChargeGivenToChange}
+                            disabled={employees.length === 0}
+                          >
+                            <SelectTrigger>
+                              <SelectValue
+                                placeholder={employees.length === 0 ? "No available employees" : "Select employee"}
+                              />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {employees.map((employee) => (
+                                <SelectItem key={employee._id} value={employee._id}>
+                                  {employee.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </div>
                         <div className="space-y-2">
                           <Label className="text-sm font-medium">Emergency Contact</Label>
                           <Input
@@ -1016,13 +1272,14 @@ useEffect(() => {
                           setLeaveGenre(null);
                           setLeaveDurationType(null);
                           setIsModalOpen(true);
+                          setIsEmergencyModal(false);
                         }}
                       >
                         Back to Leave Type
                       </Button>
                       <Button
                         type="submit"
-                        disabled={submitting || (isAfter7AM && leaveSegments[0].isEmergency) || !isFormFilled}
+                        disabled={submitting || !isFormFilled}
                         className="min-w-[140px]"
                       >
                         {submitting ? "Submitting..." : "Submit Leave"}
@@ -1076,6 +1333,12 @@ useEffect(() => {
                       <span>Unpaid Leaves Taken:</span>
                       <span className="font-medium">{leaveBalances.unpaidLeavesTaken}</span>
                     </div>
+                    <div className="flex justify-between">
+                      <span>Emergency Leave Enabled:</span>
+                      <span className={`font-medium ${canApplyEmergencyLeave ? 'text-green-600' : 'text-red-600'}`}>
+                        {canApplyEmergencyLeave ? 'Yes' : 'No'}
+                      </span>
+                    </div>
                     <hr className="my-3" />
                     <div className="flex justify-between">
                       <span>Current Shift:</span>
@@ -1112,18 +1375,32 @@ useEffect(() => {
                   {showLeaveRules && (
                     <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
                       <div className="space-y-2">
+                        <p><strong>General Leave Rules:</strong></p>
                         <p>1. Plan leaves in advance for more than two consecutive days.</p>
-                        <p>2. Max 3 consecutive days allowed, including Sundays and holidays.</p>
-                        <p>3. No Monday-Tuesday-Wednesday or Thursday-Friday-Saturday stretches for non-medical leaves.</p>
-                        <p>4. Short leave (0.25 day) only available during General shift periods.</p>
-                        <p>5. Half day sessions vary by shift timings.</p>
-                        <p>6. One Restricted Holiday per year, must be Karva Chauth or Christmas.</p>
-                        <p>7. Short leave deducts 0.25, half day 0.5, full day 1 from paid leaves.</p>
-                        <p>8. Insufficient paid leaves are counted as unpaid.</p>
-                        <p>9. Medical leaves up to 7 days, including Sundays, cannot combine with other leave types.</p>
-                        <p>10. Emergency leaves only for the current day.</p>
-                        <p>11. Leaves are not encashable.</p>
-                        <p>12. No leaves during notice period.</p>
+                        <p>2. Max 3 consecutive days allowed, including Sundays and yearly holidays.</p>
+                        <p>3. <strong>Forbidden patterns:</strong> Monday-Tuesday-Wednesday or Thursday-Friday-Saturday stretches.</p>
+                        <p>4. Leave deductions: Short (0.25), Half (0.5), Full (1.0) from available balance.</p>
+                        <p>5. Insufficient paid leaves are counted as unpaid (LWP).</p>
+                        
+                        <p><strong>Emergency Leave:</strong></p>
+                        <p>6. Only for current date, must be enabled by HOD.</p>
+                        <p>7. Full/Half-morning/Short-morning: Apply before 7:00 AM</p>
+                        <p>8. Half-afternoon/Short-evening: Apply before 1:00 PM</p>
+                        
+                        <p><strong>Shift-based Rules:</strong></p>
+                        <p>9. Short leave (0.25 day) only available during General shift periods.</p>
+                        <p>10. Half day sessions vary by shift timings.</p>
+                        
+                        <p><strong>Special Leave Types:</strong></p>
+                        <p>11. Medical leaves up to 7 days, including Sundays/holidays, ±7 days from today.</p>
+                        <p>12. One Restricted Holiday per year (Karva Chauth or Christmas).</p>
+                        <p>13. Compensatory leaves earned from overtime work.</p>
+                        
+                        <p><strong>Important Notes:</strong></p>
+                        <p>14. Leaves are not encashable.</p>
+                        <p>15. No leaves during notice period.</p>
+                        <p>16. Past dates disabled except for medical/emergency leaves.</p>
+                        <p>17. Sundays and yearly holidays count towards 3-day limit but no deduction.</p>
                       </div>
                     </div>
                   )}
@@ -1142,12 +1419,16 @@ useEffect(() => {
                   <div className="mt-4 space-y-2 text-xs">
                     <div className="flex items-center space-x-2">
                       <div className="w-3 h-3 bg-red-200 border border-red-400 rounded"></div>
-                      <span>Yearly Holiday (YH)</span>
+                      <span>Yearly Holiday (YH) / Sunday</span>
                     </div>
                     <div className="flex items-center space-x-2">
                       <div className="w-3 h-3 bg-purple-200 border border-purple-400 rounded"></div>
                       <span>Restricted Holiday (RH)</span>
                     </div>
+                    <p className="text-xs text-muted-foreground mt-2">
+                      <strong>Yearly Holidays 2025:</strong> Republic Day (26-Jan), Holi (14-Mar), Independence Day (15-Aug), 
+                      Gandhi Jayanti (2-Oct), Diwali (21-Oct), Vishwakarma Jayanti (22-Oct), Guru Nanak Jayanti (5-Nov)
+                    </p>
                   </div>
                 </CardContent>
               </Card>

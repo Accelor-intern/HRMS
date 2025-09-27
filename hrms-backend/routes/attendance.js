@@ -11,6 +11,46 @@ import XLSX from 'xlsx';
 import RawPunchlog from '../models/RawPunchlog.js';
 const router = express.Router();
 
+// Shift configurations for backend validation
+const SHIFT_CONFIG = {
+  'General (09:00-17:30)': {
+    graceStart: '08:00',
+    shiftStart: '09:00',
+    lateArrivalWindow: '09:15',
+    shiftEnd: '17:30',
+    afternoonStart: '13:30',
+    afternoonLateWindow: '13:45',
+  },
+  'Shift A (06:00-14:30)': {
+    graceStart: '05:00',
+    shiftStart: '06:00',
+    lateArrivalWindow: '06:15',
+    shiftEnd: '14:30',
+    afternoonStart: '10:30',
+    afternoonLateWindow: '10:45',
+  },
+  'Shift B (14:00-22:30)': {
+    graceStart: '13:00',
+    shiftStart: '14:00',
+    lateArrivalWindow: '14:15',
+    shiftEnd: '22:30',
+    afternoonStart: '18:00',
+    afternoonLateWindow: '18:15',
+  },
+  'Shift C (22:00-06:30)': {
+    graceStart: '21:00',
+    shiftStart: '22:00',
+    lateArrivalWindow: '22:15',
+    shiftEnd: '06:30',
+    afternoonStart: '02:00',
+    afternoonLateWindow: '02:15',
+  },
+};
+
+// Eligible departments and designations for OT
+const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL'];
+const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'];
+
 router.get('/', auth, async (req, res) => {
   try {
     let filter = {};
@@ -66,7 +106,6 @@ router.get('/', auth, async (req, res) => {
       if (isNaN(fromDate)) {
         return res.status(400).json({ message: 'Invalid fromDate format' });
       }
-      // Convert to UTC equivalent of IST start of day
       const fromDateUTC = new Date(fromDate.getTime() - (5.5 * 60 * 60 * 1000));
       fromDateUTC.setUTCHours(0, 0, 0, 0);
       filter.logDate = { $gte: fromDateUTC };
@@ -76,7 +115,6 @@ router.get('/', auth, async (req, res) => {
       if (isNaN(toDate)) {
         return res.status(400).json({ message: 'Invalid toDate format' });
       }
-      // Convert to UTC equivalent of IST end of day
       const toDateUTC = new Date(toDate.getTime() - (5.5 * 60 * 60 * 1000));
       toDateUTC.setUTCHours(23, 59, 59, 999);
       filter.logDate = filter.logDate ? { ...filter.logDate, $lte: toDateUTC } : { $lte: toDateUTC };
@@ -91,14 +129,119 @@ router.get('/', auth, async (req, res) => {
     console.log('Status filter value:', req.query.status);
     console.log('Date range:', {
       fromDate: req.query.fromDate,
-      toDate: req.query.toDate || req.query.fromDate
+      toDate: req.query.toDate || req.query.fromDate,
     });
 
     const attendance = await Attendance.find(filter).lean();
 
+    // Fetch employee data to determine shifts and OT eligibility
+    const employeeIds = [...new Set(attendance.map(record => record.employeeId))];
+    const employees = await Employee.find({ employeeId: { $in: employeeIds } })
+      .populate('department')
+      .lean();
+    const employeeMap = employees.reduce((map, emp) => {
+      map[emp.employeeId] = {
+        shift: emp.shift,
+        shiftEffectiveFrom: emp.shiftEffectiveFrom,
+        shiftValidUpto: emp.shiftValidUpto,
+        department: emp.department ? emp.department.name : 'Unknown',
+        designation: emp.designation,
+      };
+      return map;
+    }, {});
+
+    // Process attendance records to include shift and OT
+    const processedAttendance = attendance.map(record => {
+      const employee = employeeMap[record.employeeId] || {};
+      const logDate = new Date(record.logDate);
+      let currentShift = 'General (09:00-17:30)';
+
+      // Determine shift based on shiftEffectiveFrom and shiftValidUpto
+      if (
+        employee.shift &&
+        employee.shiftEffectiveFrom &&
+        (!employee.shiftValidUpto || new Date(employee.shiftValidUpto) >= logDate) &&
+        new Date(employee.shiftEffectiveFrom) <= logDate &&
+        Object.keys(SHIFT_CONFIG).includes(employee.shift)
+      ) {
+        currentShift = employee.shift;
+      } else {
+        console.warn(`Invalid or missing shift for employee ${record.employeeId} on ${logDate.toISOString().split('T')[0]}. Defaulting to General (09:00-17:30)`);
+      }
+
+      // Validate shift exists in SHIFT_CONFIG
+      if (!SHIFT_CONFIG[currentShift]) {
+        console.error(`Shift ${currentShift} not found in SHIFT_CONFIG for employee ${record.employeeId}`);
+        currentShift = 'General (09:00-17:30)'; // Fallback to default shift
+      }
+
+      // Determine OT eligibility
+      const isOtEligible =
+        ELIGIBLE_DEPARTMENTS.includes(employee.department) &&
+        ELIGIBLE_DESIGNATIONS.includes(employee.designation);
+
+      // Calculate OT
+      let ot = 0;
+      if (isOtEligible && record.timeIn && record.timeOut) {
+        const config = SHIFT_CONFIG[currentShift];
+        const [outHours, outMins] = record.timeOut.split(':').map(Number);
+        const [shiftEndHours, shiftEndMins] = config.shiftEnd.split(':').map(Number);
+        let outTotalMins = outHours * 60 + outMins;
+        const shiftEndTotalMins = shiftEndHours * 60 + shiftEndMins;
+
+        // Handle Shift C (overnight)
+        if (currentShift === 'Shift C (22:00-06:30)') {
+          if (outTotalMins < 12 * 60) {
+            outTotalMins += 24 * 60; // Adjust for next day
+          }
+          if (outTotalMins > (6 * 60 + 30)) {
+            ot = outTotalMins - (6 * 60 + 30);
+          }
+        } else {
+          if (outTotalMins > shiftEndTotalMins) {
+            ot = outTotalMins - shiftEndTotalMins;
+          }
+        }
+        ot = ot >= 60 ? Math.floor(ot / 60) * 60 : 0; // OT in hours, minimum 1 hour
+      }
+
+      // Update status based on timeIn and shift
+      let status = record.status;
+      if (record.timeIn) {
+        const config = SHIFT_CONFIG[currentShift];
+        const [inHours, inMins] = record.timeIn.split(':').map(Number);
+        const totalMins = inHours * 60 + inMins;
+        const shiftStartMins = parseInt(config.shiftStart.split(':')[0]) * 60 + parseInt(config.shiftStart.split(':')[1]);
+        const lateWindowMins = parseInt(config.lateArrivalWindow.split(':')[0]) * 60 + parseInt(config.lateArrivalWindow.split(':')[1]);
+        const afternoonStartMins = parseInt(config.afternoonStart.split(':')[0]) * 60 + parseInt(config.afternoonStart.split(':')[1]);
+        const afternoonLateWindowMins = parseInt(config.afternoonLateWindow.split(':')[0]) * 60 + parseInt(config.afternoonLateWindow.split(':')[1]);
+        const graceStartMins = parseInt(config.graceStart.split(':')[0]) * 60 + parseInt(config.graceStart.split(':')[1]);
+
+        if (totalMins >= shiftStartMins && totalMins <= lateWindowMins) {
+          status = `FN: Late Arrival${record.laApproval ? ` (${record.laApproval})` : ''}`;
+        } else if (totalMins > lateWindowMins && totalMins < afternoonStartMins) {
+          status = 'FN: Late Arrival';
+        } else if (totalMins >= afternoonStartMins && totalMins <= afternoonLateWindowMins) {
+          status = `AN: Late Arrival${record.laApproval ? ` (${record.laApproval})` : ''}`;
+        } else if (totalMins > afternoonLateWindowMins) {
+          status = 'AN: Late Arrival';
+        } else if (totalMins >= graceStartMins) {
+          status = 'Present';
+        }
+      }
+
+      return {
+        ...record,
+        currentShift,
+        otEligible: isOtEligible,
+        ot: ot > 0 ? ot : 0,
+        status,
+      };
+    });
+
     // Log duplicates for debugging
     const keyCounts = {};
-    attendance.forEach((record) => {
+    processedAttendance.forEach((record) => {
       const key = `${record.employeeId}-${new Date(record.logDate).toISOString().split('T')[0]}`;
       keyCounts[key] = (keyCounts[key] || 0) + 1;
       if (keyCounts[key] > 1) {
@@ -106,8 +249,8 @@ router.get('/', auth, async (req, res) => {
       }
     });
 
-    console.log(`Fetched ${attendance.length} attendance records for filter:`, filter);
-    res.json({ attendance, total: attendance.length });
+    console.log(`Fetched ${processedAttendance.length} attendance records for filter:`, filter);
+    res.json({ attendance: processedAttendance, total: processedAttendance.length });
   } catch (err) {
     console.error('Error fetching attendance:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -143,7 +286,10 @@ router.get('/absence-alerts', auth, role(['Admin']), async (req, res) => {
 
       const ods = await OD.find({
         employeeId: employee.employeeId,
-        'status.ceo': 'Approved',
+        $or: [
+          { 'status.ceo': 'Approved' }, // Subdocument status
+          { status: 'Approved' }, // Flat string status (for legacy data)
+        ],
         dateOut: { $lte: today },
         dateIn: { $gte: fiveDaysAgo },
       }).lean();
@@ -214,10 +360,9 @@ router.get('/absence-alerts', auth, role(['Admin']), async (req, res) => {
     res.json(alerts);
   } catch (err) {
     console.error('Error fetching absence alerts:', err);
-    res.status(500).json({ message: 'Server error', error: err.message });
+    res.status(500).json({ message: '', error: err.message });
   }
 });
-
 router.post('/send-absence-notification', auth, role(['Admin']), async (req, res) => {
   try {
     const { employeeId, alertType } = req.body;
@@ -287,6 +432,7 @@ router.post('/send-absence-notification', auth, role(['Admin']), async (req, res
   }
 });
 
+// Update the download route to include shift and OT
 router.get('/download', auth, async (req, res) => {
   try {
     let filter = {};
@@ -337,14 +483,12 @@ router.get('/download', auth, async (req, res) => {
       if (isNaN(fromDate)) {
         return res.status(400).json({ message: 'Invalid fromDate format' });
       }
-      // Adjust to UTC equivalent of IST start of day
       const fromDateUTC = new Date(fromDate.getTime() - (5.5 * 60 * 60 * 1000));
       fromDateUTC.setUTCHours(0, 0, 0, 0);
       const toDate = req.query.toDate ? new Date(req.query.toDate) : new Date(fromDate);
       if (isNaN(toDate)) {
         return res.status(400).json({ message: 'Invalid toDate format' });
       }
-      // Adjust to UTC equivalent of IST end of day
       const toDateUTC = new Date(toDate.getTime() - (5.5 * 60 * 60 * 1000));
       toDateUTC.setUTCHours(23, 59, 59, 999);
       filter.logDate = { $gte: fromDateUTC, $lte: toDateUTC };
@@ -357,95 +501,112 @@ router.get('/download', auth, async (req, res) => {
 
     const attendance = await Attendance.find(filter).lean();
 
-    // Log duplicates for debugging
-    const keyCounts = {};
-    attendance.forEach((record) => {
-      const key = `${record.employeeId}-${new Date(record.logDate).toISOString().split('T')[0]}`;
-      keyCounts[key] = (keyCounts[key] || 0) + 1;
-      if (keyCounts[key] > 1) {
-        console.warn(`Duplicate attendance record found in backend for key: ${key}`, record);
-      }
-    });
-
-    console.log(`Fetched ${attendance.length} attendance records for download with filter:`, filter);
-
-    // Fetch employee details for department information
+    // Fetch employee details for department, shift, and OT eligibility
     const employeeIds = [...new Set(attendance.map(record => record.employeeId))];
     const employees = await Employee.find({ employeeId: { $in: employeeIds } })
       .populate('department')
       .lean();
     const employeeMap = employees.reduce((map, emp) => {
-      map[emp.employeeId] = emp.department ? emp.department.name : 'Unknown';
+      map[emp.employeeId] = {
+        department: emp.department ? emp.department.name : 'Unknown',
+        shift: emp.shift,
+        shiftEffectiveFrom: emp.shiftEffectiveFrom,
+        shiftValidUpto: emp.shiftValidUpto,
+        designation: emp.designation,
+      };
       return map;
     }, {});
 
-    // Fetch approved leaves
-    const leaves = await Leave.find({
-      $or: [
-        { 'fullDay.from': { $gte: filter.logDate?.$gte, $lte: filter.logDate?.$lte } },
-        { 'halfDay.date': { $gte: filter.logDate?.$gte, $lte: filter.logDate?.$lte } },
-      ],
-      'status.ceo': 'Approved',
-    }).lean();
+    // Process attendance for Excel
+    const processedAttendance = attendance.map(record => {
+      const employee = employeeMap[record.employeeId] || {};
+      const logDate = new Date(record.logDate);
+      let currentShift = 'General (09:00-17:30)';
 
-    // Fetch approved ODs
-    const ods = await OD.find({
-      dateOut: { $lte: filter.logDate?.$lte },
-      dateIn: { $gte: filter.logDate?.$gte },
-      'status.ceo': 'Approved',
-    }).lean();
-
-    // Create leave map
-    const leaveMap = {};
-    leaves.forEach(leave => {
-      const dateKey = leave.halfDay?.date
-        ? new Date(leave.halfDay.date).toISOString().split('T')[0]
-        : new Date(leave.fullDay.from).toISOString().split('T')[0];
-      const employeeKey = leave.employeeId;
-      if (!leaveMap[employeeKey]) leaveMap[employeeKey] = {};
-      leaveMap[employeeKey][dateKey] = leave.halfDay ? `(L) ${leave.halfDay.session === 'forenoon' ? 'First Half' : 'Second Half'}` : '(L)';
-    });
-
-    // Create OD map
-    const odMap = {};
-    ods.forEach(od => {
-      const startDate = new Date(od.dateOut);
-      const endDate = new Date(od.dateIn);
-      const employeeKey = od.employeeId;
-      if (!odMap[employeeKey]) odMap[employeeKey] = {};
-      for (let d = new Date(startDate); d <= endDate; d.setDate(d.getDate() + 1)) {
-        const dateKey = d.toISOString().split('T')[0];
-        odMap[employeeKey][dateKey] = '(OD)';
+      // Determine shift
+      if (
+        employee.shift &&
+        employee.shiftEffectiveFrom &&
+        (!employee.shiftValidUpto || new Date(employee.shiftValidUpto) >= logDate) &&
+        new Date(employee.shiftEffectiveFrom) <= logDate
+      ) {
+        currentShift = employee.shift;
       }
-    });
 
-    const data = attendance.map((record, index) => {
-      const dateStr = new Date(record.logDate).toLocaleDateString('en-GB', {
-        day: '2-digit',
-        month: '2-digit',
-        year: 'numeric',
-      });
-      const leaveStatus = leaveMap[record.employeeId]?.[new Date(record.logDate).toISOString().split('T')[0]] || '';
-      const odStatus = odMap[record.employeeId]?.[new Date(record.logDate).toISOString().split('T')[0]] || '';
-      const status = leaveStatus || odStatus || (record.status === 'Absent' ? '(A)' : '');
+      // Determine OT eligibility
+      const isOtEligible =
+        ELIGIBLE_DEPARTMENTS.includes(employee.department) &&
+        ELIGIBLE_DESIGNATIONS.includes(employee.designation);
+
+      // Calculate OT
+      let ot = 0;
+      if (isOtEligible && record.timeIn && record.timeOut) {
+        const config = SHIFT_CONFIG[currentShift];
+        const [outHours, outMins] = record.timeOut.split(':').map(Number);
+        const [shiftEndHours, shiftEndMins] = config.shiftEnd.split(':').map(Number);
+        let outTotalMins = outHours * 60 + outMins;
+        const shiftEndTotalMins = shiftEndHours * 60 + shiftEndMins;
+
+        // Handle Shift C (overnight)
+        if (currentShift === 'Shift C (22:00-06:30)') {
+          if (outTotalMins < 12 * 60) {
+            outTotalMins += 24 * 60; // Adjust for next day
+          }
+          if (outTotalMins > (6 * 60 + 30)) {
+            ot = outTotalMins - (6 * 60 + 30);
+          }
+        } else {
+          if (outTotalMins > shiftEndTotalMins) {
+            ot = outTotalMins - shiftEndTotalMins;
+          }
+        }
+        ot = ot >= 60 ? Math.floor(ot / 60) * 60 : 0; // OT in hours
+      }
+
+      // Update status based on timeIn
+      let status = record.status;
+      if (record.timeIn) {
+        const config = SHIFT_CONFIG[currentShift];
+        const [inHours, inMins] = record.timeIn.split(':').map(Number);
+        const totalMins = inHours * 60 + inMins;
+        const shiftStartMins = parseInt(config.shiftStart.split(':')[0]) * 60 + parseInt(config.shiftStart.split(':')[1]);
+        const lateWindowMins = parseInt(config.lateArrivalWindow.split(':')[0]) * 60 + parseInt(config.lateArrivalWindow.split(':')[1]);
+        const afternoonStartMins = parseInt(config.afternoonStart.split(':')[0]) * 60 + parseInt(config.afternoonStart.split(':')[1]);
+        const afternoonLateWindowMins = parseInt(config.afternoonLateWindow.split(':')[0]) * 60 + parseInt(config.afternoonLateWindow.split(':')[1]);
+
+        if (totalMins >= shiftStartMins && totalMins <= lateWindowMins) {
+          status = `FN: Late Arrival${record.laApproval ? ` (${record.laApproval})` : ''}`;
+        } else if (totalMins > lateWindowMins && totalMins < afternoonStartMins) {
+          status = 'FN: Late Arrival';
+        } else if (totalMins >= afternoonStartMins && totalMins <= afternoonLateWindowMins) {
+          status = `AN: Late Arrival${record.laApproval ? ` (${record.laApproval})` : ''}`;
+        } else if (totalMins > afternoonLateWindowMins) {
+          status = 'AN: Late Arrival';
+        } else if (totalMins >= parseInt(config.graceStart.split(':')[0]) * 60 + parseInt(config.graceStart.split(':')[1])) {
+          status = 'Present';
+        }
+      }
+
       return {
-        'Serial Number': index + 1,
-        'Name of Employee': record.name,
-        'Department': employeeMap[record.employeeId] || 'Unknown',
-        'Date': `${dateStr} ${status}`,
-        'Time In': record.timeIn || '-',
-        'Time Out': record.timeOut || '-',
-        'Status': record.status + (record.halfDay ? ` (${record.halfDay})` : ''),
-        'OT': record.ot ? `${Math.floor(record.ot / 60)}:${(record.ot % 60).toString().padStart(2, '0')}` : '00:00',
+        EmployeeID: record.employeeId,
+        Name: record.name,
+        Date: new Date(record.logDate).toLocaleDateString('en-GB'),
+        Shift: currentShift,
+        TimeIn: record.timeIn || '-',
+        TimeOut: record.timeOut || '-',
+        Status: status,
+        TotalTime: record.timeIn && record.timeOut ? calculateTotalTime(record.timeIn, record.timeOut) : '-',
+        OT: ot > 0 ? `${Math.floor(ot / 60)}:${(ot % 60).toString().padStart(2, '0')}` : '0:00',
+        Department: employee.department,
       };
     });
 
-    const ws = XLSX.utils.json_to_sheet(data);
+    // Generate Excel
+    const ws = XLSX.utils.json_to_sheet(processedAttendance);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Attendance');
-    const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
-
-    res.setHeader('Content-Disposition', `attachment; filename=attendance_${req.query.status || 'all'}_${req.query.fromDate}.xlsx`);
+    const buffer = XLSX.write(wb, { bookType: 'xlsx', type: 'buffer' });
+    res.setHeader('Content-Disposition', `attachment; filename=attendance_${req.query.fromDate || 'all'}.xlsx`);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.send(buffer);
   } catch (err) {
@@ -453,6 +614,17 @@ router.get('/download', auth, async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
+// Helper function to calculate total time
+function calculateTotalTime(timeIn, timeOut) {
+  if (!timeIn || !timeOut) return '00:00';
+  const [inHours, inMins] = timeIn.split(':').map(Number);
+  const [outHours, outMins] = timeOut.split(':').map(Number);
+  const totalMins = (outHours * 60 + outMins) - (inHours * 60 + inMins);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+}
 
 router.post('/test', auth, async (req, res) => {
   try {
@@ -586,26 +758,36 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Attendance record not found' });
     }
 
-    // Log user and attendance details for debugging
-    console.log('User:', req.user);
-    console.log('Attendance:', attendance);
+    const employee = await Employee.findOne({ employeeId: attendance.employeeId });
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee record not found' });
+    }
+
+    // Determine shift
+    const logDate = new Date(attendance.logDate);
+    let currentShift = 'General (09:00-17:30)';
+    if (
+      employee.shift &&
+      employee.shiftEffectiveFrom &&
+      (!employee.shiftValidUpto || new Date(employee.shiftValidUpto) >= logDate) &&
+      new Date(employee.shiftEffectiveFrom) <= logDate
+    ) {
+      currentShift = employee.shift;
+    }
 
     // Authorization check
     if (['Employee', 'Intern'].includes(req.user.loginType) && attendance.employeeId !== req.user.employeeId) {
       return res.status(403).json({ message: 'Unauthorized: Employees and Interns can only update their own records' });
     } else if (req.user.loginType === 'HOD') {
       const user = await Employee.findById(req.user.id).populate('department');
-      const employee = await Employee.findOne({ employeeId: attendance.employeeId });
-      if (!employee || !employee.department || !user.department?._id.equals(employee.department)) {
+      if (!employee.department || !user.department?._id.equals(employee.department)) {
         return res.status(403).json({ message: 'Unauthorized: HOD can only update records in their department' });
       }
-      // Restrict HOD from approving/rejecting their own late arrival
       if (laApproval && ['Allowed', 'Denied'].includes(laApproval) && attendance.employeeId === req.user.employeeId) {
         return res.status(403).json({ message: 'HOD cannot approve or reject their own late arrival request; please escalate to CEO' });
       }
     } else if (req.user.loginType === 'CEO') {
-      const employee = await Employee.findOne({ employeeId: attendance.employeeId });
-      if (employee && employee.loginType === 'HOD' && laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
+      if (employee.loginType === 'HOD' && laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
         // Allow CEO to approve/reject HOD late arrivals
       } else if (laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
         return res.status(403).json({ message: 'Only the CEO can approve or reject late arrival requests for HODs' });
@@ -614,39 +796,9 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(403).json({ message: 'Unauthorized access' });
     }
 
-    // Validate status if provided using the model
-    if (status) {
-      const validStatuses = [
-        'Present','FN: Present [LA: Deducted(Salary)]','Absent', 'Half Day', 'Present (HD)', 'Present & Absent (HD)', 'Present(-)', 
-        'Present (HD: First Half)', 'Present (HD: Afternoon)', 'Present & Absent (HD: Afternoon)', 
-        'AWI', 'LA', 'FN: Late Arrival', 'AN: Late Arrival', 'FN: Present', 'FN: AWI & AN: LA', 
-        'FN: LA', 'Leave (Approved)', 'Leave (Approval Pending)', 'Leave (Approved) & Present (HD)', 
-        'Leave (Approval Pending) & Present (HD)', 'Leave (Approved) & Present (HD: Afternoon)', 
-        'Leave (Approval Pending) & Present (HD: Afternoon)', 'Present (OD: 9:00 to 5:30)', 
-        '- & OD: 09:15 to 13:54', 'OD: 13:00 to 17:30 & -', 'FN: Present & AN: AWI', 
-        'FN: Late Arrival & AN: Present', 'FN: Late Arrival & AN: AWI', 'FN: AWI & AN: Present', 
-        'FN: AWI & AN: Late Arrival', 'FN: AWI & AN: AWI', 'FN: Present & AN: Late Arrival', 
-        'FN: Late Arrival (Allowed)', 'FN: Late Arrival (Denied)', 'AN: Late Arrival (Allowed)', 
-        'AN: Late Arrival (Denied)', 'FN: Late Arrival (Allowed) & AN: Present', 
-        'FN: Late Arrival (Denied) & AN: Present', 'FN: Present & AN: Late Arrival (Allowed)', 
-        'FN: Present & AN: Late Arrival (Denied)', 'FN: Late Arrival (Allowed) & AN: AWI', 
-        'FN: Late Arrival (Denied) & AN: AWI', 'FN: AWI & AN: Late Arrival (Allowed)', 
-        'FN: AWI & AN: Late Arrival (Denied)', 'Leave (Approved) & FN: Present', 
-        'Leave (Approval Pending) & FN: Present', 'Leave (Approved) & AN: Present', 
-        'Leave (Approval Pending) & AN: Present', 'OD: 9:00 to 17:30 & FN: Present', 
-        'OD: 9:00 to 17:30 & AN: Present', 'FN: Late Arrival (Approval Pending) & AN: Present', 
-        'FN: LA(Paid)', 'Present (LA)', 'Present [LA: Approval Pending]', 'Present [LA: Allowed]', 
-        'Present [LA: Deducted(CL)]', 'FN: Present [LA: Allowed] & AN: -','Present [LA: Deducted(Compensatory)]', 'Present [LA: Deducted(Salary)]',
-        'FN: Present (LA) & AN: Present', 'FN: Present [LA: Approval Pending] & AN: Present', 
-        'FN: Present [LA: Allowed] & AN: Present', 'FN: Present [LA: Approval Pending] & AN: -','FN: Present [LA: Approval Pending]' ,'FN: Present (LA) & AN: -','FN: Present [LA: Deducted(CL)] & AN: Present', 
-        'FN: Present [LA: Deducted(Compensatory)] & AN: Present', 'FN: Present [LA: Deducted(Salary)] & AN: Present', 'FN: Present [LA: Deducted(Salary)]',
-        'AN: Present (LA) & FN: Present','FN: Present (LA)' ,'AN: Present [LA: Approval Pending] & FN: Present', 
-        'AN: Present [LA: Allowed] & FN: Present', 'AN: Present [LA: Deducted(CL)] & FN: Present', 
-        'AN: Present [LA: Deducted(Compensatory)] & FN: Present', 'AN: Present [LA: Deducted(Salary)] & FN: Present'
-      ];
-      if (!validStatuses.includes(status)) {
-        return res.status(400).json({ message: `Invalid status value: ${status}` });
-      }
+    // Validate status if provided
+    if (status && !mongoose.models.Attendance.schema.path('status').enumValues.includes(status)) {
+      return res.status(400).json({ message: `Invalid status value: ${status}` });
     }
 
     // Validate laApproval if provided
@@ -656,65 +808,60 @@ router.put('/:id', auth, async (req, res) => {
 
     // Handle LA status updates
     if (laApproval) {
-      const employee = await Employee.findOne({ employeeId: attendance.employeeId });
-      if (!employee) {
-        return res.status(404).json({ message: 'Employee record not found' });
-      }
-
-      let newStatus = status || attendance.status;
+      const config = SHIFT_CONFIG[currentShift];
       const [inHours, inMins] = attendance.timeIn ? attendance.timeIn.split(':').map(Number) : [0, 0];
       const totalMins = inHours * 60 + inMins;
-      const isForenoon = totalMins < 720; // Before 12:00 PM
+      const afternoonStartMins = parseInt(config.afternoonStart.split(':')[0]) * 60 + parseInt(config.afternoonStart.split(':')[1]);
+      let newStatus = status || attendance.status;
       const statusParts = newStatus.split(' & ');
       let fnStatus = statusParts[0] || newStatus;
       let anStatus = statusParts[1] || '';
 
       if (laApproval === 'Pending') {
-        if (isForenoon) {
-          fnStatus = fnStatus.replace(/Present \(LA\)/, 'Present [LA: Approval Pending]');
+        if (totalMins < afternoonStartMins) {
+          fnStatus = fnStatus.replace(/FN: Late Arrival/, 'FN: Late Arrival (Approval Pending)');
           newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
         } else {
-          anStatus = anStatus.replace(/Present \(LA\)/, 'Present [LA: Approval Pending]');
+          anStatus = anStatus.replace(/AN: Late Arrival/, 'AN: Late Arrival (Approval Pending)');
           newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
         }
       } else if (laApproval === 'Allowed') {
-        if (isForenoon) {
-          fnStatus = fnStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Allowed]');
+        if (totalMins < afternoonStartMins) {
+          fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Allowed)');
           newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
         } else {
-          anStatus = anStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Allowed]');
+          anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Allowed)');
           newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
         }
       } else if (laApproval === 'Denied') {
         if (employee.paidLeaves >= 0.5) {
-          // Deduct from paidLeaves
           employee.paidLeaves -= 0.5;
-          if (isForenoon) {
-            fnStatus = fnStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(CL)]');
+          if (totalMins < afternoonStartMins) {
+            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
             newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
           } else {
-            anStatus = anStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(CL)]');
+            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
             newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
           }
           await employee.save();
-        } else if (employee.compensatoryAvailable >= 5) {
-          // Deduct from compensatoryAvailable
-          employee.compensatoryAvailable -= 5;
-          if (isForenoon) {
-            fnStatus = fnStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(Compensatory)]');
+        } else if (employee.compensatoryAvailable.some(entry => entry.status === 'Available' && entry.hours >= 5)) {
+          const entry = employee.compensatoryAvailable.find(entry => entry.status === 'Available' && entry.hours >= 5);
+          entry.status = 'Claimed';
+          employee.compensatoryLeaves -= 5;
+          if (totalMins < afternoonStartMins) {
+            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
             newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
           } else {
-            anStatus = anStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(Compensatory)]');
+            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
             newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
           }
           await employee.save();
         } else {
-          // Deduct from salary
-          if (isForenoon) {
-            fnStatus = fnStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(Salary)]');
+          if (totalMins < afternoonStartMins) {
+            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
             newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
           } else {
-            anStatus = anStatus.replace(/Present \[LA: Approval Pending\]/, 'Present [LA: Deducted(Salary)]');
+            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
             newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
           }
         }
@@ -725,6 +872,7 @@ router.put('/:id', auth, async (req, res) => {
     }
 
     // Update other fields
+    attendance.currentShift = currentShift;
     if (laApproval) attendance.laApproval = laApproval;
     if (laReason) attendance.laReason = laReason;
     if (approvalReason) attendance.approvalReason = approvalReason;
@@ -738,4 +886,5 @@ router.put('/:id', auth, async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message, stack: err.stack });
   }
 });
+
 export default router;
