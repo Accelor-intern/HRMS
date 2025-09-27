@@ -159,10 +159,32 @@ router.get('/:id/documents', auth, ensureGfs, async (req, res) => {
 
 
 // Updated employees.js - Add populate for generalApprovalFlows in GET /
-
-router.get('/', auth, role(['Admin', 'CEO']), async (req, res) => {
+// Updated GET all employees route to support HOD with multiple departments
+router.get('/', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
-    const employees = await Employee.find()
+    let query = {};
+    if (req.user.loginType === 'HOD') {
+      let depts = [];
+      if (req.query.departments) {
+        const deptStrings = req.query.departments.split(',').filter(id => mongoose.Types.ObjectId.isValid(id));
+        depts = deptStrings.map(id => new mongoose.Types.ObjectId(id));
+      } else {
+        const userEmp = await Employee.findById(req.user.id).select('department').lean();
+        depts = Array.isArray(userEmp.department) ? userEmp.department : [userEmp.department];
+      }
+      if (depts.length === 0) {
+        return res.status(403).json({ message: 'No departments assigned to HOD' });
+      }
+      query.department = { $in: depts };
+    }
+    // Add other query params if needed, e.g., req.query.search
+    if (req.query.search) {
+      query.$or = [
+        { name: { $regex: req.query.search, $options: 'i' } },
+        { employeeId: { $regex: req.query.search, $options: 'i' } }
+      ];
+    }
+    const employees = await Employee.find(query)
       .populate('department reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
     res.json(employees);
   } catch (err) {
@@ -170,6 +192,7 @@ router.get('/', auth, role(['Admin', 'CEO']), async (req, res) => {
   }
 });
 
+// Updated GET employees in user's department(s)
 router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
   try {
     const { id, loginType } = req.user;
@@ -182,13 +205,14 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
 
     // Fetch user with department (lean for performance)
     const user = await Employee.findById(id).select('department loginType').lean();
-    if (!user?.department) {
+    if (!user || (!user.department || (Array.isArray(user.department) && user.department.length === 0))) {
       return res.status(400).json({ message: 'User department not found' });
     }
 
-    // Build base query for employees in the same department
+    // Build base query for employees in the user's department(s)
+    const depts = Array.isArray(user.department) ? user.department : [user.department];
     const query = {
-      department: user.department,
+      department: { $in: depts },
       _id: { $ne: id }, // Exclude logged-in user
     };
     if (loginType === 'Employee') {
@@ -255,7 +279,7 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
 
     // Add excluded IDs to query
     if (excludedEmployeeIds.length > 0) {
-      query._id = { $nin: excludedEmployeeIds };
+      query._id = { ...query._id, $nin: excludedEmployeeIds.map(id => new mongoose.Types.ObjectId(id)) };
     }
 
     // Fetch valid employees (lean for performance)
@@ -266,7 +290,7 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
     // Double-check to ensure the logged-in user is not included
     employees = employees.filter(emp => emp._id.toString() !== id);
 
-    console.log(`Fetched ${employees.length} employees for department ${user.department} (loginType: ${loginType})`);
+    console.log(`Fetched ${employees.length} employees for departments ${depts} (loginType: ${loginType})`);
     res.status(200).json(employees);
   } catch (err) {
     console.error('Error fetching department employees:', err);
@@ -718,112 +742,120 @@ router.get('/shift-allocations', auth, role(['Admin', 'HOD']), async (req, res) 
   }
 });
 
-//error yha se aa rha hai:
-router.patch('/:id/shift', auth, role(['HOD', 'Admin']), async (req, res) => {
+// Route for updating employee shift
+router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
+    const { id } = req.params;
     const { shift, effectiveFrom, validUpto } = req.body;
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
-    if (!['General (09:00-17:30)', 'Shift A (06:00-14:30)', 'Shift B (14:00-22:30)','Shift C (22:00-06:30)'].includes(shift)) {
-      return res.status(400).json({ message: 'Invalid shift type' });
+
+    // Validate required fields
+    if (!shift) {
+      return res.status(400).json({ message: 'Shift is required' });
+    }
+    if (!effectiveFrom) {
+      return res.status(400).json({ message: 'Effective from date is required' });
     }
 
-    const employee = await Employee.findById(req.params.id);
+    const parsedEffectiveFrom = new Date(effectiveFrom);
+    let parsedValidUpto = validUpto ? new Date(validUpto) : null;
+
+    if (isNaN(parsedEffectiveFrom.getTime())) {
+      return res.status(400).json({ message: 'Invalid effective from date' });
+    }
+    if (parsedValidUpto && isNaN(parsedValidUpto.getTime())) {
+      return res.status(400).json({ message: 'Invalid valid upto date' });
+    }
+    if (parsedValidUpto && parsedValidUpto <= parsedEffectiveFrom) {
+      return res.status(400).json({ message: 'Valid upto must be after effective from' });
+    }
+
+    // Fetch target employee
+    const employee = await Employee.findById(id);
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    // Authorization check for HOD
-    if (req.user.role === 'HOD') {
-      const hod = await Employee.findById(req.user.id).populate('department');
-      if (!hod?.department?._id) {
+    // Authorization for HOD
+    if (req.user.loginType === 'HOD') {
+      const user = await Employee.findById(req.user.id).select('department').lean();
+      if (!user || !user.department) {
         return res.status(400).json({ message: 'HOD department not found' });
       }
-      // Check if employee.department exists before calling toString()
-      if (!employee.department) {
-        return res.status(400).json({ message: 'Employee department not assigned' });
-      }
-      if (employee.department.toString() !== hod.department._id.toString()) {
-        return res.status(403).json({ message: 'Not authorized to update shift for employees outside your department' });
-      }
-      if (employee.loginType !== 'Employee') {
-        return res.status(403).json({ message: 'HOD can only update shifts for regular employees' });
+      const userDepts = Array.isArray(user.department) ? user.department.map(d => d.toString()) : [user.department.toString()];
+      const empDept = employee.department ? employee.department.toString() : null;
+      if (!empDept || !userDepts.includes(empDept)) {
+        return res.status(403).json({ message: 'Not authorized to update shift for this employee' });
       }
     }
 
-    // Validate dates
-    const effectiveDate = effectiveFrom ? new Date(effectiveFrom) : new Date();
-    if (isNaN(effectiveDate.getTime())) {
-      return res.status(400).json({ message: 'Invalid effectiveFrom date format' });
-    }
-    const validDate = validUpto ? new Date(validUpto) : null;
-    if (validUpto && (isNaN(validDate.getTime()) || validDate <= effectiveDate)) {
-      return res.status(400).json({ message: 'validUpto must be a future date after effectiveFrom' });
-    }
-
-    // Update shift and dates
+    // Update fields
     employee.shift = shift;
-    employee.shiftEffectiveFrom = effectiveDate;
-    employee.shiftValidUpto = validDate;
-    const updatedEmployee = await employee.save();
-    const populatedEmployee = await Employee.findById(employee._id).populate('department reportingManager');
-    console.log(`Shift updated for employee ${employee.employeeId} to ${shift} from ${effectiveDate} to ${validDate || 'ongoing'}`);
+    employee.shiftEffectiveFrom = parsedEffectiveFrom;
+    employee.shiftValidUpto = parsedValidUpto;
 
+    const updatedEmployee = await employee.save();
+
+    // Audit logging
     try {
       await Audit.create({
         action: 'update_shift',
-        user: req.user.id || 'unknown',
-        details: `Shift updated for employee ${employee.employeeId} to ${shift} from ${effectiveDate} to ${validDate || 'ongoing'}`,
+        user: req.user.id,
+        details: `Updated shift for employee ${employee.employeeId} to ${shift}`,
       });
     } catch (auditErr) {
-      console.warn('Audit logging for shift update failed:', auditErr.message);
+      console.warn('Audit logging failed:', auditErr.message);
     }
 
-    res.json(populatedEmployee);
+    // Return updated shift info
+    res.json({
+      shift: updatedEmployee.shift,
+      effectiveFrom: updatedEmployee.shiftEffectiveFrom,
+      validUpto: updatedEmployee.shiftValidUpto
+    });
   } catch (err) {
-    console.error('Error updating employee shift:', err);
+    console.error('Error updating shift:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
-// New GET route to fetch shift information
+// Updated GET route to fetch shift information
 router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
 
-   const employee = await Employee.findById(req.params.id).select('shift shiftEffectiveFrom shiftValidUpto department');
+    const employee = await Employee.findById(req.params.id).select('shift shiftEffectiveFrom shiftValidUpto department');
 
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
+    if (req.user.loginType === 'HOD') {
+      const hod = await Employee.findById(req.user.id).select('department').lean();
+      if (!hod) {
+        return res.status(403).json({ message: 'HOD not found' });
+      }
 
-  if (req.user.role === 'HOD') {
-  const hod = await Employee.findById(req.user.id).populate('department');
-  
-  console.log('HOD dept:', hod?.department?._id?.toString());
-  console.log('EMP dept:', employee.department?.toString());
-  if (!hod) {
-    return res.status(403).json({ message: 'HOD not found' });
-  }
+      const hodDepts = Array.isArray(hod.department) ? hod.department.map(d => d.toString()) : hod.department ? [hod.department.toString()] : [];
+      if (hodDepts.length === 0) {
+        return res.status(400).json({ message: 'HOD department not found' });
+      }
 
-  if (!hod.department || !hod.department._id) {
-    return res.status(400).json({ message: 'HOD department not found' });
-  }
-
-  if (!employee.department || employee.department.toString() !== hod.department._id.toString()) {
-    return res.status(403).json({ message: 'Not authorized to view shift for this employee' });
-  }
-}
- else if (req.user.role === 'Employee' && req.user.id !== req.params.id) {
+      const empDept = employee.department ? employee.department.toString() : null;
+      if (!empDept || !hodDepts.includes(empDept)) {
+        console.log(`Access denied: HOD ${req.user.employeeId} attempted to access shift for employee in department ${empDept}`);
+        return res.status(403).json({ message: 'Not authorized to view shift for this employee' });
+      }
+    } else if (req.user.loginType === 'Employee' && req.user.id !== req.params.id) {
       return res.status(403).json({ message: 'Not authorized to view another employee\'s shift' });
     }
 
     res.json({
-      shift: employee.shift,
+      shift: employee.shift || 'Not Assigned',
       effectiveFrom: employee.shiftEffectiveFrom,
       validUpto: employee.shiftValidUpto
     });
@@ -832,7 +864,6 @@ router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, r
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
 
 
 // Ensure this comes after /shift-allocations
@@ -1347,6 +1378,7 @@ router.post('/generate-letter', auth, role(['Admin']), async (req, res) => {
   }
 });
 
+// Updated GET employees by specific department ID
 router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), async (req, res) => {
   try {
     const { departmentId } = req.params;
@@ -1357,16 +1389,21 @@ router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), 
       return res.status(400).json({ message: 'Invalid department ID format' });
     }
 
-    // Fetch the authenticated user
+    // Fetch the authenticated user with populated departments
     const user = await Employee.findById(id).populate('department');
-    if (!user?.department?._id) {
-      return res.status(400).json({ message: 'User department not found' });
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
     }
 
     // Authorization check for HOD
-    if (loginType === 'HOD' && user.department._id.toString() !== departmentId) {
-      console.log(`Access denied: HOD ${user.employeeId} attempted to access department ${departmentId}`);
-      return res.status(403).json({ message: 'Not authorized to access employees from this department' });
+    if (loginType === 'HOD') {
+      const userDepts = Array.isArray(user.department) 
+        ? user.department.map(d => d._id.toString()) 
+        : user.department ? [user.department._id.toString()] : [];
+      if (!userDepts.includes(departmentId)) {
+        console.log(`Access denied: HOD ${user.employeeId} attempted to access department ${departmentId}`);
+        return res.status(403).json({ message: 'Not authorized to access employees from this department' });
+      }
     }
 
     // Verify department exists
