@@ -138,13 +138,25 @@ function ShiftManagement() {
     const fetchEmployees = async () => {
       setLoading(true);
       try {
-        let res;
-        if (user?.loginType === 'HOD' && user?.department?._id) {
-          res = await api.get(`/employees/by-department/${user.department._id}`);
+        let allEmployees = [];
+        if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
+          // Fetch employees from multiple departments
+          for (const dep of user.department) {
+            const depId = typeof dep === 'object' ? dep._id : dep;
+            if (depId) {
+              const res = await api.get(`/employees/by-department/${depId}`);
+              if (Array.isArray(res.data)) {
+                allEmployees = [...allEmployees, ...res.data];
+              }
+            }
+          }
+          // Remove duplicates if any (based on _id)
+          allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
         } else {
-          res = await api.get('/employees');
+          const res = await api.get('/employees');
+          allEmployees = Array.isArray(res.data) ? res.data : [];
         }
-        const filtered = Array.isArray(res.data) ? res.data.filter((emp) => emp.employeeId !== user?.employeeId) : [];
+        const filtered = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
         setEmployees(filtered);
         const enriched = await fetchShiftDetails(filtered);
         fetchTodayShifts(enriched);
@@ -208,17 +220,27 @@ function ShiftManagement() {
 
   const fetchAllShiftAllocations = async () => {
     try {
-      let employeeRes;
-      if (user?.loginType === 'HOD' && user?.department?._id) {
-        employeeRes = await api.get(`/employees/by-department/${user.department._id}`);
+      let allEmployees = [];
+      if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
+        // Fetch employees from multiple departments
+        for (const dep of user.department) {
+          const depId = typeof dep === 'object' ? dep._id : dep;
+          if (depId) {
+            const res = await api.get(`/employees/by-department/${depId}`);
+            if (Array.isArray(res.data)) {
+              allEmployees = [...allEmployees, ...res.data];
+            }
+          }
+        }
+        // Remove duplicates
+        allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
       } else {
-        employeeRes = await api.get('/employees');
+        const res = await api.get('/employees');
+        allEmployees = Array.isArray(res.data) ? res.data : [];
       }
-      const employees = Array.isArray(employeeRes.data)
-        ? employeeRes.data.filter((emp) => emp.employeeId !== user?.employeeId)
-        : [];
+      const filteredEmployees = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
       const allocations = await Promise.all(
-        employees.map(async (emp) => {
+        filteredEmployees.map(async (emp) => {
           try {
             const res = await api.get(`/employees/${emp._id}/shift`);
             return {
@@ -487,27 +509,20 @@ function ShiftManagement() {
                         <th className="px-4 py-2 border border-gray-300">S.No</th>
                         {activeShifts.map((shift, index) => (
                           <th key={index} className="px-4 py-2 border border-gray-300">
-                            {shift.name.includes('(')
-                              ? shift.name.split('(')[0].trim()
-                              : shift.name}
-                            <br />
-                            ({shift.name.match(/\((.*?)\)/)?.[1]})
+                            {shift.name} ({shift.count})
                           </th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {[...Array(Math.max(...activeShifts.map(s => s.count)))].map((_, rowIndex) => (
-                        <tr key={rowIndex} className="border-b border-gray-300">
+                      {Array.from({ length: Math.max(...activeShifts.map(s => s.count)) }).map((_, rowIndex) => (
+                        <tr key={rowIndex}>
                           <td className="px-4 py-2 border border-gray-300">{rowIndex + 1}</td>
-                          {activeShifts.map((shift, colIndex) => {
-                            const names = filteredTodayShifts.filter(s => s.shift === shift.name);
-                            return (
-                              <td key={colIndex} className="px-4 py-2 border border-gray-300">
-                                {names[rowIndex]?.name || ''}
-                              </td>
-                            );
-                          })}
+                          {activeShifts.map((shift, colIndex) => (
+                            <td key={colIndex} className="px-4 py-2 border border-gray-300">
+                              {filteredTodayShifts.filter(s => s.shift === shift.name)[rowIndex]?.name || ''}
+                            </td>
+                          ))}
                         </tr>
                       ))}
                     </tbody>
