@@ -8,7 +8,7 @@ const leaveSchema = new mongoose.Schema({
   department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true },
   genre: { 
     type: String, 
-    enum: ['short', 'half', 'single', 'multiple', 'full'], 
+    enum: ['short', 'half', 'single', 'multiple', 'full','emergency'], 
     required: true 
   },
   leaveType: {

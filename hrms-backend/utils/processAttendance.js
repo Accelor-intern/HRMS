@@ -284,142 +284,323 @@ async function processPreviousDayLogout() {
 //   }
 // }
 
+// async function processPunchLogAttendance() {
+//   try {
+//     const now = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
+//     console.log(`Running processPunchLogAttendance at ${now}...`);
+
+//     // Set date range for today in IST (UTC+5:30)
+//     const todayDate = new Date(now);
+//     todayDate.setHours(0, 0, 0, 0);
+//     const startOfDay = new Date(todayDate);
+//     const endOfDay = new Date(todayDate);
+//     endOfDay.setHours(23, 59, 59, 999);
+
+//     // Fetch all employees
+//     const employees = await Employee.find();
+//     console.log(`Fetched ${employees.length} employees`);
+
+//     // Fetch all punch logs for today (both processed and unprocessed)
+//     const todayPunches = await RawPunchlog.find({
+//       LogDate: { $gte: startOfDay, $lte: endOfDay }
+//     });
+//     console.log(`Fetched ${todayPunches.length} punch logs for ${todayDate.toISOString().split('T')[0]}`);
+
+//     // Group punches by UserID
+//     const logsByUser = {};
+//     todayPunches.forEach(log => {
+//       const key = log.UserID;
+//       if (!logsByUser[key]) logsByUser[key] = [];
+//       logsByUser[key].push(log);
+//     });
+
+//     // Process attendance for each employee
+//     for (const employee of employees) {
+//       const userId = employee.userId;
+//       const logs = logsByUser[userId] || [];
+//       console.log(`Processing employee ${userId} with ${logs.length} logs`);
+
+//       // Find existing attendance record
+//       let attendance = await Attendance.findOne({
+//         employeeId: employee.employeeId,
+//         logDate: todayDate
+//       });
+
+//       // Sort punches by LogDate and LogTime
+//       logs.sort((a, b) => {
+//         const dateA = new Date(`${a.LogDate.toISOString().split('T')[0]}T${a.LogTime}Z`);
+//         const dateB = new Date(`${b.LogDate.toISOString().split('T')[0]}T${b.LogTime}Z`);
+//         return dateA - dateB;
+//       });
+
+//       // Deduplicate logs by LogTime
+//       const uniqueLogs = [];
+//       const seenTimes = new Set();
+//       for (const log of logs) {
+//         if (!seenTimes.has(log.LogTime)) {
+//           uniqueLogs.push(log);
+//           seenTimes.add(log.LogTime);
+//         }
+//       }
+
+//       // Select first and last unique punches
+//       const firstPunch = uniqueLogs[0];
+//       const lastPunch = uniqueLogs[uniqueLogs.length - 1];
+
+//       let timeIn = firstPunch ? firstPunch.LogTime : null;
+//       let timeOut = (lastPunch && uniqueLogs.length > 1) ? lastPunch.LogTime : null; // Set timeOut only if multiple unique punches
+
+//       // Validate time formats
+//       if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
+//         console.warn(`⚠️ Invalid timeIn format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeIn}. Ignoring timeIn.`);
+//         timeIn = null;
+//       }
+//       if (timeOut && !/^\d{2}:\d{2}:\d{2}$/.test(timeOut)) {
+//         console.warn(`⚠️ Invalid timeOut format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeOut}. Ignoring timeOut.`);
+//         timeOut = null;
+//       }
+
+//       let status = 'AWI'; // Default status
+
+//       if (attendance) {
+//         // Preserve or update timeIn only if new is earlier
+//         if (timeIn && (!attendance.timeIn || new Date(`1970-01-01T${timeIn}Z`) < new Date(`1970-01-01T${attendance.timeIn}Z`))) {
+//           attendance.timeIn = timeIn;
+//         }
+//         // Update timeOut only if new is later than current timeOut
+//         if (timeOut && (!attendance.timeOut || new Date(`1970-01-01T${timeOut}Z`) > new Date(`1970-01-01T${attendance.timeOut}Z`))) {
+//           attendance.timeOut = timeOut;
+//         }
+//         // Determine status based on current timeIn and timeOut
+//         if (attendance.timeIn) {
+//           status = 'Present(-)';
+//         }
+//         if (attendance.timeOut) {
+//           const [outHours, outMinutes] = attendance.timeOut.split(':').slice(0, 2).map(Number);
+//           const outTotalMinutes = outHours * 60 + outMinutes;
+//           if (outTotalMinutes >= 17.5 * 60) {
+//             status = 'Present'; // Overrides Present(-)
+//           }
+//         }
+//         attendance.status = status;
+//         attendance.halfDay = null;
+//         attendance.ot = 0;
+//         await attendance.save();
+//         console.log(`Updated attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${attendance.timeIn}, timeOut: ${attendance.timeOut}`);
+//       } else {
+//         // Compute status for new record
+//         if (timeIn) {
+//           status = 'Present(-)';
+//         }
+//         if (timeOut) {
+//           const [outHours, outMinutes] = timeOut.split(':').slice(0, 2).map(Number);
+//           const outTotalMinutes = outHours * 60 + outMinutes;
+//           if (outTotalMinutes >= 17.5 * 60) {
+//             status = 'Present'; // Overrides Present(-)
+//           }
+//         }
+//         // Create new attendance record
+//         await Attendance.create({
+//           employeeId: employee.employeeId,
+//           userId,
+//           name: employee.name,
+//           logDate: todayDate,
+//           timeIn: timeIn || null,
+//           timeOut: timeOut || null,
+//           status,
+//           halfDay: null,
+//           ot: 0
+//         });
+//         console.log(`Created attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${timeIn}, timeOut: ${timeOut}`);
+//       }
+
+//       // Mark only unprocessed logs as processed
+//       const unprocessedLogs = uniqueLogs.filter(log => !log.processed);
+//       for (const log of unprocessedLogs) {
+//         log.processed = true;
+//         await log.save();
+//         console.log(`Marked log ${log._id} as processed for employee ${userId}`);
+//       }
+//     }
+
+//     console.log(`processPunchLogAttendance completed at ${new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })}`);
+//   } catch (err) {
+//     console.error('❌ Error processing punch log attendance:', err.message, err.stack);
+//     throw err;
+//   }
+// }
+
 async function processPunchLogAttendance() {
   try {
     const now = new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' });
     console.log(`Running processPunchLogAttendance at ${now}...`);
 
-    // Set date range for today in IST (UTC+5:30)
-    const todayDate = new Date(now);
-    todayDate.setHours(0, 0, 0, 0);
-    const startOfDay = new Date(todayDate);
-    const endOfDay = new Date(todayDate);
-    endOfDay.setHours(23, 59, 59, 999);
+    // Define eligible conditions for OT
+    const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL'];
+    const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'];
 
-    // Fetch all employees
-    const employees = await Employee.find();
+    // Get today and yesterday in IST (UTC+5:30)
+    const today = new Date(now);
+    today.setHours(0, 0, 0, 0);
+    const yesterday = new Date(today);
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    // Fetch all employees with shift and department/designation details
+    const employees = await Employee.find()
+      .select('userId employeeId name shift shiftEffectiveFrom shiftValidUpto department designation')
+      .lean();
     console.log(`Fetched ${employees.length} employees`);
 
-    // Fetch all punch logs for today (both processed and unprocessed)
-    const todayPunches = await RawPunchlog.find({
-      LogDate: { $gte: startOfDay, $lte: endOfDay }
-    });
-    console.log(`Fetched ${todayPunches.length} punch logs for ${todayDate.toISOString().split('T')[0]}`);
+    // Fetch punch logs for today and yesterday
+    const startOfYesterday = new Date(yesterday);
+    const endOfToday = new Date(today);
+    endOfToday.setHours(23, 59, 59, 999);
 
-    // Group punches by UserID
-    const logsByUser = {};
-    todayPunches.forEach(log => {
-      const key = log.UserID;
-      if (!logsByUser[key]) logsByUser[key] = [];
-      logsByUser[key].push(log);
+    const punchLogs = await RawPunchlog.find({
+      LogDate: {
+        $gte: startOfYesterday.toISOString(),
+        $lte: endOfToday.toISOString()
+      }
+    }).lean();
+    console.log(`Fetched ${punchLogs.length} punch logs for ${yesterday.toISOString().split('T')[0]} and ${today.toISOString().split('T')[0]}`);
+
+    // Group punches by UserID and date in IST
+    const logsByUserAndDate = {};
+    punchLogs.forEach(log => {
+      const logDateIST = new Date(log.LogDate).toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }).split(' ')[0];
+      const key = `${log.UserID}_${logDateIST}`;
+      if (!logsByUserAndDate[key]) logsByUserAndDate[key] = [];
+      logsByUserAndDate[key].push(log);
     });
 
     // Process attendance for each employee
     for (const employee of employees) {
+      console.log(`Processing employee ${employee.employeeId} with userId ${employee.userId}`);
       const userId = employee.userId;
-      const logs = logsByUser[userId] || [];
-      console.log(`Processing employee ${userId} with ${logs.length} logs`);
+      const department = employee.department || '';
+      const designation = employee.designation || '';
+      const isOTEligible = ELIGIBLE_DEPARTMENTS.includes(department) && ELIGIBLE_DESIGNATIONS.includes(designation);
 
-      // Find existing attendance record
-      let attendance = await Attendance.findOne({
-        employeeId: employee.employeeId,
-        logDate: todayDate
-      });
-
-      // Sort punches by LogDate and LogTime
-      logs.sort((a, b) => {
-        const dateA = new Date(`${a.LogDate.toISOString().split('T')[0]}T${a.LogTime}Z`);
-        const dateB = new Date(`${b.LogDate.toISOString().split('T')[0]}T${b.LogTime}Z`);
-        return dateA - dateB;
-      });
-
-      // Deduplicate logs by LogTime
-      const uniqueLogs = [];
-      const seenTimes = new Set();
-      for (const log of logs) {
-        if (!seenTimes.has(log.LogTime)) {
-          uniqueLogs.push(log);
-          seenTimes.add(log.LogTime);
-        }
+      // Determine current shift
+      let currentShift = 'General (09:00-17:30)';
+      const logDate = new Date(today);
+      if (employee.shift && employee.shiftEffectiveFrom && (!employee.shiftValidUpto || logDate <= new Date(employee.shiftValidUpto)) && logDate >= new Date(employee.shiftEffectiveFrom)) {
+        currentShift = employee.shift;
       }
 
-      // Select first and last unique punches
-      const firstPunch = uniqueLogs[0];
-      const lastPunch = uniqueLogs[uniqueLogs.length - 1];
+      // Shift configuration
+      const SHIFT_CONFIG = {
+        'General (09:00-17:30)': { shiftStart: '09:00:00', shiftEnd: '17:30:00', lateWindow: '09:30:00' },
+        'Shift A (06:00-14:30)': { shiftStart: '06:00:00', shiftEnd: '14:30:00', lateWindow: '06:30:00' },
+        'Shift B (14:00-22:30)': { shiftStart: '14:00:00', shiftEnd: '22:30:00', lateWindow: '14:30:00' },
+        'Shift C (22:00-06:30)': { shiftStart: '22:00:00', shiftEnd: '06:30:00', lateWindow: '22:30:00' },
+      };
+      const shiftConfig = SHIFT_CONFIG[currentShift] || SHIFT_CONFIG['General (09:00-17:30)'];
+      const [shiftStartHours, shiftStartMinutes] = shiftConfig.shiftStart.split(':').map(Number);
+      const [shiftEndHours, shiftEndMinutes] = shiftConfig.shiftEnd.split(':').map(Number);
+      const [lateWindowHours, lateWindowMinutes] = shiftConfig.lateWindow.split(':').map(Number);
+      const shiftStartMins = shiftStartHours * 60 + shiftStartMinutes;
+      const shiftEndMins = shiftEndHours * 60 + shiftEndMinutes;
+      const lateWindowMins = lateWindowHours * 60 + lateWindowMinutes;
 
-      let timeIn = firstPunch ? firstPunch.LogTime : null;
-      let timeOut = (lastPunch && uniqueLogs.length > 1) ? lastPunch.LogTime : null; // Set timeOut only if multiple unique punches
+      // Process yesterday and today
+      for (const date of [yesterday, today]) {
+        const dateKey = date.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }).split(' ')[0];
+        const logs = logsByUserAndDate[`${userId}_${dateKey}`] || [];
+        console.log(`Processing employee ${employee.employeeId} for ${dateKey} with ${logs.length} logs`);
 
-      // Validate time formats
-      if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
-        console.warn(`⚠️ Invalid timeIn format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeIn}. Ignoring timeIn.`);
-        timeIn = null;
-      }
-      if (timeOut && !/^\d{2}:\d{2}:\d{2}$/.test(timeOut)) {
-        console.warn(`⚠️ Invalid timeOut format for employee ${employee.employeeId} on ${todayDate.toISOString().split('T')[0]}: ${timeOut}. Ignoring timeOut.`);
-        timeOut = null;
-      }
-
-      let status = 'AWI'; // Default status
-
-      if (attendance) {
-        // Preserve or update timeIn only if new is earlier
-        if (timeIn && (!attendance.timeIn || new Date(`1970-01-01T${timeIn}Z`) < new Date(`1970-01-01T${attendance.timeIn}Z`))) {
-          attendance.timeIn = timeIn;
-        }
-        // Update timeOut only if new is later than current timeOut
-        if (timeOut && (!attendance.timeOut || new Date(`1970-01-01T${timeOut}Z`) > new Date(`1970-01-01T${attendance.timeOut}Z`))) {
-          attendance.timeOut = timeOut;
-        }
-        // Determine status based on current timeIn and timeOut
-        if (attendance.timeIn) {
-          status = 'Present(-)';
-        }
-        if (attendance.timeOut) {
-          const [outHours, outMinutes] = attendance.timeOut.split(':').slice(0, 2).map(Number);
-          const outTotalMinutes = outHours * 60 + outMinutes;
-          if (outTotalMinutes >= 17.5 * 60) {
-            status = 'Present'; // Overrides Present(-)
-          }
-        }
-        attendance.status = status;
-        attendance.halfDay = null;
-        attendance.ot = 0;
-        await attendance.save();
-        console.log(`Updated attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${attendance.timeIn}, timeOut: ${attendance.timeOut}`);
-      } else {
-        // Compute status for new record
-        if (timeIn) {
-          status = 'Present(-)';
-        }
-        if (timeOut) {
-          const [outHours, outMinutes] = timeOut.split(':').slice(0, 2).map(Number);
-          const outTotalMinutes = outHours * 60 + outMinutes;
-          if (outTotalMinutes >= 17.5 * 60) {
-            status = 'Present'; // Overrides Present(-)
-          }
-        }
-        // Create new attendance record
-        await Attendance.create({
-          employeeId: employee.employeeId,
-          userId,
-          name: employee.name,
-          logDate: todayDate,
-          timeIn: timeIn || null,
-          timeOut: timeOut || null,
-          status,
-          halfDay: null,
-          ot: 0
+        // Sort and deduplicate logs
+        logs.sort((a, b) => {
+          const dateA = new Date(`${a.LogDate.toISOString().split('T')[0]}T${a.LogTime}Z`);
+          const dateB = new Date(`${b.LogDate.toISOString().split('T')[0]}T${b.LogTime}Z`);
+          return dateA - dateB;
         });
-        console.log(`Created attendance for employee ${employee.employeeId} with status: ${status}, timeIn: ${timeIn}, timeOut: ${timeOut}`);
-      }
+        const uniqueLogs = [];
+        const seenTimes = new Set();
+        logs.forEach(log => {
+          if (!seenTimes.has(log.LogTime)) {
+            uniqueLogs.push(log);
+            seenTimes.add(log.LogTime);
+          }
+        });
 
-      // Mark only unprocessed logs as processed
-      const unprocessedLogs = uniqueLogs.filter(log => !log.processed);
-      for (const log of unprocessedLogs) {
-        log.processed = true;
-        await log.save();
-        console.log(`Marked log ${log._id} as processed for employee ${userId}`);
+        const firstPunch = uniqueLogs[0];
+        const lastPunch = uniqueLogs[uniqueLogs.length - 1];
+
+        let timeIn = firstPunch ? firstPunch.LogTime : null;
+        let timeOut = (lastPunch && uniqueLogs.length > 1) ? lastPunch.LogTime : null;
+
+        if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
+          console.warn(`Invalid timeIn format for employee ${employee.employeeId} on ${dateKey}: ${timeIn}. Ignoring timeIn.`);
+          timeIn = null;
+        }
+        if (timeOut && !/^\d{2}:\d{2}:\d{2}$/.test(timeOut)) {
+          console.warn(`Invalid timeOut format for employee ${employee.employeeId} on ${dateKey}: ${timeOut}. Ignoring timeOut.`);
+          timeOut = null;
+        }
+
+        let status = 'AWI';
+        let ot = 0;
+
+        const attendance = await Attendance.findOne({
+          employeeId: employee.employeeId,
+          logDate: date
+        });
+
+        if (timeIn) {
+          const [inHours, inMinutes] = timeIn.split(':').map(Number);
+          const inTotalMins = inHours * 60 + inMinutes;
+          status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+        }
+
+        if (timeOut) {
+          const [outHours, outMinutes] = timeOut.split(':').map(Number);
+          const outTotalMins = outHours * 60 + outMinutes;
+          const shiftEndTime = new Date(`1970-01-01T${shiftConfig.shiftEnd}Z`);
+          const outTime = new Date(`1970-01-01T${timeOut}Z`);
+          if (outTime > shiftEndTime && isOTEligible) {
+            const otMinutes = Math.max(0, outTotalMins - shiftEndMins);
+            ot = Math.round(otMinutes / 60 * 100) / 100; // Convert to hours with 2 decimals
+          }
+        }
+
+        if (attendance) {
+          if (timeIn && (!attendance.timeIn || new Date(`1970-01-01T${timeIn}Z`) < new Date(`1970-01-01T${attendance.timeIn}Z`))) {
+            attendance.timeIn = timeIn;
+          }
+          if (timeOut && (!attendance.timeOut || new Date(`1970-01-01T${timeOut}Z`) > new Date(`1970-01-01T${attendance.timeOut}Z`))) {
+            attendance.timeOut = timeOut;
+          }
+          attendance.status = status;
+          attendance.ot = ot;
+          await attendance.save();
+          console.log(`Updated attendance for employee ${employee.employeeId} on ${dateKey} with status: ${status}, timeIn: ${attendance.timeIn}, timeOut: ${attendance.timeOut}, OT: ${ot}h`);
+        } else {
+          await Attendance.create({
+            employeeId: employee.employeeId,
+            userId,
+            name: employee.name,
+            logDate: date,
+            timeIn: timeIn || null,
+            timeOut: timeOut || null,
+            status,
+            halfDay: null,
+            ot,
+            currentShift
+          });
+          console.log(`Created attendance for employee ${employee.employeeId} on ${dateKey} with status: ${status}, timeIn: ${timeIn}, timeOut: ${timeOut}, OT: ${ot}h`);
+        }
+
+        // Mark unprocessed logs as processed using update
+        const unprocessedLogs = uniqueLogs.filter(log => !log.processed);
+        for (const log of unprocessedLogs) {
+          await RawPunchlog.findOneAndUpdate(
+            { _id: log._id },
+            { $set: { processed: true } },
+            { new: true }
+          );
+          console.log(`Marked log ${log._id} as processed for employee ${userId} on ${dateKey}`);
+        }
       }
     }
 

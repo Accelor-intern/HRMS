@@ -6,6 +6,11 @@ const attendanceSchema = new mongoose.Schema({
   logDate: { type: Date, required: true },
   timeIn: { type: String }, // First IN time, optional
   timeOut: { type: String }, // Last OUT time
+  currentShift: { 
+    type: String, 
+    enum: ['General (09:00-17:30)', 'Shift A (06:00-14:30)', 'Shift B (14:00-22:30)', 'Shift C (22:00-06:30)', 'Regular','C Shift', 'A Shift', 'B Shift'], 
+    default: 'General (09:00-17:30)' 
+  },
   status: { 
     type: String, 
     enum: [
@@ -23,6 +28,7 @@ const attendanceSchema = new mongoose.Schema({
       'AWI', 
       'LA',
       'FN: Late Arrival',
+      'Present(Late)',
       'AN: Late Arrival',
       'FN: Present',
       'FN: AWI & AN: LA',
@@ -89,6 +95,7 @@ const attendanceSchema = new mongoose.Schema({
   },
   halfDay: { type: String, enum: ['First Half', 'Second Half', 'Afternoon', null, ""], default: null }, // Track half-day absences
   ot: { type: Number, default: 0 }, // Overtime in minutes
+  otEligible: { type: Boolean, default: false },
   od: {
     timeIn: { type: String },
     timeOut: { type: String },
