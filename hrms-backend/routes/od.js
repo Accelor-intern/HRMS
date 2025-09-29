@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import OD from '../models/OD.js';
 import Employee from '../models/Employee.js';
 import Notification from '../models/Notification.js';
@@ -594,6 +595,45 @@ router.put('/:id/approve', auth, async (req, res) => {
 });
 
 
+// Cancel OD request (only by employee if no approvals have started)
+router.delete('/:id', auth, async (req, res) => {
+  try {
+    const od = await OD.findById(req.params.id);
+    if (!od) {
+      return res.status(404).json({ message: 'OD not found' });
+    }
+
+    const user = await Employee.findById(req.user.id);
+    if (!user || user.loginType !== 'Employee' || od.employee.toString() !== req.user.id) {
+      return res.status(403).json({ message: 'Unauthorized to cancel this OD' });
+    }
+
+    // Check if any level has been approved/allowed
+    let canCancel = true;
+    for (const [level, info] of od.status.entries()) {
+      if (['Allowed', 'Approved', 'Acknowledged'].includes(info.status)) {
+        canCancel = false;
+        break;
+      }
+    }
+
+    if (!canCancel) {
+      return res.status(403).json({ message: 'Cannot cancel: Approvals have already been made' });
+    }
+
+    await OD.deleteOne({ _id: req.params.id });
+
+    // Optional: Notify approvers or admin if needed
+    // For example, notify the first approver that the request was cancelled
+
+    res.json({ message: 'OD request cancelled successfully' });
+  } catch (err) {
+    console.error('OD cancel error:', err.stack);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
 // Dedicated router function for PATCH /:id (Update OD Status)
 router.patch('/:id', auth, async (req, res) => {
   try {
@@ -713,6 +753,7 @@ router.patch('/:id', auth, async (req, res) => {
 
 
 
+// Updated GET / in od.js
 // Get ODs
 router.get('/', auth, async (req, res) => {
   try {
@@ -760,11 +801,18 @@ router.get('/', auth, async (req, res) => {
     }
 
     if (status && status !== 'all') {
-      query.$or = [
-        { 'initialStatus': status },
-        { 'status.hod': status },
-        { 'status.admin': status }
-      ];
+      // Adjusted for dynamic status Map: Find ODs where any status level matches the filter
+      // Note: This may not be perfect for "overall" status; consider computing overall in frontend or aggregation
+      query.$or = Array.from({ length: 5 }, (_, i) => ({ [`status.level${i+1}.status`]: status })); // Assuming up to 5 levels
+      query.$or.push({ initialStatus: status });
+    }
+
+    if (odType && odType !== 'all') {
+      query.odType = odType;
+    }
+
+    if (subtype && subtype !== 'all') {
+      query.subtype = subtype;
     }
 
     if (fromDate) {
@@ -776,18 +824,46 @@ router.get('/', auth, async (req, res) => {
     if (toDate) {
       const endDate = new Date(toDate);
       endDate.setHours(23, 59, 59, 999);
-      query.dateIn = { $lte: endDate };
+      if (!query.dateOut) query.dateOut = {};
+      query.dateOut.$lte = endDate;
+      // Note: Changed from dateIn to dateOut for consistency in filtering by out date range
+      // If you need to filter by dateIn, revert or add separately
     }
 
     const total = await OD.countDocuments(query);
-    const odRecords = await OD.find(query)
+    let odRecords = await OD.find(query)
       .populate('department', 'name')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(parseInt(limit))
       .select('employeeId name designation department dateOut dateIn timeOut timeIn purpose placeUnitVisit actualPunchTimes initialStatus status statusHistory odType subtype');
 
-    res.json({ odRecords, total });
+    // Collect all unique approver IDs from status and statusHistory
+    const approverIds = new Set();
+    odRecords.forEach(od => {
+      for (const level of Object.keys(od.status || {})) {
+        const info = od.status[level];
+        if (info && info.approverId) approverIds.add(info.approverId.toString());
+      }
+      od.statusHistory.forEach(h => {
+        if (h.changedBy) approverIds.add(h.changedBy.toString());
+      });
+    });
+
+    // Fetch approver names
+    const approvers = await Employee.find({ 
+      _id: { $in: Array.from(approverIds).map(id => new mongoose.Types.ObjectId(id)) } 
+    }).select('_id name');
+
+    const approverMap = {};
+    approvers.forEach(emp => {
+      approverMap[emp._id.toString()] = emp.name;
+    });
+
+    // Convert to plain objects if needed
+    odRecords = odRecords.map(od => od.toObject());
+
+    res.json({ odRecords, total, approverMap });
   } catch (err) {
     console.error('Fetch ODs error:', err.stack);
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -1666,4 +1742,9 @@ router.get('/my-approvals', auth, async (req, res) => {
 });
 
 export default router;
+
+
+
+
+
 
