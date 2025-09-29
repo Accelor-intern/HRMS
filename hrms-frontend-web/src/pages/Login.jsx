@@ -42,6 +42,7 @@ function Login() {
   const [showOldPassword, setShowOldPassword] = useState(false);
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [loginError, setLoginError] = useState('');
   const { login } = useContext(AuthContext);
   const navigate = useNavigate();
 
@@ -50,24 +51,38 @@ function Login() {
     setCaptchaCode(code);
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    try {
-      const loggedInUser = await login(email, password);
-      if (!loggedInUser || !loggedInUser.loginType) {
-        alert('Login failed: Invalid user type');
-        return;
-      }
-      const userType = loggedInUser.loginType.toLowerCase();
-      if (userType === 'employee') {
-        navigate(`/${userType}/employee-dashboard`);
-      } else {
-        navigate(`/${userType}/dashboard`);
-      }
-    } catch (err) {
-      alert('Login failed');
+const handleSubmit = async (e) => {
+  e.preventDefault();
+  setLoginError(''); // clear previous
+  try {
+    const loggedInUser = await login(email, password);
+    if (!loggedInUser || !loggedInUser.loginType) {
+      setLoginError('Invalid user type');
+      return;
     }
-  };
+    const userType = loggedInUser.loginType.toLowerCase();
+    if (userType === 'employee') {
+      navigate(`/${userType}/employee-dashboard`);
+    } else {
+      navigate(`/${userType}/dashboard`);
+    }
+  } catch (err) {
+    // robust extraction of message whether axios error or plain Error
+    const serverMessage = err?.response?.data?.message;
+    const fallbackMessage = err?.message || 'Something went wrong';
+    const message = serverMessage || fallbackMessage;
+    setLoginError(message);
+    console.error('Login failed ->', err);
+  }
+};
+
+{/* below the submit button */}
+{loginError && (
+  <p className="text-sm text-red-600 mt-2 text-center">
+    Login failed: {loginError}
+  </p>
+)}
+
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
@@ -149,51 +164,49 @@ function Login() {
           >
             <div className="p-1">
               <div className="relative w-full bg-white rounded-none p-6 shadow-2xl">
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div className="relative">
-                    <label
-                      htmlFor="email"
-                      className="block text-sm font-medium text-gray-700 mb-1"
-                    >
-                      Email
-                    </label>
-                    <input
-                      id="email"
-                      type="email"
-                      placeholder="you@example.com"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      required
-                      className="w-full px-4 py-2 bg-gray-100 text-gray-900 rounded-lg border border-gray-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/50 focus:outline-none transition-all duration-200 placeholder-gray-400"
-                    />
-                  </div>
-                  <div className="relative">
-                    <label
-                      htmlFor="password"
-                      className="block text-sm font-medium text-gray-700 mb-1"
-                    >
-                      Password
-                    </label>
-                    <input
-                      id="password"
-                      type="password"
-                      placeholder="••••••••"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      required
-                      minLength={6}
-                      className="w-full px-4 py-2 bg-gray-100 text-gray-900 rounded-lg border border-gray-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/50 focus:outline-none transition-all duration-200 placeholder-gray-400"
-                    />
-                    {password && password.length < 6 && (
-                      <p className="text-sm text-red-600 mt-1">
-                        Minimum 6 characters required
-                      </p>
-                    )}
-                  </div>
-                  <AnimatedShinyButton type="submit">
-                    Login
-                  </AnimatedShinyButton>
-                </form>
+            <form onSubmit={handleSubmit} className="space-y-4">
+
+               {/* 🔴 Error display here */}
+  {loginError && (
+    <p className="text-sm text-red-600 mt-2 text-center">
+      {loginError}
+    </p>
+  )}
+
+  <div className="relative">
+    <label htmlFor="email" className="block text-sm font-medium text-gray-700 mb-1">
+      Email
+    </label>
+    <input
+      id="email"
+      type="email"
+      placeholder="you@example.com"
+      value={email}
+      onChange={(e) => setEmail(e.target.value)}
+      required
+      className="w-full px-4 py-2 bg-gray-100 text-gray-900 rounded-lg border border-gray-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/50 focus:outline-none transition-all duration-200 placeholder-gray-400"
+    />
+  </div>
+  <div className="relative">
+    <label htmlFor="password" className="block text-sm font-medium text-gray-700 mb-1">
+      Password
+    </label>
+    <input
+      id="password"
+      type="password"
+      placeholder="••••••••"
+      value={password}
+      onChange={(e) => setPassword(e.target.value)}
+      required
+      minLength={6}
+      className="w-full px-4 py-2 bg-gray-100 text-gray-900 rounded-lg border border-gray-300 focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/50 focus:outline-none transition-all duration-200 placeholder-gray-400"
+    />
+  </div>
+
+ 
+  <AnimatedShinyButton type="submit">Login</AnimatedShinyButton>
+</form>
+
                 <div className="mt-4 text-center">
                   <button
                     type="button"

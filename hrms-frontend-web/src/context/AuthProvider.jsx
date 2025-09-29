@@ -40,23 +40,28 @@ export const AuthProvider = ({ children }) => {
     setLoading(false);
   }, [fetchUserDetails]);
 
-  // Login function to authenticate the user and set token
-  const login = async (email, password) => {
-    try {
-      const res = await api.post('/auth/login', { email, password });
-      const { token, user } = res.data;
-      localStorage.setItem('token', token);
-      api.defaults.headers.Authorization = `Bearer ${token}`;
-      setUser(user);
-      // Fetch full user details after login
-      await fetchUserDetails();
-      return user; // Return user data so caller can redirect correctly
-    } catch (err) {
-      const errorMessage = err.response?.data?.message || err.message || 'Login failed';
-      console.error('Login error:', errorMessage);
-      throw new Error('Login failed, please check your credentials and try again.');
-    }
-  };
+// AuthProvider.jsx
+const login = async (email, password) => {
+  try {
+    const res = await api.post('/auth/login', { email, password });
+    const { token, user } = res.data;
+    localStorage.setItem('token', token);
+    api.defaults.headers.Authorization = `Bearer ${token}`;
+    setUser(user);
+    await fetchUserDetails();
+    return user;
+  } catch (err) {
+    // Preserve backend message
+    const errorMessage = err.response?.data?.message || err.message || 'Login failed';
+    console.error('Login error:', errorMessage);
+
+    // Throw an error with the same message so Login.jsx can display it
+    const e = new Error(errorMessage);
+    e.response = err.response; // keep original response in case caller needs it
+    throw e;
+  }
+};
+
 
   // Logout function to clear user and token
   const logout = () => {

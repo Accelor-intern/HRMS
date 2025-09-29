@@ -67,6 +67,7 @@ function Navbar() {
                   : []),
                 { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
                 { text: "OD Approvals", path: "/hod/od-approval-page" },
+                { text: "Approve OT", path: "/hod/approve-ot" },
               ],
             },
           ]
@@ -86,6 +87,7 @@ function Navbar() {
               //  { text: "Applied Leave", path: "/hod/hod-my-leave-list" },
                 { text: "Applied Leave", path: "/hod/leave-list" },
                 { text: "Applied OD", path: "/hod/hod-od-list" },
+                 { text: "Applied OD", path: "/employee/od-list" },
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL"].includes(user.department.name) &&
                 user?.designation &&

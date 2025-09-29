@@ -34,23 +34,29 @@ const authenticateToken = (req, res, next) => {
     return res.status(403).json({ message: 'Invalid or expired token' });
   }
 };
+
 router.post('/login', loginLimiter, async (req, res) => {
   const { email, password } = req.body;
 
   try {
     const user = await Employee.findOne({ email }).populate('department');
     console.log('Found user:', user);
-    if (!user) return res.status(400).json({ message: 'Invalid credentials' });
+
+    if (!user) {
+      return res.status(400).json({ message: 'User with this email does not exist' });
+    }
 
     let isMatch;
-    const isHashed = user.password.startsWith('$2'); // Check if password is bcrypt hashed
+    const isHashed = user.password.startsWith('$2'); 
     if (isHashed) {
       isMatch = await bcrypt.compare(password, user.password);
     } else {
       isMatch = user.password === password;
     }
 
-    if (!isMatch) return res.status(400).json({ message: 'Invalid credentials' });
+    if (!isMatch) {
+      return res.status(400).json({ message: 'Incorrect password' });
+    }
 
     const token = jwt.sign(
       { id: user._id, loginType: user.loginType, employeeId: user.employeeId },
@@ -68,7 +74,7 @@ router.post('/login', loginLimiter, async (req, res) => {
         email: user.email,
         department: user.department ? { _id: user.department._id, name: user.department.name } : null,
         designation: user.designation,
-        role: user.loginType, // Added role
+        role: user.loginType,
       },
     });
   } catch (err) {

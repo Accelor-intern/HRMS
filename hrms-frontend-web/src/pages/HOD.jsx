@@ -20,6 +20,7 @@ import ApprovalPage from '../components/ApprovalPage';
 import ODApprovals from '../components/ODApprovals';
 
 
+
 function HOD() {
   return (
     <div className="flex flex-col min-h-screen">
@@ -44,6 +45,7 @@ function HOD() {
           <Route path="/hod-od-list" element={<HodOdList />} />
           <Route path="/approval-page" element={<ApprovalPage />} />
           <Route path="/od-approval-page" element={<ODApprovals />} />
+          <Route path="/od-list" element={<ODList />} />
         </Routes>
       </div>
     </div>

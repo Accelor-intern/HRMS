@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Attendance from '../models/Attendance.js';
 import Employee from '../models/Employee.js';
 import Leave from '../models/Leave.js';
