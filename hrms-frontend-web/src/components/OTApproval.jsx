@@ -153,19 +153,25 @@ function OTApproval() {
 
   const handleApproval = async (id, status, currentStage, remarks = "") => {
     try {
-      const otData = { status };
+      const otData = { status, remarks }; // Include remarks in the request
       if (status === "Rejected" && ["hod", "ceo"].includes(currentStage)) {
         if (!remarks.trim()) {
           alert("Remarks are required for rejection.");
           return;
         }
-        otData.remarks = remarks;
       }
       await api.put(`/ot/${id}/approve`, otData);
       const updatedClaims = claims.map((claim) => {
         if (claim._id === id) {
           const newStatus = { ...claim.status, [currentStage]: status };
-          if (status === "Approved") {
+          if (status === "Rejected") {
+            if (currentStage === "hod") {
+              newStatus.ceo = "N/A";
+              newStatus.admin = "N/A";
+            } else if (currentStage === "ceo") {
+              newStatus.admin = "N/A";
+            }
+          } else if (status === "Approved") {
             if (currentStage === "hod") {
               newStatus.ceo = "Pending";
             } else if (currentStage === "ceo") {
@@ -362,14 +368,18 @@ function OTApproval() {
                 {loading ? (
                   <TableRow>
                     <TableCell
-                      colSpan={["HOD", "Admin", "CEO"].includes(user?.loginType) ? 8 : 7} className="text-center py-4">
+                      colSpan={["HOD", "Admin", "CEO"].includes(user?.loginType) ? 8 : 7}
+                      className="text-center py-4"
+                    >
                       Loading...
                     </TableCell>
                   </TableRow>
                 ) : claims.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={["HOD", "Admin", "CEO"].includes(user?.loginType) ? 8 : 7} className="text-center py-4">
+                      colSpan={["HOD", "Admin", "CEO"].includes(user?.loginType) ? 8 : 7}
+                      className="text-center py-4"
+                    >
                       No OT claim records found.
                     </TableCell>
                   </TableRow>
@@ -515,14 +525,7 @@ function OTApproval() {
                       <strong>Project Details:</strong>{" "}
                       {selectedClaim.projectDetails}
                     </p>
-                    <p>
-                      <strong>Compensatory Hours:</strong>{" "}
-                      {selectedClaim.compensatoryHours || 0}
-                    </p>
-                    <p>
-                      <strong>Payment Amount:</strong>{" "}
-                      {selectedClaim.paymentAmount || 0}
-                    </p>
+                
                     <p>
                       <strong>Remarks:</strong> {selectedClaim.remarks || "N/A"}
                     </p>

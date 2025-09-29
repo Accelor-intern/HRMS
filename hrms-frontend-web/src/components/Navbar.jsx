@@ -62,7 +62,7 @@ function Navbar() {
                  { text: "Approve Leave", path: "/hod/approval-page" },
                 { text: "Approve OD", path: "/hod/approve-od" },
                 ...(user?.department?.name &&
-                ["Production", "Mechanical", "AMETL"].includes(user.department.name)
+                ["Production", "Mechanical", "AMETL","Inspection","Testing"].includes(user.department.name)
                   ? [{ text: "Approve OT", path: "/hod/approve-ot" }]
                   : []),
                 { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
@@ -89,7 +89,7 @@ function Navbar() {
                 { text: "Applied OD", path: "/hod/hod-od-list" },
                  { text: "Applied OD", path: "/employee/od-list" },
                 ...(user?.department?.name &&
-                ["Production", "Mechanical", "AMETL"].includes(user.department.name) &&
+                ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) &&
                 user?.designation &&
                 ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
                   ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
@@ -117,7 +117,7 @@ function Navbar() {
           { text: "Applied Leave", path: "/employee/leave-list" },
           { text: "Applied OD", path: "/employee/od-list" },
           ...(user?.department?.name &&
-          ["Production", "Mechanical", "AMETL"].includes(user.department.name) &&
+          ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) &&
           user?.designation &&
           ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
             ? [{ text: "Applied OT", path: "/employee/approve-ot" }]

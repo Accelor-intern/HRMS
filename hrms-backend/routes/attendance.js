@@ -49,7 +49,7 @@ const SHIFT_CONFIG = {
 };
 
 // Eligible departments and designations for OT
-const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL'];
+const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
 const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'];
 
 router.get('/', auth, async (req, res) => {

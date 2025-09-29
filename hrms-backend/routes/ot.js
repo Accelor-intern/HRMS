@@ -316,6 +316,7 @@ router.get('/', auth, async (req, res) => {
 // Fix for the OT approval authorization issue
 // Replace the approval route in your ot.js file with this corrected version:
 
+// Replace the approval route with this updated version:
 router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res) => {
   try {
     const otClaim = await OTClaim.findById(req.params.id).populate('employee department');
@@ -323,7 +324,6 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
       return res.status(404).json({ message: 'OT claim not found' });
     }
 
-    // Make sure to populate the user's department
     const user = await Employee.findById(req.user.id).populate('department');
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
@@ -345,20 +345,10 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
       return res.status(400).json({ message: 'Remarks are required for rejection' });
     }
 
-    // FIXED: Better authorization check for HOD
     if (req.user.role === 'HOD') {
-      console.log('HOD Department Check:', {
-        hodDepartmentId: user.department?._id?.toString(),
-        claimDepartmentId: otClaim.department?._id?.toString(),
-        hodDepartmentName: user.department?.name,
-        claimDepartmentName: otClaim.department?.name
-      });
-
       if (!user.department || !otClaim.department) {
         return res.status(403).json({ message: 'Department information missing for authorization' });
       }
-
-      // Compare the ObjectIds properly
       if (user.department._id.toString() !== otClaim.department._id.toString()) {
         return res.status(403).json({ 
           message: `Not authorized to approve OT claims for ${otClaim.department.name} department. You can only approve claims for ${user.department.name} department.` 
@@ -366,7 +356,6 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
       }
     }
 
-    // CEO validation - Fixed the variable name bug
     if (req.user.role === "CEO" && !["Approved", "Submitted"].includes(otClaim.status.hod)) {
       return res.status(400).json({ message: 'OT claim must be approved or submitted by HOD first' });
     }
@@ -377,10 +366,15 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
 
     otClaim.status[currentStage] = status;
     if (status === 'Rejected' && ['hod', 'ceo'].includes(currentStage)) {
-      otClaim.remarks = remarks;
+      otClaim.remarks = remarks || ''; // Save remarks on rejection
+      if (currentStage === 'hod') {
+        otClaim.status.ceo = 'N/A';
+        otClaim.status.admin = 'N/A';
+      } else if (currentStage === 'ceo') {
+        otClaim.status.admin = 'N/A';
+      }
     }
 
-    // Handle workflow progression
     if (['Approved', 'Submitted'].includes(status) && currentStage === 'hod') {
       otClaim.status.ceo = 'Pending';
       const ceo = await Employee.findOne({ loginType: 'CEO' });
@@ -396,11 +390,9 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
         if (global._io) global._io.to(admin.employeeId).emit('notification', { message: `OT claim from ${otClaim.name} awaiting Admin acknowledgment` });
       }
     } else if (status === 'Acknowledged' && currentStage === 'admin') {
-      // Final approval - add payment/compensation to employee account
       const employee = await Employee.findById(otClaim.employee);
       if (employee && otClaim.paymentAmount > 0) {
         console.log(`Adding payment of ₹${otClaim.paymentAmount} for employee ${employee.employeeId}`);
-        
         await Audit.create({ 
           user: 'system', 
           action: 'OT Payment', 
@@ -412,11 +404,10 @@ router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res)
     await otClaim.save();
     await Audit.create({ user: user.employeeId, action: `${status} OT`, details: `${status} OT claim for ${otClaim.name}` });
 
-    // Notify employee
     const employee = await Employee.findById(otClaim.employee);
     if (employee) {
-      await Notification.create({ userId: employee.employeeId, message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}` });
-      if (global._io) global._io.to(employee.employeeId).emit('notification', { message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}` });
+      await Notification.create({ userId: employee.employeeId, message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()} with remarks: ${remarks || 'N/A'}` });
+      if (global._io) global._io.to(employee.employeeId).emit('notification', { message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()} with remarks: ${remarks || 'N/A'}` });
     }
 
     res.json(otClaim);

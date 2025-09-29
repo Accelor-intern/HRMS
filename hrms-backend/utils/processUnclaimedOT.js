@@ -16,7 +16,7 @@ async function processUnclaimedOT() {
 
     const hol = isHoliday(yesterday);
 
-    const eligibleDepartments = ['Production', 'Mechanical', 'AMETL'];
+    const eligibleDepartments = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
     const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
     const eligibleDeptIds = await Department.find({ name: { $in: eligibleDepartments } }).select('_id');
 

@@ -4,19 +4,24 @@ import Employee from '../models/Employee.js';
 import Audit from '../models/Audit.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
+
 const router = express.Router();
 
 // Get departments based on user role
 router.get('/', auth, async (req, res) => {
   try {
+    console.log('Request user:', req.user); // Debug: Log the user object
     let departments;
     if (req.user.loginType === 'HOD') {
-      // Fetch the HOD's department
+      // Fetch the HOD's departments
       const hod = await Employee.findById(req.user.id).populate('department');
-      if (!hod || !hod.department) {
-        return res.status(400).json({ message: 'HOD has no valid department assigned' });
+      if (!hod) {
+        return res.status(404).json({ message: 'HOD not found' });
       }
-      departments = [hod.department]; // Return as array for consistency
+      if (!hod.department || hod.department.length === 0) {
+        return res.status(400).json({ message: 'HOD has no valid departments assigned' });
+      }
+      departments = hod.department; // Use the array of populated departments
     } else if (['Admin', 'CEO'].includes(req.user.loginType)) {
       // Admin and CEO can fetch all departments
       departments = await Department.find();
@@ -26,7 +31,7 @@ router.get('/', auth, async (req, res) => {
     res.json(departments);
   } catch (err) {
     console.error('Error fetching departments:', err);
-    res.status(500).json({ message: 'Server error' });
+    res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
 
