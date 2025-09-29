@@ -436,7 +436,7 @@ async function processPunchLogAttendance() {
     console.log(`Running processPunchLogAttendance at ${now}...`);
 
     // Define eligible conditions for OT
-    const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL'];
+    const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
     const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'];
 
     // Get today and yesterday in IST (UTC+5:30)

@@ -12,9 +12,10 @@ const otClaimSchema = new mongoose.Schema({
   paymentAmount: { type: Number, default: 0 },
   status: {
     hod: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'Submitted'], default: 'Pending' },
-    admin: { type: String, enum: ['Pending', 'Acknowledged'], default: 'Pending' },
-    ceo: { type: String, enum: ['Pending', 'Approved', 'Rejected'], default: 'Pending' },
+    admin: { type: String, enum: ['Pending', 'Acknowledged', 'N/A'], default: 'Pending' },
+    ceo: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'Pending' },
   },
+  remarks: { type: String, default: '' } // Added remarks field
 }, { timestamps: true });
 
 export default mongoose.model('OTClaim', otClaimSchema);

@@ -151,7 +151,7 @@ function EmployeeDashboard() {
       setGreeting(greetingMsg);
 
       // Check OT eligibility
-      const eligibleDepartments = ['Production', 'Mechanical', 'AMETL'];
+      const eligibleDepartments = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
       const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
       const isEligibleEmployee = eligibleDepartments.includes(employeeInfo.department?.name) && 
                                 eligibleDesignations.includes(employeeInfo.designation);
@@ -385,7 +385,7 @@ function EmployeeDashboard() {
             <Card className="border-dashed border-2 border-gray-300">
               <CardContent className="p-6 text-center">
                 <p className="text-gray-600">
-                  Overtime claims are available for employees in Production, Mechanical, and AMETL departments 
+                  Overtime claims are available for employees in Production, Mechanical, Testing, Inspection and AMETL departments 
                   with Technician, Sr. Technician, or Junior Engineer designations.
                 </p>
               </CardContent>
