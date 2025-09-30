@@ -328,7 +328,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 09 09 * * *', async () => {
+        cron.schedule('0 10 09 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -352,7 +352,7 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('10 09 * * *', async () => {
+  cron.schedule('11 09 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
@@ -397,7 +397,7 @@ mongoose.connect(process.env.MONGO_URI)
 
 
         
-         cron.schedule('43 09 * * *', async () => {
+         cron.schedule('21 15 * * *', async () => {
           console.log('Running   processPunchLogOD at 11:52 AM...');
           await  processPunchLogOD();
           console.log('  processPunchLogOD at 11:52 AM completed.');

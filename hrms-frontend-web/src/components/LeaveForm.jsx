@@ -98,7 +98,7 @@ const getMaxToDate = (fromDate, leaveType) => {
   if (!fromDate) return maxDateBase.toISOString().split("T")[0];
   const from = dayjs(fromDate);
   if (leaveType === "Medical") return from.add(6, "day").toISOString().split("T")[0];
-  return from.add(2, "day").toISOString().split("T")[0]; // This gives 3 days total (from date + 2 more days)
+  return from.add(3, "day").toISOString().split("T")[0]; // This gives 3 days total (from date + 2 more days)
 };
   // Check if a date falls within shift period
   const isDateInShiftPeriod = (dateStr) => {
@@ -281,189 +281,283 @@ const getMaxToDate = (fromDate, leaveType) => {
     setIsFormFilled(isFilled);
   }, [leaveSegments, commonFields]);
 
-  const calculateLeaveBalanceDeduction = (segments) => {
-    let totalDeduction = 0;
-    segments.forEach((segment) => {
-      const fromDate = dayjs(segment.fullDay.from);
-      const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
-      let current = fromDate.clone();
-      while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
-        if (!isHoliday(current.toDate())) {
-          if (current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full") {
-            totalDeduction += segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
-          } else if (current.isSame(toDate, "day") && segment.fullDay.toDuration !== "full") {
-            totalDeduction += segment.fullDay.toDuration === "half" ? 0.5 : 0.25;
-          } else {
-            totalDeduction += 1;
-          }
+ const calculateTotalWorkingDays = (segments) => {
+  let totalDays = 0;
+  segments.forEach((segment) => {
+    const fromDate = dayjs(segment.fullDay.from);
+    const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
+    let current = fromDate.clone();
+    
+    while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
+      if (!isHoliday(current.toDate())) {
+        if (current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full") {
+          totalDays += segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
+        } else if (current.isSame(toDate, "day") && segment.fullDay.to && segment.fullDay.toDuration !== "full") {
+          totalDays += segment.fullDay.toDuration === "half" ? 0.5 : 0.25;
+        } else if (!current.isSame(fromDate, "day") && !current.isSame(toDate, "day")) {
+          totalDays += 1;
+        } else if (current.isSame(fromDate, "day") && current.isSame(toDate, "day")) {
+          // Single day leave
+          totalDays += segment.fullDay.fromDuration === "half" ? 0.5 : 
+                      segment.fullDay.fromDuration === "short" ? 0.25 : 1;
+        } else {
+          // Full day in multi-day range
+          totalDays += 1;
         }
-        current = current.add(1, "day");
       }
-    });
-    return totalDeduction;
+      current = current.add(1, "day");
+    }
+  });
+  return totalDays;
+};
+
+const canAddMoreSegments = () => {
+  const currentTotal = calculateTotalWorkingDays(leaveSegments);
+  return currentTotal < 3 && leaveSegments.length < 5; // Allow more segments but max 3 days total
+};
+ // Update the validateLeaveContinuity function
+const validateLeaveContinuity = (segments) => {
+  if (segments.length <= 1) return true;
+  
+  const sortedSegments = [...segments].sort((a, b) => 
+    dayjs(a.fullDay.from).isBefore(dayjs(b.fullDay.from)) ? -1 : 1
+  );
+  
+  for (let i = 0; i < sortedSegments.length - 1; i++) {
+    const currentSegment = sortedSegments[i];
+    const nextSegment = sortedSegments[i + 1];
+    
+    // Get end date of current segment
+    const currentEnd = currentSegment.fullDay.to ? 
+      dayjs(currentSegment.fullDay.to) : dayjs(currentSegment.fullDay.from);
+    const nextStart = dayjs(nextSegment.fullDay.from);
+    
+    // Check if next segment starts immediately after current ends (no gaps)
+    const expectedNextStart = currentEnd.add(1, 'day');
+    if (!nextStart.isSame(expectedNextStart, 'day')) {
+      return false;
+    }
+    
+    // Validate session continuity rules
+    // If current segment ends with afternoon/evening, next must start with forenoon/morning
+    if (currentSegment.fullDay.to && 
+        (currentSegment.fullDay.toDuration === "half" || currentSegment.fullDay.toDuration === "short")) {
+      if (["afternoon", "evening"].includes(currentSegment.fullDay.toSession)) {
+        if (!["forenoon", "morning"].includes(nextSegment.fullDay.fromSession)) {
+          return false;
+        }
+      }
+    }
+  }
+  
+  return true;
+};
+
+  const calculateLeaveBalanceDeduction = (segments) => {
+    return calculateTotalWorkingDays(segments);
   };
 
-  // Enhanced validation function with proper 3-day policy
-  const validateLeaveDates = (segments) => {
-    const errors = [];
-    let totalWorkingDays = 0;
 
-    // Precompute existing leave dates for O(1) lookup
-    const existingLeaveDates = new Set();
-    existingLeaves.forEach((leave) => {
-      if (leave.status !== "Rejected") {
-        const leaveFrom = dayjs(leave.fullDay.from);
-        const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
-        let current = leaveFrom.clone();
-        while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
-          existingLeaveDates.add(current.format("YYYY-MM-DD"));
-          current = current.add(1, "day");
-        }
-      }
+  // const calculateLeaveBalanceDeduction = (segments) => {
+  //   let totalDeduction = 0;
+  //   segments.forEach((segment) => {
+  //     const fromDate = dayjs(segment.fullDay.from);
+  //     const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
+  //     let current = fromDate.clone();
+  //     while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
+  //       if (!isHoliday(current.toDate())) {
+  //         if (current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full") {
+  //           totalDeduction += segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
+  //         } else if (current.isSame(toDate, "day") && segment.fullDay.toDuration !== "full") {
+  //           totalDeduction += segment.fullDay.toDuration === "half" ? 0.5 : 0.25;
+  //         } else {
+  //           totalDeduction += 1;
+  //         }
+  //       }
+  //       current = current.add(1, "day");
+  //     }
+  //   });
+  //   return totalDeduction;
+  // };
+
+const validateLeaveDates = (segments) => {
+  const errors = [];
+  let totalWorkingDays = calculateTotalWorkingDays(segments);
+
+  // Check total days limit
+  if (totalWorkingDays > 3) {
+    errors.push({
+      message: "Total working days across all segments cannot exceed 3 days."
     });
+  }
 
-    segments.forEach((segment, index) => {
-      const fromDate = dayjs(segment.fullDay.from);
-      const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
-      let workingDays = 0;
-      let totalDays = 0;
-      let current = fromDate.clone();
+  // Check continuity for multiple days
+  if (leaveGenre === "multiple" && !validateLeaveContinuity(segments)) {
+    errors.push({
+      message: "Leave dates must be continuous with no gaps. To date sessions should be forenoon/morning when from date sessions are afternoon/evening."
+    });
+  }
 
-      // Check if short leave is applied for dates where it's not allowed
-      if (segment.fullDay.fromDuration === "short") {
-        const dateStr = segment.fullDay.from;
-        if (!canApplyShortLeaveForDate(dateStr)) {
-          const effectiveShift = getEffectiveShiftForDate(dateStr);
-          errors.push({
-            segmentIndex: index,
-            message: `Short leave not allowed for ${dateStr}. Employee is on ${effectiveShift} during this period.`,
-          });
-        }
-      }
-
-      // Validate emergency leave timing constraints
-      if (segment.isEmergency || segment.leaveType === "Emergency") {
-        const fromDateStr = segment.fullDay.from;
-        const todayStr = getToday().format('YYYY-MM-DD');
-        
-        if (fromDateStr !== todayStr) {
-          errors.push({
-            segmentIndex: index,
-            message: "Emergency leave can only be applied for today's date."
-          });
-        }
-
-        if (!canApplyEmergencyLeaveNow(segment.fullDay.fromDuration, segment.fullDay.fromSession)) {
-          const durationType = segment.fullDay.fromDuration;
-          const session = segment.fullDay.fromSession;
-          let timeLimit = "";
-          
-          if (durationType === "full" || (durationType === "half" && session === "forenoon") || 
-              (durationType === "short" && session === "morning")) {
-            timeLimit = "7:00 AM";
-          } else if ((durationType === "half" && session === "afternoon") || 
-                     (durationType === "short" && session === "evening")) {
-            timeLimit = "1:00 PM";
-          }
-          
-          errors.push({
-            segmentIndex: index,
-            message: `Emergency leave for ${durationType} ${session ? '(' + session + ')' : ''} must be applied before ${timeLimit}.`
-          });
-        }
-
-        // Emergency leave cannot be combined with other leaves
-        if (segments.length > 1) {
-          errors.push({
-            segmentIndex: index,
-            message: "Emergency leave cannot be combined with other leave types."
-          });
-        }
-      }
-
-      while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
-        totalDays += 1;
-        if (!isHoliday(current.toDate())) {
-          workingDays +=
-            current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full"
-              ? segment.fullDay.fromDuration === "half" ? 0.5 : 0.25
-              : current.isSame(toDate, "day") && segment.fullDay.toDuration !== "full"
-              ? segment.fullDay.toDuration === "half" ? 0.5 : 0.25
-              : 1;
-        }
-        if (existingLeaveDates.has(current.format("YYYY-MM-DD"))) {
-          errors.push({
-            segmentIndex: index,
-            message: `Leave already applied for ${current.format("YYYY-MM-DD")}.`,
-          });
-        }
+  // Precompute existing leave dates for O(1) lookup
+  const existingLeaveDates = new Set();
+  existingLeaves.forEach((leave) => {
+    if (leave.status !== "Rejected") {
+      const leaveFrom = dayjs(leave.fullDay.from);
+      const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
+      let current = leaveFrom.clone();
+      while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
+        existingLeaveDates.add(current.format("YYYY-MM-DD"));
         current = current.add(1, "day");
       }
+    }
+  });
 
-      totalWorkingDays += workingDays;
+  segments.forEach((segment, index) => {
+    const fromDate = dayjs(segment.fullDay.from);
+    const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
+    const todayStr = getToday().format('YYYY-MM-DD');
+    
+    // Disable current date for non-emergency leaves
+    if (segment.fullDay.from === todayStr && !segment.isEmergency && segment.leaveType !== "Emergency") {
+      errors.push({
+        segmentIndex: index,
+        message: "Current date is only allowed for emergency/unplanned leaves."
+      });
+    }
 
-      if (segment.leaveType === "Medical") {
-        if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays and yearly holidays." });
-        if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
-          errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
-        }
-      } else if (segment.leaveType !== "Emergency" && !segment.isEmergency) {
-        // Enhanced 3-day policy validation
-        if (totalDays > 3) {
-          errors.push({ 
-            segmentIndex: index, 
-            message: "Maximum 3 consecutive days allowed, including Sundays and yearly holidays." 
-          });
-        }
-
-        // Check forbidden consecutive patterns
-        if (totalDays === 3) {
-          const startDay = fromDate.day(); // 0=Sunday, 1=Monday, ..., 6=Saturday
-          const endDay = toDate.day();
-          
-          // Check for Monday-Tuesday-Wednesday (1-2-3)
-          if (startDay === 1 && endDay === 3) {
-            errors.push({
-              segmentIndex: index,
-              message: "Cannot take Monday-Tuesday-Wednesday in a stretch."
-            });
-          }
-          
-          // Check for Thursday-Friday-Saturday (4-5-6)
-          if (startDay === 4 && endDay === 6) {
-            errors.push({
-              segmentIndex: index,
-              message: "Cannot take Thursday-Friday-Saturday in a stretch."
-            });
-          }
-        }
-      }
-
-      // Prevent applying leave only on non-working days (except Medical/RH)
-      if (workingDays === 0 && !["Medical", "Restricted Holidays", "Emergency"].includes(segment.leaveType) && !segment.isEmergency) {
+    // Check if short leave is applied for dates where it's not allowed
+    if (segment.fullDay.fromDuration === "short") {
+      const dateStr = segment.fullDay.from;
+      if (!canApplyShortLeaveForDate(dateStr)) {
+        const effectiveShift = getEffectiveShiftForDate(dateStr);
         errors.push({
           segmentIndex: index,
-          message: "Cannot apply leave on non-working days (Sundays or yearly holidays) only."
+          message: `Short leave not allowed for ${dateStr}. Employee is on ${effectiveShift} during this period.`,
+        });
+      }
+    }
+
+    // Validate emergency leave timing constraints
+    if (segment.isEmergency || segment.leaveType === "Emergency") {
+      const fromDateStr = segment.fullDay.from;
+      const todayStr = getToday().format('YYYY-MM-DD');
+      
+      if (fromDateStr !== todayStr) {
+        errors.push({
+          segmentIndex: index,
+          message: "Emergency leave can only be applied for today's date."
         });
       }
 
-      if (segment.leaveType === "Restricted Holidays") {
-        if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
-          errors.push({ segmentIndex: index, message: "Selected date is not a valid restricted holiday." });
+      if (!canApplyEmergencyLeaveNow(segment.fullDay.fromDuration, segment.fullDay.fromSession)) {
+        const durationType = segment.fullDay.fromDuration;
+        const session = segment.fullDay.fromSession;
+        let timeLimit = "";
+        
+        if (durationType === "full" || (durationType === "half" && session === "forenoon") || 
+            (durationType === "short" && session === "morning")) {
+          timeLimit = "7:00 AM";
+        } else if ((durationType === "half" && session === "afternoon") || 
+                   (durationType === "short" && session === "evening")) {
+          timeLimit = "1:00 PM";
         }
-        if (segment.fullDay.from !== segment.restrictedHoliday) {
-          errors.push({ segmentIndex: index, message: "Restricted holiday date must match the selected holiday." });
-        }
+        
+        errors.push({
+          segmentIndex: index,
+          message: `Emergency leave for ${durationType} ${session ? '(' + session + ')' : ''} must be applied before ${timeLimit}.`
+        });
       }
-    });
 
-    // For multiple days, ensure total working days don't exceed reasonable limits
-    if (leaveGenre === "multiple" && totalWorkingDays > 3) {
-      errors.push({ message: "Total working days across all segments cannot exceed 3." });
+      // Emergency leave cannot be combined with other leaves
+      if (segments.length > 1) {
+        errors.push({
+          segmentIndex: index,
+          message: "Emergency leave cannot be combined with other leave types."
+        });
+      }
     }
 
-    return errors;
-  };
+    let current = fromDate.clone();
+    let workingDays = 0;
+    let totalDays = 0;
+    
+    while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
+      totalDays += 1;
+      if (!isHoliday(current.toDate())) {
+        if (current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full") {
+          workingDays += segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
+        } else if (current.isSame(toDate, "day") && segment.fullDay.to && segment.fullDay.toDuration !== "full") {
+          workingDays += segment.fullDay.toDuration === "half" ? 0.5 : 0.25;
+        } else {
+          workingDays += 1;
+        }
+      }
+      if (existingLeaveDates.has(current.format("YYYY-MM-DD"))) {
+        errors.push({
+          segmentIndex: index,
+          message: `Leave already applied for ${current.format("YYYY-MM-DD")}.`,
+        });
+      }
+      current = current.add(1, "day");
+    }
+
+    if (segment.leaveType === "Medical") {
+      if (totalDays > 7) errors.push({ segmentIndex: index, message: "Medical leave cannot exceed 7 days, including Sundays and yearly holidays." });
+      if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
+        errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
+      }
+    } else if (segment.leaveType !== "Emergency" && !segment.isEmergency) {
+      // Enhanced 3-day policy validation
+      if (totalDays > 3) {
+        errors.push({ 
+          segmentIndex: index, 
+          message: "Maximum 3 consecutive days allowed, including Sundays and yearly holidays." 
+        });
+      }
+
+      // Check forbidden consecutive patterns
+      if (totalDays === 3) {
+        const startDay = fromDate.day(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+        const endDay = toDate.day();
+        
+        // Check for Monday-Tuesday-Wednesday (1-2-3)
+        if (startDay === 1 && endDay === 3) {
+          errors.push({
+            segmentIndex: index,
+            message: "Cannot take Monday-Tuesday-Wednesday in a stretch."
+          });
+        }
+        
+        // Check for Thursday-Friday-Saturday (4-5-6)
+        if (startDay === 4 && endDay === 6) {
+          errors.push({
+            segmentIndex: index,
+            message: "Cannot take Thursday-Friday-Saturday in a stretch."
+          });
+        }
+      }
+    }
+
+    // Prevent applying leave only on non-working days (except Medical/RH)
+    if (workingDays === 0 && !["Medical", "Restricted Holidays", "Emergency"].includes(segment.leaveType) && !segment.isEmergency) {
+      errors.push({
+        segmentIndex: index,
+        message: "Cannot apply leave on non-working days (Sundays or yearly holidays) only."
+      });
+    }
+
+    if (segment.leaveType === "Restricted Holidays") {
+      if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
+        errors.push({ segmentIndex: index, message: "Selected date is not a valid restricted holiday." });
+      }
+      if (segment.fullDay.from !== segment.restrictedHoliday) {
+        errors.push({ segmentIndex: index, message: "Restricted holiday date must match the selected holiday." });
+      }
+    }
+  });
+
+  return errors;
+};//here some function is incomplete a bit need to go for this
 
   const handleGenreChange = (genre) => {
     // Check emergency leave eligibility
@@ -474,20 +568,6 @@ const getMaxToDate = (fromDate, leaveType) => {
       }
       setIsEmergencyModal(true);
       return;
-    }
-
-    // Check if short leave can be applied based on current context
-    if (genre === "short") {
-      const todayStr = getToday().format('YYYY-MM-DD');
-      const tomorrowStr = getTomorrow().format('YYYY-MM-DD');
-      
-      const canApplyShortToday = canApplyShortLeaveForDate(todayStr);
-      const canApplyShortTomorrow = canApplyShortLeaveForDate(tomorrowStr);
-      
-      if (!canApplyShortToday && !canApplyShortTomorrow) {
-        const effectiveShift = getEffectiveShiftForDate(todayStr);
-        toast.warning(`Short leave is not available during ${effectiveShift} shift period. You can plan for dates after your shift period ends.`);
-      }
     }
 
     setLeaveGenre(genre);
@@ -568,14 +648,10 @@ const getMaxToDate = (fromDate, leaveType) => {
     const types = [];
     if (genre === "emergency") {
       types.push("Emergency");
-    } else if (genre === "short" || genre === "half") {
+    } else if (genre === "short" || genre === "half" || genre === "multiple") {
       if (compensatoryEntries.length > 0) types.push("Compensatory");
       if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
     } else if (genre === "full") {
-      if (compensatoryEntries.length > 0) types.push("Compensatory");
-      if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
-      if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
-    } else if (genre === "multiple") {
       if (compensatoryEntries.length > 0) types.push("Compensatory");
       if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
       if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
@@ -589,6 +665,7 @@ const getMaxToDate = (fromDate, leaveType) => {
     const { name, value } = e.target;
     setLeaveSegments((prev) => {
       const newSegments = [...prev];
+      
       if (name === "leaveType") {
         newSegments[index] = {
           ...newSegments[index],
@@ -615,55 +692,26 @@ const getMaxToDate = (fromDate, leaveType) => {
             toSession: value === "half" || value === "short" ? "forenoon" : newSegments[index].fullDay.toSession,
           },
         };
-      } else if (name.startsWith("fromSession")) {
-        newSegments[index] = {
-          ...newSegments[index],
-          fullDay: {
-            ...newSegments[index].fullDay,
-            fromSession: value,
-            to: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.from : newSegments[index].fullDay.to,
-            toDuration: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? newSegments[index].fullDay.fromDuration : newSegments[index].fullDay.toDuration,
-            toSession: value === "forenoon" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") ? "forenoon" : newSegments[index].fullDay.toSession,
-          },
-        };
-      } else if (name.startsWith("toDuration")) {
-        newSegments[index] = {
-          ...newSegments[index],
-          fullDay: {
-            ...newSegments[index].fullDay,
-            toDuration: value,
-            toSession: value === "half" || value === "short" ? "forenoon" : "",
-          },
-        };
-      } else if (name.startsWith("toSession")) {
-        newSegments[index] = {
-          ...newSegments[index],
-          fullDay: { ...newSegments[index].fullDay, toSession: value },
-        };
       } else if (name.includes("fullDay")) {
         const field = name.split(".")[1];
         let newTo = value;
-        if (field === "to" && (leaveGenre === "multiple" || leaveGenre === "medical")) {
+        
+        // For multiple days, ensure max 3 days limit
+        if (field === "to" && leaveGenre === "multiple") {
           const fromDate = dayjs(newSegments[index].fullDay.from);
-          const maxDaysAdd = newSegments[index].leaveType === "Medical" ? 6 : 2; // Allow up to 3 days for non-medical
-          const maxTo = fromDate.add(maxDaysAdd, "day");
+          const maxTo = fromDate.add(2, "day"); // Max 3 days total
           if (dayjs(value).isAfter(maxTo)) {
-            toast.error(`Maximum ${maxDaysAdd + 1} days allowed.`);
+            toast.error("Maximum 3 days allowed for multiple day leaves.");
             newTo = maxTo.toISOString().split("T")[0];
           }
         }
+        
         newSegments[index] = {
           ...newSegments[index],
           fullDay: {
             ...newSegments[index].fullDay,
             [field]: field === "to" ? newTo : value,
-            ...(field === "from" && newSegments[index].leaveType === "Medical" && {
-              to: dayjs(value).add(6, "day").toISOString().split("T")[0]
-            }),
             ...(field === "from" && newSegments[index].leaveType === "Restricted Holidays" && { to: value }),
-            ...(field === "from" && (newSegments[index].fullDay.fromDuration === "half" || newSegments[index].fullDay.fromDuration === "short") && newSegments[index].fullDay.fromSession === "forenoon" && {
-              to: value
-            }),
           },
         };
       } else if (name === "medicalCertificate") {
@@ -691,6 +739,11 @@ const getMaxToDate = (fromDate, leaveType) => {
   };
 
   const addLeaveSegment = () => {
+    if (!canAddMoreSegments()) {
+      toast.error("Cannot add more segments. Maximum 3 days total allowed.");
+      return;
+    }
+
     setLeaveSegments((prev) => [
       ...prev,
       {
@@ -765,32 +818,32 @@ const getMaxToDate = (fromDate, leaveType) => {
   };
 
   const tileDisabled = ({ date }) => {
-    const dateStr = dayjs(date).format("YYYY-MM-DD");
-    const todayStr = getToday().format('YYYY-MM-DD');
-    
-    // Disable past dates (except for medical leave and emergency leave for today)
-    if (dayjs(dateStr).isBefore(getToday(), 'day')) {
-      return true;
-    }
-    
-    // Allow today only for emergency leave
-    if (dateStr === todayStr && leaveGenre !== "emergency") {
-      return true;
-    }
-    
-    return (
-      existingLeaves.some((leave) => {
-        const leaveFrom = dayjs(leave.fullDay.from);
-        const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
-        return (
-          (dayjs(dateStr).isSame(leaveFrom, "day") ||
-           dayjs(dateStr).isSame(leaveTo, "day") ||
-           (dayjs(dateStr).isAfter(leaveFrom) && dayjs(dateStr).isBefore(leaveTo))) &&
-          leave.status !== "Rejected"
-        );
-      })
-    );
-  };
+  const dateStr = dayjs(date).format("YYYY-MM-DD");
+  const todayStr = getToday().format('YYYY-MM-DD');
+
+  // Always disable current date for non-emergency leaves
+  if (dateStr === todayStr && leaveGenre !== "emergency") {
+    return true;
+  }
+  
+  // Disable past dates (except for medical leave)
+  if (dayjs(dateStr).isBefore(getToday(), 'day') && leaveGenre !== "medical") {
+    return true;
+  }
+  
+  return (
+    existingLeaves.some((leave) => {
+      const leaveFrom = dayjs(leave.fullDay.from);
+      const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
+      return (
+        (dayjs(dateStr).isSame(leaveFrom, "day") ||
+         dayjs(dateStr).isSame(leaveTo, "day") ||
+         (dayjs(dateStr).isAfter(leaveFrom) && dayjs(dateStr).isBefore(leaveTo))) &&
+        leave.status !== "Rejected"
+      );
+    })
+  );
+};
 
   const tileClassName = ({ date }) => {
     const dateStr = dayjs(date).format("YYYY-MM-DD");
@@ -803,84 +856,118 @@ const getMaxToDate = (fromDate, leaveType) => {
     return null;
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (submitting) return;
-    setSubmitting(true);
-    setValidationErrors([]);
+const handleSubmit = async (e) => {
+  e.preventDefault();
+  if (submitting) return;
 
-    try {
-      const errors = validateLeaveDates(leaveSegments);
-      if (errors.length > 0) {
-        setValidationErrors(errors);
-        setSubmitting(false);
-        return;
+  console.log("handleSubmit triggered!"); // Diagnostic log to confirm submission
+
+  setSubmitting(true);
+  setValidationErrors([]);
+
+  const errors = validateLeaveDates(leaveSegments);
+  if (errors.length > 0) {
+    setValidationErrors(errors);
+    toast.error("Please fix validation errors before submitting.");
+    setSubmitting(false);
+    return;
+  }
+
+  try {
+    const formData = new FormData();
+    const leaveData = {
+      segments: leaveSegments.map((segment) => ({
+        ...segment,
+        fullDay: {
+          ...segment.fullDay,
+          from: dayjs(segment.fullDay.from).format("YYYY-MM-DD"),
+          to: segment.fullDay.to ? dayjs(segment.fullDay.to).format("YYYY-MM-DD") : undefined,
+        },
+      })),
+      reason: commonFields.reason,
+      chargeGivenTo: commonFields.chargeGivenTo,
+      emergencyContact: commonFields.emergencyContact,
+      genre: leaveGenre,
+    };
+
+    leaveData.segments.forEach((segment, index) => {
+      if (segment.medicalCertificate) {
+        formData.append(`medicalCertificate[${index}]`, segment.medicalCertificate);
       }
+    });
+    formData.append("leaveData", JSON.stringify(leaveData));
 
-      const formData = new FormData();
-      const leaveData = {
-        segments: leaveSegments.map((segment) => ({
-          ...segment,
-          fullDay: {
-            ...segment.fullDay,
-            from: dayjs(segment.fullDay.from).format("YYYY-MM-DD"),
-            to: segment.fullDay.to ? dayjs(segment.fullDay.to).format("YYYY-MM-DD") : undefined,
-          },
-        })),
-        reason: commonFields.reason,
-        chargeGivenTo: commonFields.chargeGivenTo,
-        emergencyContact: commonFields.emergencyContact,
-        genre: leaveGenre,
-      };
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-      leaveData.segments.forEach((segment, index) => {
-        if (segment.medicalCertificate) {
-          formData.append(`medicalCertificate[${index}]`, segment.medicalCertificate);
-        }
-      });
-      formData.append("leaveData", JSON.stringify(leaveData));
+    const res = await api.post("/leaves", formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+      signal: controller.signal,
+    });
 
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 15000);
+    clearTimeout(timeoutId);
+    toast.success(res.data.message);
 
+    // Reset emergency leave toggle if emergency leave was applied
+    if (leaveGenre === "emergency") {
+      setCanApplyEmergencyLeave(false);
       try {
-        const res = await api.post("/leaves", formData, {
-          headers: { "Content-Type": "multipart/form-data" },
-          signal: controller.signal,
+        await api.put(`/employees/${user._id}/emergency-leave-toggle`, {
+          canApplyEmergencyLeave: false,
         });
-        clearTimeout(timeoutId);
-        toast.success(res.data.message);
-        setLeaveGenre(null);
-        setLeaveDurationType(null);
-        setIsModalOpen(true);
-        setCommonFields({ reason: "", chargeGivenTo: "", emergencyContact: "" });
-        setLeaveSegments([
-          {
-            leaveType: "",
-            isEmergency: false,
-            genre: "",
-            fullDay: { from: "", to: "", fromDuration: "full", fromSession: "", toDuration: "full", toSession: "" },
-            compensatoryEntryId: "",
-            restrictedHoliday: "",
-            projectDetails: "",
-            medicalCertificate: null,
-          },
-        ]);
-      } catch (apiError) {
-        clearTimeout(timeoutId);
-        if (apiError.name === "AbortError") {
-          toast.error("Request timed out. Please try again.");
-        } else {
-          toast.error(apiError.response?.data?.message || "Failed to submit leave");
-          setValidationErrors(apiError.response?.data?.errors || []);
-        }
+      } catch (err) {
+        console.error("Failed to update emergency leave toggle:", err);
+        toast.error("Failed to update emergency leave status. Please contact support.");
       }
-    } catch (err) {
-      toast.error("An unexpected error occurred.");
-    } finally {
-      setSubmitting(false);
     }
-  };
+
+    // Reset form
+    setLeaveGenre(null);
+    setLeaveDurationType(null);
+    setIsModalOpen(true);
+    setCommonFields({ reason: "", chargeGivenTo: "", emergencyContact: "" });
+    setLeaveSegments([
+      {
+        leaveType: "",
+        isEmergency: false,
+        genre: "",
+        fullDay: { from: "", to: "", fromDuration: "full", fromSession: "", toDuration: "full", toSession: "" },
+        compensatoryEntryId: "",
+        restrictedHoliday: "",
+        projectDetails: "",
+        medicalCertificate: null,
+      },
+    ]);
+
+    // Refresh employee data to ensure balances are updated
+    try {
+      const empResponse = await api.get("/dashboard/employee-info");
+      setEmployeeData(empResponse.data);
+      setLeaveBalances({
+        compensatoryAvailable: empResponse.data.compensatoryLeaves || 0,
+        paidLeaves: empResponse.data.paidLeaves || 0,
+        unpaidLeavesTaken: empResponse.data.unpaidLeavesTaken || 0,
+        medicalLeaves: empResponse.data.medicalLeaves || 0,
+        restrictedHolidays: empResponse.data.restrictedHolidays || 0,
+      });
+      setCanApplyEmergencyLeave(empResponse.data.canApplyEmergencyLeave || false);
+    } catch (err) {
+      console.error("Failed to refresh employee data:", err);
+      toast.error("Failed to refresh leave balances.");
+    }
+  } catch (err) {
+    if (err.name === "AbortError") {
+      toast.error("Request timed out. Please try again.");
+    } else {
+      toast.error(err.response?.data?.message || "Failed to submit leave");
+      setValidationErrors(err.response?.data?.errors || []);
+    }
+  } finally {
+    setSubmitting(false);
+  }
+};
+
+  
 
   return (
     <ContentLayout>
@@ -917,11 +1004,11 @@ const getMaxToDate = (fromDate, leaveType) => {
         <Dialog open={isEmergencyModal} onOpenChange={setIsEmergencyModal}>
           <DialogContent>
             <DialogHeader>
-              <DialogTitle>Select Emergency Leave Type</DialogTitle>
+              <DialogTitle>Select Unplanned Leave Type</DialogTitle>
             </DialogHeader>
             <div className="space-y-4">
               <p className="text-sm text-muted-foreground">
-                Emergency leave is only for today's date. Select the type based on your timing:
+                Unplanned leave is only for today's date. Select the type based on your timing:
               </p>
               <div className="grid grid-cols-1 gap-3">
                 <Button 
@@ -998,6 +1085,11 @@ const getMaxToDate = (fromDate, leaveType) => {
                         <div className="flex justify-between items-center">
                           <h3 className="text-lg font-semibold text-primary">
                             {segment.isEmergency ? "Emergency Leave" : `Leave Segment ${index + 1}`}
+                            {leaveGenre === "multiple" && (
+                              <span className="text-sm font-normal text-muted-foreground ml-2">
+                                (Total: {calculateTotalWorkingDays(leaveSegments).toFixed(2)} days)
+                              </span>
+                            )}
                           </h3>
                           {(leaveGenre === "multiple" || leaveGenre === "medical") && leaveSegments.length > 1 && (
                             <Button
@@ -1009,7 +1101,7 @@ const getMaxToDate = (fromDate, leaveType) => {
                             </Button>
                           )}
                         </div>
-                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+ <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                           <div className="space-y-2">
                             <Label className="text-sm font-medium">
                               Leave Type <span className="text-destructive text-red-700">*</span>
@@ -1046,9 +1138,10 @@ const getMaxToDate = (fromDate, leaveType) => {
                             />
                           </div>
 
-                          {(leaveGenre === "short" || leaveGenre === "half" || segment.isEmergency) && (
+                          {/* Enhanced duration selection for multiple days */}
+                          {(leaveGenre === "multiple" || leaveGenre === "short" || leaveGenre === "half" || segment.isEmergency) && (
                             <div className="space-y-2">
-                              <Label className="text-sm font-medium">Duration</Label>
+                              <Label className="text-sm font-medium">From Duration</Label>
                               <Select
                                 value={segment.fullDay.fromDuration}
                                 onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromDuration", value } })}
@@ -1064,19 +1157,30 @@ const getMaxToDate = (fromDate, leaveType) => {
                                        segment.fullDay.fromDuration === "half" ? "Half Day" : "Short Leave"}
                                     </SelectItem>
                                   ) : (
-                                    <SelectItem value={leaveGenre}> 
-                                      {leaveGenre === "short" ? "Short (0.25 Day)" : "Half (0.5 Day)"}
-                                    </SelectItem>
+                                    <>
+                                      <SelectItem value="full">Full Day (1.0)</SelectItem>
+                                      <SelectItem value="half">Half Day (0.5)</SelectItem>
+                                      {leaveGenre === "multiple" && canApplyShortLeaveForDate(segment.fullDay.from) && (
+                                        <SelectItem value="short">Short Leave (0.25)</SelectItem>
+                                      )}
+                                      {leaveGenre === "short" && (
+                                        <SelectItem value="short">Short Leave (0.25)</SelectItem>
+                                      )}
+                                      {leaveGenre === "half" && (
+                                        <SelectItem value="half">Half Day (0.5)</SelectItem>
+                                      )}
+                                    </>
                                   )}
                                 </SelectContent>
                               </Select>
                             </div>
                           )}
 
-                          {((leaveGenre === "short" || leaveGenre === "half") || segment.isEmergency) && 
+                          {/* Session selection */}
+                          {((leaveGenre === "short" || leaveGenre === "half" || leaveGenre === "multiple") || segment.isEmergency) && 
                            (segment.fullDay.fromDuration === "half" || segment.fullDay.fromDuration === "short") && (
                             <div className="space-y-2">
-                              <Label className="text-sm font-medium">Session</Label>
+                              <Label className="text-sm font-medium">From Session</Label>
                               <Select
                                 value={segment.fullDay.fromSession}
                                 onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromSession", value } })}
@@ -1097,14 +1201,14 @@ const getMaxToDate = (fromDate, leaveType) => {
                                           <SelectItem value="afternoon">{config.half.afternoon}</SelectItem>
                                         </>
                                       );
-                                    } else if ((leaveGenre === "short" || segment.fullDay.fromDuration === "short") && config?.short) {
+                                    } else if (segment.fullDay.fromDuration === "short" && config?.short) {
                                       return (
                                         <>
                                           <SelectItem value="morning">{config.short.morning}</SelectItem>
                                           <SelectItem value="evening">{config.short.evening}</SelectItem>
                                         </>
                                       );
-                                    } else if (leaveGenre === "short" || segment.fullDay.fromDuration === "short") {
+                                    } else if (segment.fullDay.fromDuration === "short") {
                                       return <SelectItem disabled>Short leave not available for this shift/date</SelectItem>;
                                     }
                                     return null;
@@ -1114,9 +1218,12 @@ const getMaxToDate = (fromDate, leaveType) => {
                             </div>
                           )}
 
+                          {/* To Date for multiple days and medical */}
                           {(leaveGenre === "multiple" || leaveGenre === "medical") && !segment.isEmergency && (
                             <div className="space-y-2">
-                              <Label className="text-sm font-medium">To Date</Label>
+                              <Label className="text-sm font-medium">
+                                To Date {leaveGenre === "multiple" ? "(Optional for single day)" : ""}
+                              </Label>
                               <Input
                                 type="date"
                                 value={segment.fullDay.to}
@@ -1128,6 +1235,73 @@ const getMaxToDate = (fromDate, leaveType) => {
                             </div>
                           )}
 
+                          {/* To Duration for multiple days */}
+                          {leaveGenre === "multiple" && segment.fullDay.to && (
+                            <div className="space-y-2">
+                              <Label className="text-sm font-medium">To Duration</Label>
+                              <Select
+                                value={segment.fullDay.toDuration}
+                                onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toDuration", value } })}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Select to duration" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="full">Full Day (1.0)</SelectItem>
+                                  <SelectItem value="half">Half Day (0.5)</SelectItem>
+                                  {canApplyShortLeaveForDate(segment.fullDay.to) && (
+                                    <SelectItem value="short">Short Leave (0.25)</SelectItem>
+                                  )}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
+
+                          {/* To Session */}
+                          {leaveGenre === "multiple" && segment.fullDay.to && 
+                           (segment.fullDay.toDuration === "half" || segment.fullDay.toDuration === "short") && (
+                            <div className="space-y-2">
+                              <Label className="text-sm font-medium">To Session</Label>
+                              <Select
+                                value={segment.fullDay.toSession}
+                                onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toSession", value } })}
+                              >
+                                <SelectTrigger>
+                                  <SelectValue placeholder="Select to session" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {segment.fullDay.to && (() => {
+                                    const effectiveShift = getEffectiveShiftForDate(segment.fullDay.to);
+                                    const config = shiftConfigs[effectiveShift];
+                                    
+                                    if (segment.fullDay.toDuration === "half" && config?.half) {
+                                      // For continuity, to date should be forenoon/morning sessions
+                                      return (
+                                        <>
+                                          <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
+                                          <SelectItem value="afternoon" disabled>
+                                            {config.half.afternoon} (Use forenoon for continuity)
+                                          </SelectItem>
+                                        </>
+                                      );
+                                    } else if (segment.fullDay.toDuration === "short" && config?.short) {
+                                      return (
+                                        <>
+                                          <SelectItem value="morning">{config.short.morning}</SelectItem>
+                                          <SelectItem value="evening" disabled>
+                                            {config.short.evening} (Use morning for continuity)
+                                          </SelectItem>
+                                        </>
+                                      );
+                                    }
+                                    return null;
+                                  })()}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          )}
+
+                          {/* Rest of the existing fields for Compensatory, RH, Medical */}
                           {segment.leaveType === "Compensatory" && (
                             <div className="md:col-span-2 lg:col-span-3 space-y-4">
                               <div className="space-y-2">
@@ -1202,17 +1376,22 @@ const getMaxToDate = (fromDate, leaveType) => {
                       </div>
                     ))}
 
-                    {(leaveGenre === "multiple" || leaveGenre === "medical") && !leaveSegments[0]?.isEmergency && (
+                    {/* {(leaveGenre === "multiple" || leaveGenre === "medical") && !leaveSegments[0]?.isEmergency && (
                       <div className="flex justify-center">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          onClick={addLeaveSegment}
-                        >
-                          Add Another Leave Segment
-                        </Button>
+        
+<Button
+  type="button"
+  variant="outline"
+  onClick={addLeaveSegment}
+  disabled={!canAddMoreSegments()}
+>
+  {canAddMoreSegments() 
+    ? `Add Another Leave Segment (${Math.max(0, 3 - calculateTotalWorkingDays(leaveSegments)).toFixed(2)} days left)`
+    : "Maximum 3 days limit reached"
+  }
+</Button>
                       </div>
-                    )}
+                    )} */}
 
                     <div className="bg-muted/30 p-6 rounded-lg border border-border space-y-6">
                       <h3 className="text-lg font-semibold text-primary">Additional Information</h3>

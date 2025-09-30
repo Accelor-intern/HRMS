@@ -549,8 +549,12 @@ employeeSchema.methods.recordPaternityClaim = async function() {
   await this.save();
 };
 
+// In Employee.js, replace the incrementUnpaidLeaves method
 employeeSchema.methods.incrementUnpaidLeaves = async function(leaveStart, leaveEnd, leaveType, days) {
   console.log(`Incrementing ${days} days for ${leaveType || 'Unpaid'} leave from ${leaveStart.toISOString()} to ${leaveEnd.toISOString()} for employee ${this.employeeId}`);
+  if (isNaN(days) || days < 0) {
+    throw new Error(`Invalid days value for unpaid leave: ${days}`);
+  }
   this.unpaidLeavesTaken = (this.unpaidLeavesTaken || 0) + days;
   await this.save();
 };
