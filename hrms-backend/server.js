@@ -359,7 +359,7 @@ mongoose.connect(process.env.MONGO_URI)
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('54 08 * * *', async () => {
+        cron.schedule('09 10 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
