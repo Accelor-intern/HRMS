@@ -38,6 +38,7 @@ function ODForm() {
   const [odType, setodType] = useState(null);
   const [subtype, setSubtype] = useState(null);
   const [formOpenTime, setFormOpenTime] = useState(getCurrentTime());
+  const [estimatedTimeError, setEstimatedTimeError] = useState('');
 
   const quotes = [
     { text: "Success is where preparation and opportunity meet.", author: "Bobby Unser" },
@@ -70,6 +71,17 @@ function ODForm() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     let updatedForm = { ...form, [name]: value };
+
+ // Validate Estimated Time for Hour-Based OD
+if (odType === 'hour' && name === 'estimatedTime') {
+  const hours = parseInt(value);
+  if (isNaN(hours) || hours < 1 || hours > 7) {
+    setEstimatedTimeError('Estimated hours must be a whole number between 1 and 7');
+    updatedForm.estimatedTime = ''; // Clear invalid value
+  } else {
+    setEstimatedTimeError('');
+  }
+}
 
     // For Multiple Days OD: Calculate Date In based on Number of Days
     if (odType === 'multiple' && name === 'numberOfDays' && value) {
@@ -107,50 +119,119 @@ function ODForm() {
     setForm(updatedForm);
   };
 
-  const handleodTypeChange = (type) => {
-    setodType(type);
-    setSubtype(null);
-    const newFormOpenTime = getCurrentTime();
-    setFormOpenTime(newFormOpenTime);
-    const baseForm = {
-      dateOut: getCurrentDate(),
-      timeOut: type === 'single' || type === 'hour' ? newFormOpenTime : '09:00',
-      dateIn: type === 'multiple' ? '' : getCurrentDate(),
-      timeIn: type === 'single' ? '17:30' : '',
-      numberOfDays: '',
-      purpose: '',
-      placeUnitVisit: '',
-      estimatedTime: '',
-    };
-    setForm(baseForm);
-    setNumberOfDaysError('');
+ const handleodTypeChange = (type) => {
+  setodType(type);
+  setSubtype(null);
+  const newFormOpenTime = getCurrentTime();
+  setFormOpenTime(newFormOpenTime);
+  // Helper to get max of '09:00' and current time
+  const getMinTimeOut = () => {
+    const [currH, currM] = newFormOpenTime.split(':').map(Number);
+    const [minH, minM] = [9, 0];
+    return currH > minH || (currH === minH && currM > minM) ? newFormOpenTime : '09:00';
   };
+  const baseForm = {
+    dateOut: getCurrentDate(),
+    timeOut: type === 'multiple' ? getMinTimeOut() : (type === 'single' || type === 'hour' ? newFormOpenTime : '09:00'),
+    dateIn: type === 'multiple' ? '' : getCurrentDate(),
+    timeIn: type === 'single' ? '17:30' : '',
+    numberOfDays: '',
+    purpose: '',
+    placeUnitVisit: '',
+    estimatedTime: '',
+  };
+  setForm(baseForm);
+  setNumberOfDaysError('');
+};
 
   const handleSubtypeChange = (sub) => {
     setSubtype(sub);
   };
 
-  const validateForm = () => {
-    if (odType=== null) return 'Please select trip type';
-    if (odType !== 'hour' && subtype === null) return 'Please select local or outstation';
-    if (!form.dateOut) return 'Date Out is required';
-    if (new Date(form.dateOut) < new Date(getCurrentDate())) {
-      return 'Date Out cannot be in the past';
+const validateForm = () => {
+  if (odType === null) return 'Please select trip type';
+  if (odType !== 'hour' && subtype === null) return 'Please select local or outstation';
+  if (!form.dateOut) return 'Date Out is required';
+  if (new Date(form.dateOut) < new Date(getCurrentDate())) {
+    return 'Date Out cannot be in the past';
+  }
+  if (!form.timeOut) return 'Time Out is required';
+  if (form.dateOut === getCurrentDate() && form.timeOut) {
+    const [outH, outM] = form.timeOut.split(':').map(Number);
+    const [currH, currM] = getCurrentTime().split(':').map(Number);
+    const outMinutes = outH * 60 + outM;
+    const currMinutes = currH * 60 + currM;
+    if (outMinutes < currMinutes) {
+      return 'Time Out cannot be in the past if Date Out is today';
     }
-    if (!form.timeOut) return 'Time Out is required';
-    if (odType === 'multiple' && (!form.numberOfDays || parseInt(form.numberOfDays) <= 1)) {
-      return 'Number of Days must be greater than 1 for multiple days OD';
+  }
+  if (odType === 'multiple' && (!form.numberOfDays || parseInt(form.numberOfDays) <= 1)) {
+    return 'Number of Days must be greater than 1 for multiple days OD';
+  }
+  if (odType === 'multiple' && form.dateOut && form.dateIn && new Date(form.dateOut) > new Date(form.dateIn)) {
+    return 'Date Out must be before or equal to Date In';
+  }
+  if (odType === 'hour' && !form.estimatedTime) {
+    return 'Estimated Time is required for hour-based trips';
+  }
+  if (odType === 'hour') {
+    const hours = parseInt(form.estimatedTime);
+    if (isNaN(hours) || hours < 1 || hours > 7) {
+      return 'Estimated hours must be a whole number between 1 and 7';
     }
-    if (odType === 'multiple' && form.dateOut && form.dateIn && new Date(form.dateOut) > new Date(form.dateIn)) {
-      return 'Date Out must be before or equal to Date In';
+  }
+  if (odType === 'single' && form.timeIn && form.timeOut) {
+    const [outH, outM] = form.timeOut.split(':').map(Number);
+    const [inH, inM] = form.timeIn.split(':').map(Number);
+    const outMinutes = outH * 60 + outM;
+    const inMinutes = inH * 60 + inM;
+    if (inMinutes <= outMinutes) {
+      return 'Time In must be greater than Time Out for single day OD';
     }
-    if (odType === 'hour' && !form.estimatedTime) {
-      return 'Estimated Time is required for hour-based trips';
+  }
+  if (!form.purpose) return 'Purpose is required';
+  if (!form.placeUnitVisit) return 'Place/Unit Visit is required';
+  return null;
+};
+  const checkOverlappingOD = async () => {
+  try {
+    // Get all ODs for this user
+    const response = await api.get('/od', {
+      params: {
+        employeeId: user.employeeId
+      }
+    });
+    
+    const existingODs = response.data.odRecords || [];
+    const newDateOut = new Date(form.dateOut);
+    const newDateIn = new Date(form.dateIn);
+    
+    // Check for overlaps
+    for (const od of existingODs) {
+      const existingDateOut = new Date(od.dateOut);
+      const existingDateIn = new Date(od.dateIn);
+      
+      // Check if dates overlap
+      const hasOverlap = (
+        (newDateOut >= existingDateOut && newDateOut <= existingDateIn) ||
+        (newDateIn >= existingDateOut && newDateIn <= existingDateIn) ||
+        (newDateOut <= existingDateOut && newDateIn >= existingDateIn)
+      );
+      
+      if (hasOverlap) {
+        return {
+          hasOverlap: true,
+          message: `OD already exists for the period ${existingDateOut.toLocaleDateString()} to ${existingDateIn.toLocaleDateString()}`
+        };
+      }
     }
-    if (!form.purpose) return 'Purpose is required';
-    if (!form.placeUnitVisit) return 'Place/Unit Visit is required';
-    return null;
-  };
+    
+    return { hasOverlap: false };
+  } catch (err) {
+    console.error('Error checking overlapping ODs:', err);
+    return { hasOverlap: false }; // Allow submission if check fails
+  }
+};
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -159,6 +240,14 @@ function ODForm() {
       alert(validationError);
       return;
     }
+
+    // Check for overlapping ODs
+  const overlapCheck = await checkOverlappingOD();
+  if (overlapCheck.hasOverlap) {
+    alert(overlapCheck.message);
+    return;
+  }
+
     setSubmitting(true);
     try {
       const odData = {
@@ -399,36 +488,40 @@ function ODForm() {
                           />
                         </div>
                       )}
-                      <div>
-                        <Label htmlFor="timeOut" className="text-blue-800">Time Out</Label>
-                        <Input
-                          id="timeOut"
-                          name="timeOut"
-                          type="time"
-                          value={form.timeOut}
-                          onChange={handleChange}
-                          min={form.dateOut === getCurrentDate() && (odType === 'single' || odType === 'hour') ? formOpenTime : undefined}
-                          required
-                          className="w-full"
-                        />
-                      </div>
-                      {odType=== 'hour' && (
-                        <div>
-                          <Label htmlFor="estimatedTime" className="text-blue-800">Estimated Time (Hours)</Label>
-                          <Input
-                            id="estimatedTime"
-                            name="estimatedTime"
-                            type="number"
-                            step="0.5"
-                            min="0"
-                            value={form.estimatedTime}
-                            onChange={handleChange}
-                            placeholder="e.g., 2.5"
-                            required
-                            className="w-full"
-                          />
-                        </div>
-                      )}
+                  <div>
+  <Label htmlFor="timeOut" className="text-blue-800">Time Out</Label>
+  <Input
+    id="timeOut"
+    name="timeOut"
+    type="time"
+    value={form.timeOut}
+    onChange={handleChange}
+    min={form.dateOut === getCurrentDate() ? getCurrentTime() : undefined}  // Fix: Apply to all types, dynamic current time
+    required
+    className="w-full"
+  />
+</div>
+{odType === 'hour' && (
+  <div>
+    <Label htmlFor="estimatedTime" className="text-blue-800">Estimated Time (Hours)</Label>
+    <Input
+      id="estimatedTime"
+      name="estimatedTime"
+      type="number"
+      step="1"
+      min="1"
+      max="7"
+      value={form.estimatedTime}
+      onChange={handleChange}
+      placeholder="e.g., 3"
+      required
+      className="w-full"
+    />
+    {estimatedTimeError && (
+      <p className="text-red-600 text-sm mt-1">{estimatedTimeError}</p>
+    )}
+  </div>
+)}
                       {(odType=== 'hour' || odType === 'single') && (
                         <div>
                           <Label htmlFor="timeIn" className="text-blue-800">Time In</Label>

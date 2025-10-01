@@ -359,49 +359,49 @@ mongoose.connect(process.env.MONGO_URI)
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('09 10 * * *', async () => {
+        cron.schedule('12 09 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
        
-        cron.schedule('14 08 * * *', async () => {
-          console.log('Running  updateAttendanceWithShift at 11:52 AM...');
-          await  updateAttendanceWithShift();
-          console.log(' updateAttendanceWithShift at 11:52 AM completed.');
-        }, { timezone: 'Asia/Kolkata' });
+        // cron.schedule('14 08 * * *', async () => {
+        //   console.log('Running  updateAttendanceWithShift at 11:52 AM...');
+        //   await  updateAttendanceWithShift();
+        //   console.log(' updateAttendanceWithShift at 11:52 AM completed.');
+        // }, { timezone: 'Asia/Kolkata' });
 
         
 
-         cron.schedule('29 09 * * *', async () => {
-          console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
-          await  updateAttendanceWithLeaves();
-          console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
-        }, { timezone: 'Asia/Kolkata' });
+        //  cron.schedule('29 09 * * *', async () => {
+        //   console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
+        //   await  updateAttendanceWithLeaves();
+        //   console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
+        // }, { timezone: 'Asia/Kolkata' });
 
        
 
-         cron.schedule('49 08 * * *', async () => {
-          console.log('Running   processUnclaimedOT at 11:52 AM...');
-          await   processUnclaimedOT();
-          console.log('  processUnclaimedOT at 11:52 AM completed.');
-        }, { timezone: 'Asia/Kolkata' });
+        //  cron.schedule('49 08 * * *', async () => {
+        //   console.log('Running   processUnclaimedOT at 11:52 AM...');
+        //   await   processUnclaimedOT();
+        //   console.log('  processUnclaimedOT at 11:52 AM completed.');
+        // }, { timezone: 'Asia/Kolkata' });
 
         
-         cron.schedule('19 08 * * *', async () => {
-          console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
-          await   processUnclaimedCompensatory();
-          console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
-        }, { timezone: 'Asia/Kolkata' });
+        //  cron.schedule('19 08 * * *', async () => {
+        //   console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
+        //   await   processUnclaimedCompensatory();
+        //   console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
+        // }, { timezone: 'Asia/Kolkata' });
 
 
         
-         cron.schedule('21 15 * * *', async () => {
-          console.log('Running   processPunchLogOD at 11:52 AM...');
-          await  processPunchLogOD();
-          console.log('  processPunchLogOD at 11:52 AM completed.');
-        }, { timezone: 'Asia/Kolkata' });
+        //  cron.schedule('21 15 * * *', async () => {
+        //   console.log('Running   processPunchLogOD at 11:52 AM...');
+        //   await  processPunchLogOD();
+        //   console.log('  processPunchLogOD at 11:52 AM completed.');
+        // }, { timezone: 'Asia/Kolkata' });
 
 
         // Example endpoint to fetch employees with birthdays today

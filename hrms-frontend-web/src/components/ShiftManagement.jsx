@@ -127,12 +127,11 @@ function ShiftManagement() {
     });
   };
 
-  // Calculate minimum date for Effective From (3 days ago)
-  const getMinDate = () => {
-    const minDate = new Date();
-    minDate.setDate(minDate.getDate() - 3);
-    return minDate.toISOString().split('T')[0];
-  };
+ // Replace getMinDate function
+const getMinDate = () => {
+  // Minimum date is today (no past dates allowed)
+  return new Date().toISOString().split('T')[0];
+};
 
   useEffect(() => {
     const fetchEmployees = async () => {
@@ -329,14 +328,42 @@ function ShiftManagement() {
     setShowCreateModal(true);
   };
 
-  const handleAllocationSubmit = async (index) => {
-    const allocation = allocations.find((a) => a._id === employees[index]._id);
-    if (!allocation?.assignedShift || allocation.assignedShift === '') {
-      alert('Please select a shift to assign');
-      return;
-    }
+ const handleAllocationSubmit = async (index) => {
+  const allocation = allocations.find((a) => a._id === employees[index]._id);
+  if (!allocation?.assignedShift || allocation.assignedShift === '') {
+    alert('Please select a shift to assign');
+    return;
+  }
 
     const effectiveFrom = allocation.effectiveFrom;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const effectiveDate = new Date(effectiveFrom);
+  effectiveDate.setHours(0, 0, 0, 0);
+
+  // Prevent past dates
+  if (effectiveDate < today) {
+    alert('Cannot allocate shifts for past dates');
+    return;
+  }
+
+  // Check if trying to modify active shift
+  if (effectiveDate.getTime() === today.getTime()) {
+    const shiftTiming = allocation.assignedShift.match(/\((\d{2}:\d{2})-/);
+    if (shiftTiming) {
+      const [hours, minutes] = shiftTiming[1].split(':').map(Number);
+      const shiftStartTime = new Date();
+      shiftStartTime.setHours(hours, minutes, 0, 0);
+      
+      const now = new Date();
+      
+      if (now >= shiftStartTime) {
+        alert('Cannot modify shift that has already started today. Please schedule for tomorrow or later.');
+        return;
+      }
+    }
+  }
+
     let validUpto = allocation.validUpto;
     if (!validUpto || validUpto === '-') {
       const validUptoInput = new Date(effectiveFrom);
@@ -399,6 +426,38 @@ function ShiftManagement() {
 
   const handleSaveEdit = async (allocation) => {
     const effectiveFrom = allocation.effectiveFrom;
+
+const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const effectiveDate = new Date(effectiveFrom);
+  effectiveDate.setHours(0, 0, 0, 0);
+
+  // Prevent past dates
+  if (effectiveDate < today) {
+    alert('Cannot allocate shifts for past dates');
+    return;
+  }
+
+  // Check if trying to modify active shift
+  if (effectiveDate.getTime() === today.getTime()) {
+    const shiftTiming = allocation.assignedShift.match(/\((\d{2}:\d{2})-/);
+    if (shiftTiming) {
+      const [hours, minutes] = shiftTiming[1].split(':').map(Number);
+      const shiftStartTime = new Date();
+      shiftStartTime.setHours(hours, minutes, 0, 0);
+      
+      const now = new Date();
+      
+      if (now >= shiftStartTime) {
+        alert('Cannot modify shift that has already started today. Please schedule for tomorrow or later.');
+        return;
+      }
+    }
+  }
+
+
+
+
     let validUpto = allocation.validUpto;
     if (!validUpto || validUpto === '-') {
       const validUptoInput = new Date(effectiveFrom);

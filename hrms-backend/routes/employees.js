@@ -6,6 +6,7 @@ import multer from 'multer';
 import Employee from '../models/Employee.js';
 import Department from '../models/Department.js';
 import Leave from '../models/Leave.js';
+import Notification from '../models/Notification.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import Audit from '../models/Audit.js';
@@ -742,7 +743,6 @@ router.get('/shift-allocations', auth, role(['Admin', 'HOD']), async (req, res) 
   }
 });
 
-// Route for updating employee shift
 router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
     const { id } = req.params;
@@ -752,7 +752,6 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
 
-    // Validate required fields
     if (!shift) {
       return res.status(400).json({ message: 'Shift is required' });
     }
@@ -773,7 +772,6 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
       return res.status(400).json({ message: 'Valid upto must be after effective from' });
     }
 
-    // Fetch target employee
     const employee = await Employee.findById(id);
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
@@ -792,14 +790,118 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
       }
     }
 
-    // Update fields
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const effectiveDate = new Date(parsedEffectiveFrom);
+    effectiveDate.setHours(0, 0, 0, 0);
+
+ // Check if trying to modify a shift that's already started or passed — ONLY IF effective date is TODAY
+if (effectiveDate.getTime() === today.getTime()) { // 👈 Only run this if effective date is TODAY
+  if (employee.shiftEffectiveFrom && employee.shiftValidUpto) {
+    const currentShiftStart = new Date(employee.shiftEffectiveFrom);
+    const currentShiftEnd = new Date(employee.shiftValidUpto);
+    currentShiftStart.setHours(0, 0, 0, 0);
+    currentShiftEnd.setHours(0, 0, 0, 0);
+
+    // If current shift is active today
+    if (today >= currentShiftStart && today <= currentShiftEnd) {
+      // Check timing of the NEW shift being assigned
+      const shiftTiming = shift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/);
+      if (shiftTiming) {
+        const [hours, minutes] = shiftTiming[1].split(':').map(Number);
+        const shiftStartTime = new Date(today);
+        shiftStartTime.setHours(hours, minutes, 0, 0);
+        
+        const now = new Date();
+        
+        // If new shift's start time has already passed today
+        if (now >= shiftStartTime) {
+          return res.status(400).json({ 
+            message: 'Cannot modify shift that has already started today. Please schedule for tomorrow or later.'
+          });
+        }
+      }
+    }
+  }
+}
+
+    // If effective date is in future (not today), add to upcoming shifts
+    if (effectiveDate > today) {
+      employee.upcomingShifts = employee.upcomingShifts || [];
+      
+      // Check for conflicts in upcoming shifts
+      const hasConflict = employee.upcomingShifts.some(upcomingShift => {
+        const upcomingStart = new Date(upcomingShift.effectiveFrom);
+        const upcomingEnd = upcomingShift.validUpto ? new Date(upcomingShift.validUpto) : null;
+        upcomingStart.setHours(0, 0, 0, 0);
+        if (upcomingEnd) upcomingEnd.setHours(0, 0, 0, 0);
+
+        return (effectiveDate >= upcomingStart && (!upcomingEnd || effectiveDate <= upcomingEnd)) ||
+               (parsedValidUpto && upcomingEnd && parsedValidUpto >= upcomingStart && parsedValidUpto <= upcomingEnd);
+      });
+
+      if (hasConflict) {
+        return res.status(400).json({ 
+          message: 'Shift schedule conflicts with an existing upcoming shift' 
+        });
+      }
+
+      employee.upcomingShifts.push({
+        shift,
+        effectiveFrom: parsedEffectiveFrom,
+        validUpto: parsedValidUpto
+      });
+      
+      const updatedEmployee = await employee.save();
+      
+     try {
+  await Notification.create({
+    userId: employee.employeeId, // 👈 Use employeeId as userId (string)
+    message: `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`,
+    read: false,
+    alertType: null // optional, can omit
+  });
+} catch (notifyErr) {
+  console.warn('Failed to create upcoming shift notification:', notifyErr.message);
+}
+
+      try {
+        await Audit.create({
+          action: 'schedule_future_shift',
+          user: req.user.id,
+          details: `Scheduled future shift ${shift} for employee ${employee.employeeId} from ${parsedEffectiveFrom}`,
+        });
+      } catch (auditErr) {
+        console.warn('Audit logging failed:', auditErr.message);
+      }
+
+      return res.json({
+        message: 'Shift scheduled successfully',
+        shift: updatedEmployee.shift,
+        effectiveFrom: updatedEmployee.shiftEffectiveFrom,
+        validUpto: updatedEmployee.shiftValidUpto,
+        upcomingShifts: updatedEmployee.upcomingShifts
+      });
+    }
+
+    // For today or immediate changes
     employee.shift = shift;
     employee.shiftEffectiveFrom = parsedEffectiveFrom;
     employee.shiftValidUpto = parsedValidUpto;
 
     const updatedEmployee = await employee.save();
 
-    // Audit logging
+    try {
+  await Notification.create({
+    userId: employee.employeeId, // 👈 Use employeeId as userId (string)
+    message: `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`,
+    read: false,
+    alertType: null
+  });
+} catch (notifyErr) {
+  console.warn('Failed to create shift update notification:', notifyErr.message);
+}
+
     try {
       await Audit.create({
         action: 'update_shift',
@@ -810,7 +912,6 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
       console.warn('Audit logging failed:', auditErr.message);
     }
 
-    // Return updated shift info
     res.json({
       shift: updatedEmployee.shift,
       effectiveFrom: updatedEmployee.shiftEffectiveFrom,
@@ -821,6 +922,7 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
 // Updated GET route to fetch shift information
 router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
   try {

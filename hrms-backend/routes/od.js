@@ -274,6 +274,42 @@ router.post('/', auth, async (req, res) => {
     if (new Date(dateIn) < outDate) {
       return res.status(400).json({ message: 'Date In cannot be before Date Out' });
     }
+    if (odType === 'single' && timeIn && timeOut) {
+      const [outH, outM] = timeOut.split(':').map(Number);
+      const [inH, inM] = timeIn.split(':').map(Number);
+      const outMinutes = outH * 60 + outM;
+      const inMinutes = inH * 60 + inM;
+      if (inMinutes <= outMinutes) {
+        return res.status(400).json({ message: 'Time In must be greater than Time Out for single day OD' });
+      }
+    }
+    if (odType === 'hour' && estimatedTime) {
+      const hours = parseInt(estimatedTime);
+      if (isNaN(hours) || hours < 1 || hours > 7) {
+        return res.status(400).json({ message: 'Estimated hours must be a whole number between 1 and 7' });
+      }
+    }
+
+    // ... (existing validations)
+const todayStr = today.toISOString().split('T')[0];
+if (outDate < today) {
+  return res.status(400).json({ message: 'Date Out cannot be in the past' });
+}
+if (new Date(dateIn) < outDate) {
+  return res.status(400).json({ message: 'Date In cannot be before Date Out' });
+}
+if (dateOut === todayStr && timeOut) {  // Fix: Check for today
+  const [outH, outM] = timeOut.split(':').map(Number);
+  const now = new Date();
+  const currentTimeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+  const [currH, currM] = currentTimeStr.split(':').map(Number);
+  const outMinutes = outH * 60 + outM;
+  const currMinutes = currH * 60 + currM;
+  if (outMinutes < currMinutes) {
+    return res.status(400).json({ message: 'Time Out cannot be in the past if Date Out is today' });
+  }
+}
+// ... (rest unchanged)
 
     // Determine if gatepass flow is required
     let useGatepassFlow = false;
@@ -305,7 +341,8 @@ router.post('/', auth, async (req, res) => {
     const status = new Map();
     finalApprovalChain.forEach((chain, index) => {
       const level = `level${index + 1}`;
-      status.set(level, { status: 'Pending', approverId: chain.approver });
+      const levelStatus = index === 0 ? 'Pending' : 'N/A';  // Fix: Only first level Pending, others N/A
+      status.set(level, { status: levelStatus, approverId: chain.approver });
     });
 
     // Initialize statusHistory
@@ -340,17 +377,17 @@ router.post('/', auth, async (req, res) => {
 
     await od.save();
 
-    // Notify the first approver
+    // Notify the first approver (Level 1)
     if (finalApprovalChain.length > 0) {
       const firstApprover = await Employee.findById(finalApprovalChain[0].approver);
       if (firstApprover) {
         await Notification.create({
           userId: firstApprover.employeeId,
-          message: `OD request from ${user.name} awaiting your approval`
+          message: `OD request from ${user.name} awaiting your approval (Level 1)`
         });
         if (global._io) {
           global._io.to(firstApprover.employeeId).emit('notification', {
-            message: `OD request from ${user.name} awaiting your approval`
+            message: `OD request from ${user.name} awaiting your approval (Level 1)`
           });
         }
       }
@@ -362,7 +399,6 @@ router.post('/', auth, async (req, res) => {
     res.status(500).json({ message: "Server error", error: err.message });
   }
 });
-
 
 router.put('/:id/approve', auth, async (req, res) => {
   try {
@@ -485,7 +521,7 @@ router.put('/:id/approve', auth, async (req, res) => {
           // Notify next approver
           const nextApprover = await Employee.findById(nextInfo.approverId);
           if (nextApprover) {
-            const msg = `OD request for ${od.name} has been reverted to ${status} at ${level.toUpperCase()}, now awaiting your approval at ${nextLevel.toUpperCase()}.`;
+            const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your approval at ${nextLevel.toUpperCase()}.`;
             await Notification.create({
               userId: nextApprover.employeeId,
               message: msg,
@@ -507,7 +543,7 @@ router.put('/:id/approve', auth, async (req, res) => {
           // Notify the approver
           const nextApprover = await Employee.findById(nextInfo.approverId);
           if (nextApprover) {
-            const msg = `OD request for ${od.name} has been reverted to ${status} at ${level.toUpperCase()}, approval no longer needed at ${nextLevel.toUpperCase()}.`;
+            const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), approval no longer needed at ${nextLevel.toUpperCase()}.`;
             await Notification.create({
               userId: nextApprover.employeeId,
               message: msg,
@@ -557,9 +593,8 @@ router.put('/:id/approve', auth, async (req, res) => {
     // Notify employee
     const employee = await Employee.findById(od.employee);
     if (employee) {
-      const message = requestedStatus === "undo"
-        ? `Your OD request has been reverted to ${status.toLowerCase()} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`
-        : `Your OD request has been ${status.toLowerCase()} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`;
+      const actionText = requestedStatus === "undo" ? "reverted to" : "has been";
+      const message = `Your OD request ${actionText} ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
       await Notification.create({
         userId: employee.employeeId,
         message,
@@ -573,9 +608,18 @@ router.put('/:id/approve', auth, async (req, res) => {
     // Notify admin of status change (except for Admin's own actions)
     const admin = await Employee.findOne({ loginType: "Admin" });
     if (admin && user.loginType !== "Admin") {
-      const message = requestedStatus === "undo"
-        ? `OD request status for ${od.name} reverted to ${status} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`
-        : `OD request status for ${od.name} changed to ${status} at ${level.toUpperCase()}. Reason: ${reason || "No reason provided"}`;
+      let message;
+      if (requestedStatus === "undo") {
+        message = `OD request for ${od.name} has been reverted to ${status} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
+      } else if (status === "Approved" || status === "Allowed") {
+        // Check if there's a next level (for HR as potential next approver)
+        const hasNextLevel = currentIndex + 1 < levels.length && od.status.get(levels[currentIndex + 1]).status === "Pending";
+        message = hasNextLevel 
+          ? `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your approval.` 
+          : `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
+      } else {
+        message = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
+      }
       await Notification.create({
         userId: admin.employeeId,
         message,
