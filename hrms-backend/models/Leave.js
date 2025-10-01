@@ -43,12 +43,27 @@ const leaveSchema = new mongoose.Schema({
   compositeLeaveId: { type: String, default: null },
   approvalChain: [{
     approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
-    status: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A'], default: 'Pending' },
+    status: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A','Partially Approved','Acknowledged','Partial'], default: 'Pending' },
     remarks: { type: String, default: 'N/A' }
   }],
   remarks: { type: String, default: 'N/A' },
   approvedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'short', 'forenoon', 'afternoon'] } }],
-  rejectedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'short', 'forenoon', 'afternoon'] } }]
+  rejectedDates: [{ date: Date, duration: { type: String, enum: ['full', 'half', 'short', 'forenoon', 'afternoon'] } }],
+  // Add these fields to leaveSchema
+leaveBalanceBreakdown: {
+  clDays: { type: Number, default: 0 },
+  lwpDays: { type: Number, default: 0 },
+  totalDays: { type: Number, default: 0 }
+},
+statusHistory: [{
+  approverLevel: { type: Number },
+  approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee' },
+  action: { type: String, enum: ['Approved', 'Rejected', 'Partially Approved', 'Acknowledged', 'Partial'] },
+  approvedDates: [{ date: Date, duration: String, session: String }],
+  rejectedDates: [{ date: Date, duration: String, session: String }],
+  remarks: { type: String },
+  timestamp: { type: Date, default: Date.now }
+}]
 }, { timestamps: true });
 
 export default mongoose.model('Leave', leaveSchema);
