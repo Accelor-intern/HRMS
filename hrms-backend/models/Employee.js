@@ -116,6 +116,15 @@ const employeeSchema = new mongoose.Schema({
   },
   shiftEffectiveFrom: { type: Date, default: Date.now },
   shiftValidUpto: { type: Date },
+  upcomingShifts: [{
+  shift: { 
+    type: String, 
+    enum: ['General (09:00-17:30)', 'Shift A (06:00-14:30)', 'Shift B (14:00-22:30)', 'Shift C (22:00-06:30)', 'Regular', 'C Shift', 'A Shift', 'B Shift', 'General']
+  },
+  effectiveFrom: { type: Date, required: true },
+  validUpto: { type: Date },
+  createdAt: { type: Date, default: Date.now }
+}],
   attendanceHistory: [{
     date: { type: Date, required: true },
     status: { type: String, enum: ['Present', 'Absent', 'On Leave'], required: true },
@@ -377,6 +386,50 @@ employeeSchema.pre('save', async function(next) {
 
   next();
 });
+
+// Add this new middleware after existing pre-save middlewares
+employeeSchema.pre('save', async function(next) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  // Check if current shift has ended
+  if (this.shiftValidUpto && new Date(this.shiftValidUpto) < today) {
+    // Check if there's an upcoming shift to activate
+    if (this.upcomingShifts && this.upcomingShifts.length > 0) {
+      // Sort by effectiveFrom
+      this.upcomingShifts.sort((a, b) => new Date(a.effectiveFrom) - new Date(b.effectiveFrom));
+      
+      // Find the first shift that should be active now
+      const nextShift = this.upcomingShifts.find(s => {
+        const effectiveDate = new Date(s.effectiveFrom);
+        effectiveDate.setHours(0, 0, 0, 0);
+        return effectiveDate <= today;
+      });
+
+      if (nextShift) {
+        // Activate this shift
+        this.shift = nextShift.shift;
+        this.shiftEffectiveFrom = nextShift.effectiveFrom;
+        this.shiftValidUpto = nextShift.validUpto;
+        
+        // Remove from upcoming shifts
+        this.upcomingShifts = this.upcomingShifts.filter(s => s._id.toString() !== nextShift._id.toString());
+        
+        try {
+          await Audit.create({
+            action: 'auto_activate_shift',
+            user: 'system',
+            details: `Auto-activated upcoming shift ${nextShift.shift} for employee ${this.employeeId}`,
+          });
+        } catch (auditErr) {
+          console.warn('Audit logging failed:', auditErr.message);
+        }
+      }
+    }
+  }
+  next();
+});
+
 
 // Updated comparePassword method for plain text comparison
 employeeSchema.methods.comparePassword = async function(password) {
