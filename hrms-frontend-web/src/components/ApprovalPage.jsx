@@ -735,32 +735,49 @@ const handleApproveReject = async () => {
             </div>
           </div>
 
-          {/* Show available dates (from previous approver or original) */}
-          {(() => {
-            const availableDays = selectedLeave.approvedDates && selectedLeave.approvedDates.length > 0
-              ? selectedLeave.approvedDates.map(d => ({
-                  date: typeof d.date === 'string' ? d.date : new Date(d.date).toISOString().split('T')[0],
-                  duration: d.duration,
-                  session: d.session || ''
-                }))
-              : getLeaveDays(selectedLeave, false);
+   {/* Show available dates (from previous approver or original) */}
+{(() => {
+  const availableDays = selectedLeave.approvedDates && selectedLeave.approvedDates.length > 0
+    ? selectedLeave.approvedDates.map(d => ({
+        date: typeof d.date === 'string' ? d.date : new Date(d.date).toISOString().split('T')[0],
+        duration: d.duration,
+        session: d.session || ''
+      }))
+    : getLeaveDays(selectedLeave, false);
 
-            return availableDays.length > 0 && (
-              <div className="bg-blue-50 p-3 rounded-lg">
-                <p className="text-xs font-medium text-blue-800 mb-1">
-                  Available Dates ({availableDays.length} date{availableDays.length !== 1 ? 's' : ''}):
-                </p>
-                <ul className="text-xs text-blue-700 space-y-1">
-                  {availableDays.map((day, idx) => (
-                    <li key={idx}>
-                      {formatDate(day.date)} - {day.duration}
-                      {day.session ? ` (${day.session})` : ''}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            );
-          })()}
+  return availableDays.length > 0 && (
+    <div className="bg-blue-50 p-3 rounded-lg">
+      <p className="text-xs font-medium text-blue-800 mb-2">
+        Available Dates ({availableDays.length} date{availableDays.length !== 1 ? 's' : ''}):
+      </p>
+      <ul className="text-xs text-blue-700 space-y-1.5">
+        {availableDays.map((day, idx) => {
+          const isFirstDay = idx === 0;
+          const isLastDay = idx === availableDays.length - 1;
+          const hasMultipleDays = availableDays.length > 1;
+          
+          return (
+            <li key={idx} className="flex items-start gap-1">
+              <span className="font-medium">{formatDate(day.date)}:</span>
+              <span>
+                {day.duration === 'full' ? 'Full Day' : 
+                 day.duration === 'half' ? 'Half Day' : 
+                 'Short Leave'}
+                {day.session && (
+                  <span className="ml-1 text-blue-800 font-medium">
+                    ({day.session}
+                    {hasMultipleDays && isFirstDay ? ' - First Day' : ''}
+                    {hasMultipleDays && isLastDay && !isFirstDay ? ' - Last Day' : ''})
+                  </span>
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+})()}
 
           {/* Show previously rejected dates if any */}
           {selectedLeave.rejectedDates && selectedLeave.rejectedDates.length > 0 && (

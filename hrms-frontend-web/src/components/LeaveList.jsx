@@ -36,6 +36,9 @@ const LeaveList = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const { toast } = useToast();
   const [loading, setLoading] = useState(true);
+  // Add these states at the top with other useState declarations
+const [cancellationReason, setCancellationReason] = useState('');
+const [uniqueLeaveTypes, setUniqueLeaveTypes] = useState([]);
 
   useEffect(() => {
     const fetchLeaves = async () => {
@@ -89,21 +92,90 @@ const LeaveList = () => {
     fetchLeaves();
   }, [toast]);
 
-  const getLeaveStatus = (approvalChain) => {
-    if (approvalChain.some(item => item.status === 'Rejected')) {
-      return { status: 'Rejected', variant: 'destructive' };
-    }
-    const allApproved = approvalChain.every(item => item.status === 'Approved');
-    if (allApproved) {
-      return { status: 'Approved', variant: 'secondary' };
-    }
-    return { status: 'Pending', variant: 'outline' };
-  };
+  // Add this useEffect after fetchLeaves useEffect
+useEffect(() => {
+  if (leaves && leaves.length > 0) {
+    const types = [...new Set(leaves.map(leave => leave.leaveType))];
+    setUniqueLeaveTypes(types);
+  }
+}, [leaves]);
 
-  const canCancelLeave = (approvalChain) => {
-    return !approvalChain.some(item => item.status === 'Approved');
+ const getStatusBadge = (status) => {
+  const statusConfig = {
+    'Approved': { color: 'bg-green-100 text-green-800 border-green-300', icon: '✓' },
+    'Rejected': { color: 'bg-red-100 text-red-800 border-red-300', icon: '✗' },
+    'Partially Approved': { color: 'bg-yellow-100 text-yellow-800 border-yellow-300', icon: '◐' },
+    'Partial': { color: 'bg-orange-100 text-orange-800 border-orange-300', icon: '◑' },
+    'Pending': { color: 'bg-blue-100 text-blue-800 border-blue-300', icon: '⧗' },
+    'Acknowledged': { color: 'bg-purple-100 text-purple-800 border-purple-300', icon: '✓' },
+    'Cancelled': { color: 'bg-gray-100 text-gray-600 border-gray-300', icon: '🗑️' }, // ← ADD THIS
+    'N/A': { color: 'bg-gray-100 text-gray-600 border-gray-300', icon: '—' }
   };
-  console.log('Date String:');
+  
+  const config = statusConfig[status] || statusConfig['Pending'];
+  return (
+    <span className={`inline-flex items-center gap-1 px-2 py-1 rounded border ${config.color} text-xs font-medium`}>
+      <span>{config.icon}</span>
+      {status}
+    </span>
+  );
+};
+
+const formatDuration = (duration) => {
+  if (duration === 'full') return '1.0 day';
+  if (duration === 'half') return '0.5 day';
+  if (duration === 'short') return '0.25 day';
+  return duration;
+};
+
+const getLeaveStatus = (leave) => {
+  // Highest Priority: If leave is explicitly Cancelled
+  if (leave.status === 'Cancelled') {
+    return { status: 'Cancelled', variant: 'secondary' };
+  }
+
+  const approvalChain = Array.isArray(leave?.approvalChain) ? leave.approvalChain : [];
+
+  // If no approval chain, fallback to leave.status (but shouldn't be Cancelled here)
+  if (approvalChain.length === 0) {
+    return { status: leave.status || 'Pending', variant: 'outline' };
+  }
+
+  // Check for Rejected first
+  if (approvalChain.some(item => item.status === 'Rejected')) {
+    return { status: 'Rejected', variant: 'destructive' };
+  }
+
+  // Check for Pending
+  if (approvalChain.some(item => item.status === 'Pending')) {
+    return { status: 'Pending', variant: 'outline' };
+  }
+
+  // Check if all are approved/acknowledged/partial
+  const allApprovedOrEquivalent = approvalChain.every(item =>
+    ['Approved', 'Partial', 'Partially Approved', 'Acknowledged'].includes(item.status)
+  );
+
+  if (allApprovedOrEquivalent) {
+    return { status: 'Approved', variant: 'secondary' };
+  }
+
+  // Fallback
+  return { status: 'Pending', variant: 'outline' };
+};
+
+
+// REPLACE canCancelLeave function
+const canCancelLeave = (leave) => {
+  // Cannot cancel if already cancelled
+  if (leave.status === 'Cancelled') return false;
+  
+  // Cannot cancel if fully rejected
+  const isFullyRejected = leave.approvalChain.every(chain => 
+    chain.status === "Rejected" || chain.status === "N/A"
+  );
+  return !isFullyRejected;
+};
 
 const formatDate = (dateString) => {
   if (!dateString) return "N/A";
@@ -119,53 +191,85 @@ const formatDate = (dateString) => {
 
 
 const calculateDuration = (leave) => {
+  // Half & Short still handled
   if (leave.genre === 'half') return 0.5;
   if (leave.genre === 'short') return 0.25;
 
-  if (leave.genre === 'full' && leave.fullDay?.from) {
+  // Generic case: if fullDay exists, calculate duration
+  if (leave.fullDay?.from) {
     const from = new Date(leave.fullDay.from);
-    const to = leave.fullDay.to ? new Date(leave.fullDay.to) : from; // default to same day if 'to' missing
+    const to = leave.fullDay?.to ? new Date(leave.fullDay.to) : from;
 
     if (isNaN(from.getTime()) || isNaN(to.getTime())) return 0;
 
-    const diffTime = Math.abs(to.getTime() - from.getTime());
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1; // ensures same-day = 1
+    const diffTime = to.getTime() - from.getTime();
+    return Math.floor(diffTime / (1000 * 60 * 60 * 24)) + 1;
   }
 
   return 0;
 };
+
 
   const handleCancelLeave = (leave) => {
     setSelectedLeave(leave);
     setShowCancelDialog(true);
   };
 
-  const confirmCancelLeave = async () => {
-    if (selectedLeave) {
-      try {
-        const response = await axios.delete(`http://localhost:5000/api/leaves/${selectedLeave._id}`, {
-          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
-        });
-        console.log('Cancel Response:', response.data);
-        setLeaves(prev => prev.filter(leave => leave._id !== selectedLeave._id));
-        setFilteredLeaves(prev => prev.filter(leave => leave._id !== selectedLeave._id));
+const confirmCancelLeave = async () => {
+  if (!cancellationReason || cancellationReason.trim() === '') {
+    toast({
+      title: "Error",
+      description: "Please provide a reason for cancellation",
+      variant: "destructive"
+    });
+    return;
+  }
+
+  if (selectedLeave) {
+    try {
+      const response = await axios.delete(
+        `http://localhost:5000/api/leaves/${selectedLeave._id}`, 
+        {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
+          data: { cancellationReason }
+        }
+      );
+      
+      if (response.data.restoredBalance) {
+        const { clDays, lwpDays } = response.data.restoredBalance;
+        let balanceMsg = "Leave cancelled. ";
+        if (clDays > 0) balanceMsg += `${clDays.toFixed(2)} CL restored. `;
+        if (lwpDays > 0) balanceMsg += `${lwpDays.toFixed(2)} LWP deducted.`;
+        
         toast({
-          title: "Leave Cancelled",
-          description: "Your leave request has been cancelled successfully."
-        });
-      } catch (error) {
-        console.error('Cancel Error:', error.response ? error.response.data : error.message);
-        toast({
-          title: "Error",
-          description: `Failed to cancel leave request: ${error.response?.statusText || error.message}`,
-          variant: "destructive"
+          title: "Leave Cancelled Successfully",
+          description: balanceMsg
         });
       }
+      
+      // CRITICAL FIX: Refetch data from backend instead of manual state update
+      const token = localStorage.getItem('token');
+      const fetchResponse = await axios.get('http://localhost:5000/api/leaves', {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      
+      if (fetchResponse.data && Array.isArray(fetchResponse.data.leaves)) {
+        setLeaves(fetchResponse.data.leaves);
+        setFilteredLeaves(fetchResponse.data.leaves);
+      }
+      
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error.response?.data?.message || "Failed to cancel leave",
+        variant: "destructive"
+      });
     }
-    setShowCancelDialog(false);
-    setSelectedLeave(null);
-  };
-
+  }
+  setShowCancelDialog(false);
+  setSelectedLeave(null);
+  setCancellationReason('');
+};
   const getChargeGivenToName = (chargeGivenTo) => {
   return chargeGivenTo?.name || 'Not Assigned';
 };
@@ -197,7 +301,7 @@ useEffect(() => {
 
   if (filters.status !== 'all') {
     filtered = filtered.filter(leave => {
-      const { status } = getLeaveStatus(leave.approvalChain);
+      const { status } = getLeaveStatus(leave);
       return status.toLowerCase() === filters.status.toLowerCase();
     });
   }
@@ -208,6 +312,28 @@ useEffect(() => {
   if (loading) {
     return <div className="container mx-auto px-4 py-8">Loading...</div>;
   }
+
+  const getLeaveBreakdown = (leave) => {
+  const breakdown = leave.leaveBalanceBreakdown;
+  if (!breakdown || (!breakdown.clDays && !breakdown.lwpDays)) {
+    return null;
+  }
+  
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      {breakdown.clDays > 0 && (
+        <span className="px-2 py-1 bg-green-50 text-green-700 rounded border border-green-200">
+          CL: {breakdown.clDays.toFixed(2)} days
+        </span>
+      )}
+      {breakdown.lwpDays > 0 && (
+        <span className="px-2 py-1 bg-orange-50 text-orange-700 rounded border border-orange-200">
+          LWP: {breakdown.lwpDays.toFixed(2)} days
+        </span>
+      )}
+    </div>
+  );
+};
 
   return (
     <main className="min-h-screen bg-gray-100">
@@ -235,22 +361,25 @@ useEffect(() => {
                 />
               </div>
               
-              <div>
-                <label className="text-sm font-medium mb-2 block">Leave Type</label>
-                <Select value={filters.leaveType} onValueChange={(value) => 
-                  setFilters(prev => ({ ...prev, leaveType: value }))
-                }>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All Types" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Types</SelectItem>
-                    <SelectItem value="Casual or LWP">Casual Leave</SelectItem>
-                    <SelectItem value="Sick Leave">Sick Leave</SelectItem>
-                    <SelectItem value="Annual Leave">Annual Leave</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+          {/* REPLACE the Leave Type filter Select */}
+<div>
+  <label className="text-sm font-medium mb-2 block">Leave Type</label>
+  <Select value={filters.leaveType} onValueChange={(value) => 
+    setFilters(prev => ({ ...prev, leaveType: value }))
+  }>
+    <SelectTrigger>
+      <SelectValue placeholder="All Types" />
+    </SelectTrigger>
+    <SelectContent>
+      <SelectItem value="all">All Types</SelectItem>
+      {uniqueLeaveTypes.map(type => (
+        <SelectItem key={type} value={type}>
+          {type === 'Emergency' ? 'Unplanned Leave' : type}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+</div>
 
               <div>
                 <label className="text-sm font-medium mb-2 block">Status</label>
@@ -284,13 +413,13 @@ useEffect(() => {
           </CardContent>
         </Card>
 
-    <div className="space-y-4 max-h-[calc(100vh-200px)] overflow-y-auto">
+    <div className="space-y-4">
           <AnimatePresence>
             {filteredLeaves && Array.isArray(filteredLeaves) ? (
               filteredLeaves.map((leave, index) => {
-                const { status } = getLeaveStatus(leave.approvalChain);
+                const { status } = getLeaveStatus(leave);
                 const duration = calculateDuration(leave);
-                const canCancel = canCancelLeave(leave.approvalChain);
+          const canCancel = canCancelLeave(leave);
 
                 return (
                   <motion.div
@@ -306,12 +435,20 @@ useEffect(() => {
                           <div className="flex-1 space-y-3">
                             <div className="flex items-start justify-between">
                               <div>
-                                <h3 className="font-semibold text-lg text-gray-900">{leave.leaveType}</h3>
+                             {/* In the card where leaveType is displayed, REPLACE: */}
+<h3 className="font-semibold text-lg text-gray-900">
+  {leave.leaveType === 'Emergency' ? 'Unplanned Leave' : leave.leaveType}
+</h3>
                                 <p className="text-sm text-gray-600">Applied on {formatDate(leave.createdAt)}</p>
                               </div>
-                              <span className={`inline-block px-2 py-1 rounded ${status === 'Approved' ? 'bg-green-100 text-green-800' : status === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'}`}>
-                                {status}
-                              </span>
+                          <span className={`inline-block px-2 py-1 rounded ${
+  status === 'Approved' ? 'bg-green-100 text-green-800' : 
+  status === 'Rejected' ? 'bg-red-100 text-red-800' : 
+  status === 'Leave Cancelled' ? 'bg-gray-100 text-gray-800' :
+  'bg-yellow-100 text-yellow-800'
+}`}>
+  {status}
+</span>
                             </div>
 
                             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -329,15 +466,15 @@ useEffect(() => {
 
   </div>
 
-                         <div className="flex items-center gap-2">
-    <Clock className="w-4 h-4 text-blue-600" />
-    <div>
-      <p className="text-sm font-medium">Days</p>
-      <p className="text-sm text-gray-600">
-        {calculateDuration(leave)} day{calculateDuration(leave) !== 1 ? 's' : ''}
-      </p>
-    </div>
+                       <div className="flex items-center gap-2">
+  <Clock className="w-4 h-4 text-blue-600" />
+  <div>
+    <p className="text-sm font-medium">Days</p>
+    <p className="text-sm text-gray-600">
+      {leave.leaveBalanceBreakdown?.totalDays?.toFixed(2) || '0.00'} day{leave.leaveBalanceBreakdown?.totalDays !== 1 ? 's' : ''}
+    </p>
   </div>
+</div>
 <div className="flex items-center gap-2">
     <Clock className="w-4 h-4 text-blue-600" />
     <div>
@@ -375,46 +512,65 @@ useEffect(() => {
                           </div>
 
                           <div className="flex flex-col gap-2">
-                            <Button
+                            {/* <Button
                               variant="outline"
                               size="sm"
                               onClick={() => setSelectedLeave(leave)}
                             >
                               View Details
-                            </Button>
-                            {canCancel && (
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={() => handleCancelLeave(leave)}
-                              >
-                                Cancel Leave
-                              </Button>
-                            )}
+                            </Button> */}
+                           <Button
+    variant="destructive"
+    size="sm"
+    onClick={() => handleCancelLeave(leave)}
+    disabled={!canCancelLeave(leave)}
+  >
+    {canCancelLeave(leave) ? 'Cancel Leave' : 'Cannot Cancel'}
+  </Button>
+                        
                           </div>
                         </div>
-
-                        <div className="mt-6 pt-4 border-t border-gray-200">
-                          <h4 className="text-sm font-medium mb-3 text-gray-900">Approval Progress</h4>
-                          <div className="flex flex-wrap gap-2">
-                            {leave.approvalChain.map((approval, index) => (
-                              <div
-                                key={index}
-                                className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
-                                  approval.status === 'Approved' && "bg-green-50 text-green-700",
-                                  approval.status === 'Rejected' && "bg-red-50 text-red-700",
-                                  approval.status === 'Pending' && "bg-yellow-50 text-yellow-700"
-                                }`}
-                              >
-                                {getApprovalStepIcon(approval.status)}
-                                <span className="font-medium">
-                                  {approval.approver?.name || `Approver ${index + 1}`}
-                                </span>
-                                <span className="text-xs">({approval.status})</span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
+{/* === REPLACED: One-Liner Status + Animated "View Details" CTA === */}
+<div className="mt-6 pt-4 border-t border-gray-200">
+  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3 bg-gradient-to-r from-gray-50 to-blue-50 rounded-lg">
+   {/* REPLACE the status crux in the animated section */}
+<p className="text-sm font-bold text-gray-800">
+  {(() => {
+    if (leave.status === 'Cancelled') return "🚫 Leave Cancelled";
+    const { status } = getLeaveStatus(leave); // ← PASS FULL LEAVE OBJECT
+    if (status === 'Approved') return "✅ Leave Fully Approved";
+    if (status === 'Rejected') return "❌ Leave Rejected";
+    if (status === 'Partially Approved') return "🔶 Leave Partially Approved";
+    if (status === 'Pending') return "⏳ Leave Pending Approval";
+    return "— Status Unknown —";
+  })()}
+</p>
+    {/* ANIMATED VIEW DETAILS BUTTON - RED, MOVING LEFT-RIGHT TO SEEK ATTENTION */}
+    <motion.div
+      className="relative overflow-hidden"
+      animate={{ backgroundPositionX: ["0%", "100%"] }}
+      transition={{
+        duration: 1.5,
+        repeat: Infinity,
+        ease: "linear",
+        repeatType: "mirror"
+      }}
+      style={{
+        background: "linear-gradient(90deg, transparent 0%, #ef4444 50%, transparent 100%)",
+        backgroundSize: "200% 100%"
+      }}
+    >
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => setSelectedLeave(leave)}
+        className="font-bold relative z-10 text-red-600 border-red-400 hover:bg-red-50 hover:text-red-700 transition-all"
+      >
+        → View Details
+      </Button>
+    </motion.div>
+  </div>
+</div>
                       </CardContent>
                     </Card>
                   </motion.div>
@@ -442,117 +598,365 @@ useEffect(() => {
         </div>
       </div>
 
-      {selectedLeave && (
-        <Dialog open={!!selectedLeave} onOpenChange={() => setSelectedLeave(null)}>
-          <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" aria-describedby="leave-details-description">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <FileText className="w-5 h-5 text-blue-600" />
-                Leave Application Details
-              </DialogTitle>
-              <DialogDescription id="leave-details-description">
-                Complete information about your leave request
-              </DialogDescription>
-            </DialogHeader>
+   {selectedLeave && (
+  <Dialog open={!!selectedLeave} onOpenChange={() => setSelectedLeave(null)}>
+    <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto" aria-describedby="leave-details-description">
+      <DialogHeader>
+        <DialogTitle className="flex items-center gap-2">
+          <FileText className="w-5 h-5 text-blue-600" />
+          Leave Application Details
+        </DialogTitle>
+        <DialogDescription id="leave-details-description">
+          Complete information about your leave request including approval timeline
+        </DialogDescription>
+      </DialogHeader>
 
-            <div className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Employee ID</label>
-                  <p className="text-sm text-gray-600">{selectedLeave.employeeId}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Name</label>
-                  <p className="text-sm text-gray-600">{selectedLeave.name}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Designation</label>
-                  <p className="text-sm text-gray-600">{selectedLeave.designation}</p>
-                </div>
-                <div className="space-y-2">
-                  <label className="text-sm font-medium">Leave Type</label>
-                  <p className="text-sm text-gray-600">{selectedLeave.leaveType}</p>
-                </div>
-              </div>
+      <div className="space-y-6">
+        {/* Basic Information */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg">
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600">Employee ID</label>
+            <p className="text-sm text-gray-900">{selectedLeave.employeeId}</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600">Name</label>
+            <p className="text-sm text-gray-900">{selectedLeave.name}</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600">Designation</label>
+            <p className="text-sm text-gray-900">{selectedLeave.designation}</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600">Leave Type</label>
+            <p className="text-sm text-gray-900">{selectedLeave.leaveType}</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600">Duration</label>
+            <p className="text-sm text-gray-900">
+              {selectedLeave.fullDay?.from &&
+                (selectedLeave.fullDay?.to && selectedLeave.fullDay.from !== selectedLeave.fullDay.to
+                  ? `${formatDate(selectedLeave.fullDay.from)} - ${formatDate(selectedLeave.fullDay.to)}`
+                  : formatDate(selectedLeave.fullDay.from))}
+            </p>
+          </div>
+        <div className="space-y-2">
+  <label className="text-sm font-medium text-gray-600">Total Days</label>
+  <p className="text-sm text-gray-900">
+    {selectedLeave.leaveBalanceBreakdown?.totalDays?.toFixed(2) || '0.00'} day{selectedLeave.leaveBalanceBreakdown?.totalDays !== 1 ? 's' : ''}
+  </p>
+</div>
+        </div>
 
-              <div>
-                <h4 className="text-sm font-medium mb-3">Approval Chain Details</h4>
-                <div className="space-y-3">
-                  {selectedLeave.approvalChain.map((approval, index) => (
-                    <div key={index} className="flex items-center justify-between p-3 rounded-lg bg-gray-50">
-                      <div className="flex items-center gap-3">
-                        {getApprovalStepIcon(approval.status)}
-                        <div>
-                          <p className="font-medium">
-                            {approval.approver?.name || `Approver ${index + 1}`}
-                          </p>
-                          <p className="text-sm text-gray-600">
-                            Level {index + 1}
-                          </p>
-                        </div>
-                      </div>
-                      <span className={`px-2 py-1 rounded ${
-                        approval.status === 'Approved' ? 'bg-green-100 text-green-800' :
-                        approval.status === 'Rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800'
-                      }`}>
-                        {approval.status}
+       {/* ADD this section in the Dialog after the basic information grid */}
+{selectedLeave.status === 'Cancelled' && selectedLeave.cancellationReason && (
+  <div className="bg-red-50 p-4 rounded-lg border border-red-200">
+    <h4 className="text-sm font-semibold text-red-900 mb-2 flex items-center gap-2">
+      <XCircle className="w-4 h-4" />
+      Cancellation Details
+    </h4>
+    <div className="space-y-2">
+      <div>
+        <label className="text-xs text-red-700 font-medium">Reason:</label>
+        <p className="text-sm text-red-900">{selectedLeave.cancellationReason}</p>
+      </div>
+      {selectedLeave.cancelledAt && (
+        <div>
+          <label className="text-xs text-red-700 font-medium">Cancelled On:</label>
+          <p className="text-sm text-red-900">{formatDate(selectedLeave.cancelledAt)}</p>
+        </div>
+      )}
+    </div>
+  </div>
+)}
+
+
+        {/* Leave Balance Breakdown */}
+        {getLeaveBreakdown(selectedLeave) && (
+          <div className="bg-amber-50 p-4 rounded-lg border border-amber-200">
+            <h4 className="text-sm font-semibold text-amber-900 mb-3 flex items-center gap-2">
+              <Clock className="w-4 h-4" />
+              Leave Balance Impact
+            </h4>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              {selectedLeave.leaveBalanceBreakdown?.clDays > 0 && (
+                <div className="bg-white p-3 rounded border border-amber-200">
+                  <p className="text-xs text-gray-600 mb-1">Casual Leave (CL)</p>
+                  <p className="text-lg font-bold text-green-700">
+                    {selectedLeave.leaveBalanceBreakdown.clDays.toFixed(2)} days
+                  </p>
+                </div>
+              )}
+              {selectedLeave.leaveBalanceBreakdown?.lwpDays > 0 && (
+                <div className="bg-white p-3 rounded border border-amber-200">
+                  <p className="text-xs text-gray-600 mb-1">Leave Without Pay (LWP)</p>
+                  <p className="text-lg font-bold text-orange-700">
+                    {selectedLeave.leaveBalanceBreakdown.lwpDays.toFixed(2)} days
+                  </p>
+                </div>
+              )}
+           {/* <div className="bg-white p-3 rounded border border-amber-200">
+  <p className="text-xs text-gray-600 mb-1">Total Deducted</p>
+  <p className="text-lg font-bold text-blue-700">
+    {selectedLeave.leaveBalanceBreakdown?.totalDays?.toFixed(2) || '0.00'} days
+  </p>
+</div> */}
+            </div>
+          </div>
+        )}
+
+        {/* Reason
+        <div className="bg-gray-50 p-4 rounded-lg">
+          <label className="text-sm font-medium text-gray-600 block mb-2">Reason</label>
+          <p className="text-sm text-gray-900">{selectedLeave.reason}</p>
+        </div> */}
+
+
+        {/* Approval Timeline with Status History */}
+        <div className="space-y-4">
+          <h4 className="text-sm font-semibold text-gray-900 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-blue-600" />
+            Approval Timeline & History
+          </h4>
+
+      {/* Show COMPLETE approval chain with status history merged */}
+<div className="space-y-3">
+  {selectedLeave.approvalChain.map((chainItem, chainIdx) => {
+    // Find matching status history for this approver
+    const historyEntry = selectedLeave.statusHistory?.find(
+      h => h.approverLevel === chainIdx + 1
+    );
+    
+    const approverName = chainItem.approver?.name || `Approver ${chainIdx + 1}`;
+    const currentStatus = chainItem.status;
+    
+    return (
+      <div 
+        key={chainIdx} 
+        className={`bg-white border-l-4 p-4 rounded-r-lg shadow-sm ${
+          currentStatus === 'Approved' || currentStatus === 'Partial' || currentStatus === 'Acknowledged'
+            ? 'border-green-500' 
+            : currentStatus === 'Rejected' 
+            ? 'border-red-500' 
+            : 'border-yellow-500'
+        }`}
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3">
+            <div className={`flex items-center justify-center w-8 h-8 rounded-full font-bold text-sm ${
+              currentStatus === 'Approved' || currentStatus === 'Partial' || currentStatus === 'Acknowledged'
+                ? 'bg-green-100 text-green-700' 
+                : currentStatus === 'Rejected'
+                ? 'bg-red-100 text-red-700'
+                : 'bg-yellow-100 text-yellow-700'
+            }`}>
+              L{chainIdx + 1}
+            </div>
+            <div>
+              <p className="font-semibold text-gray-900">{approverName}</p>
+              <p className="text-xs text-gray-500">Level {chainIdx + 1} Approver</p>
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-1">
+            {getStatusBadge(currentStatus)}
+            {historyEntry?.timestamp && (
+              <span className="text-xs text-gray-500">
+                {new Date(historyEntry.timestamp).toLocaleString('en-GB', {
+                  day: '2-digit',
+                  month: 'short',
+                  year: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {/* Show details only if action was taken (status history exists) */}
+        {historyEntry ? (
+          <>
+            {/* Approved Dates */}
+            {historyEntry.approvedDates && historyEntry.approvedDates.length > 0 && (
+              <div className="mb-3 bg-green-50 p-3 rounded-lg border border-green-200">
+                <div className="flex items-center gap-2 mb-2">
+                  <CheckCircle2 className="w-4 h-4 text-green-600" />
+                  <span className="text-xs font-semibold text-green-800">
+                    Approved Dates ({historyEntry.approvedDates.length})
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {historyEntry.approvedDates.map((d, didx) => (
+                    <div key={didx} className="flex items-center justify-between text-xs">
+                      <span className="text-green-700">{formatDate(d.date)}</span>
+                      <span className="bg-green-100 px-2 py-0.5 rounded text-green-800">
+                        {formatDuration(d.duration)}
+                        {d.session && ` (${d.session})`}
                       </span>
                     </div>
                   ))}
                 </div>
+                <div className="mt-2 pt-2 border-t border-green-300">
+                  <span className="text-xs font-medium text-green-800">
+                    Total: {historyEntry.approvedDates.reduce((sum, d) => 
+                      sum + (d.duration === 'full' ? 1 : d.duration === 'half' ? 0.5 : 0.25), 0
+                    ).toFixed(2)} days
+                  </span>
+                </div>
               </div>
-            </div>
+            )}
 
-            <DialogFooter>
-              <Button variant="outline" onClick={() => setSelectedLeave(null)}>
-                Close
-              </Button>
-              {canCancelLeave(selectedLeave.approvalChain) && (
-                <Button variant="destructive" onClick={() => {
-                  setShowCancelDialog(true);
-                }}>
-                  Cancel Leave
-                </Button>
-              )}
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
-      )}
+            {/* Rejected Dates */}
+            {historyEntry.rejectedDates && historyEntry.rejectedDates.length > 0 && (
+              <div className="mb-3 bg-red-50 p-3 rounded-lg border border-red-200">
+                <div className="flex items-center gap-2 mb-2">
+                  <XCircle className="w-4 h-4 text-red-600" />
+                  <span className="text-xs font-semibold text-red-800">
+                    Rejected Dates ({historyEntry.rejectedDates.length})
+                  </span>
+                </div>
+                <div className="space-y-1">
+                  {historyEntry.rejectedDates.map((d, didx) => (
+                    <div key={didx} className="flex items-center justify-between text-xs">
+                      <span className="text-red-700">{formatDate(d.date)}</span>
+                      <span className="bg-red-100 px-2 py-0.5 rounded text-red-800">
+                        {formatDuration(d.duration)}
+                        {d.session && ` (${d.session})`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mt-2 pt-2 border-t border-red-300">
+                  <span className="text-xs font-medium text-red-800">
+                    Total: {historyEntry.rejectedDates.reduce((sum, d) => 
+                      sum + (d.duration === 'full' ? 1 : d.duration === 'half' ? 0.5 : 0.25), 0
+                    ).toFixed(2)} days
+                  </span>
+                </div>
+              </div>
+            )}
 
-      <Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
-        <DialogContent className="max-w-2xl" aria-describedby="cancel-leave-description">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <XCircle className="w-5 h-5 text-red-600" />
-              Cancel Leave Application
-            </DialogTitle>
-            <DialogDescription id="cancel-leave-description">
-              Are you sure you want to cancel this leave application? This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-
-          {selectedLeave && (
-            <div className="bg-gray-50 p-4 rounded-lg">
-              <p className="font-medium">{selectedLeave.leaveType}</p>
-              <p className="text-sm text-gray-600">
-                {selectedLeave.fullDay 
-                  ? `${formatDate(selectedLeave.fullDay.from)} - ${formatDate(selectedLeave.fullDay.to)}`
-                  : formatDate(selectedLeave.halfDay?.date)
-                }
+            {/* Remarks */}
+            {historyEntry.remarks && historyEntry.remarks !== 'N/A' && (
+              <div className="bg-gray-50 p-3 rounded-lg border border-gray-200">
+                <p className="text-xs font-medium text-gray-700 mb-1">Remarks:</p>
+                <p className="text-xs text-gray-600 italic">"{historyEntry.remarks}"</p>
+              </div>
+            )}
+          </>
+        ) : (
+          /* Pending - No action taken yet */
+          currentStatus === 'Pending' && (
+            <div className="bg-yellow-50 p-3 rounded-lg border border-yellow-200">
+              <p className="text-xs text-yellow-700">
+                ⏳ Awaiting approval from this level
               </p>
             </div>
-          )}
+          )
+        )}
+      </div>
+    );
+  })}
+</div>
+        </div>
 
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCancelDialog(false)}>
-              Keep Leave
-            </Button>
-            <Button variant="destructive" onClick={confirmCancelLeave}>
-              Cancel Leave
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        {/* Charge and Emergency Contact
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-gray-50 p-4 rounded-lg">
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600 flex items-center gap-1">
+              <User className="w-4 h-4" />
+              Charge Given To
+            </label>
+            <p className="text-sm text-gray-900">{getChargeGivenToName(selectedLeave.chargeGivenTo)}</p>
+          </div>
+          <div className="space-y-2">
+            <label className="text-sm font-medium text-gray-600 flex items-center gap-1">
+              <Phone className="w-4 h-4" />
+              Emergency Contact
+            </label>
+            <p className="text-sm text-gray-900">{selectedLeave.emergencyContact}</p>
+          </div>
+        </div> */}
+      </div>
+
+      <DialogFooter className="mt-6">
+        <Button variant="outline" onClick={() => setSelectedLeave(null)}>
+          Close
+        </Button>
+        {canCancelLeave(selectedLeave) && (
+          <Button variant="destructive" onClick={() => {
+            setShowCancelDialog(true);
+          }}>
+            Cancel Leave
+          </Button>
+        )}
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+)}
+     {/* REPLACE the cancel dialog section */}
+<Dialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>
+  <DialogContent className="max-w-2xl" aria-describedby="cancel-leave-description">
+    <DialogHeader>
+      <DialogTitle className="flex items-center gap-2">
+        <XCircle className="w-5 h-5 text-red-600" />
+        Cancel Leave Application
+      </DialogTitle>
+      <DialogDescription id="cancel-leave-description">
+        Please provide a reason for cancelling this leave. This action will restore your leave balance.
+      </DialogDescription>
+    </DialogHeader>
+
+    {selectedLeave && (
+      <div className="space-y-4">
+        <div className="bg-gray-50 p-4 rounded-lg">
+          <p className="font-medium">{selectedLeave.leaveType === 'Emergency' ? 'Unplanned Leave' : selectedLeave.leaveType}</p>
+          <p className="text-sm text-gray-600">
+            {selectedLeave.fullDay 
+              ? `${formatDate(selectedLeave.fullDay.from)}${selectedLeave.fullDay.to ? ` - ${formatDate(selectedLeave.fullDay.to)}` : ''}`
+              : formatDate(selectedLeave.halfDay?.date)
+            }
+          </p>
+        </div>
+
+        <div>
+          <label className="text-sm font-medium mb-2 block">
+            Cancellation Reason <span className="text-red-500">*</span>
+          </label>
+          <textarea
+            className="w-full min-h-[100px] px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+            placeholder="Please explain why you need to cancel this leave..."
+            value={cancellationReason}
+            onChange={(e) => setCancellationReason(e.target.value)}
+            maxLength={500}
+          />
+          <p className="text-xs text-gray-500 mt-1">
+            {cancellationReason.length}/500 characters
+          </p>
+        </div>
+      </div>
+    )}
+
+    <DialogFooter>
+      <Button 
+        variant="outline" 
+        onClick={() => {
+          setShowCancelDialog(false);
+          setCancellationReason('');
+        }}
+      >
+        Keep Leave
+      </Button>
+      <Button 
+        variant="destructive" 
+        onClick={confirmCancelLeave}
+        disabled={!cancellationReason || cancellationReason.trim() === ''}
+      >
+        Confirm Cancellation
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
     </main>
   );
 };

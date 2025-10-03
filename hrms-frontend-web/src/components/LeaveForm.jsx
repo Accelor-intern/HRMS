@@ -97,12 +97,28 @@ function LeaveForm() {
     return getTomorrow().toISOString().split("T")[0];
   };
 
-const getMaxToDate = (fromDate, leaveType) => {
+// Replace your existing getMaxToDate function with this:
+const getMaxToDate = (fromDate, leaveType, fromDuration, fromSession) => {
   if (!fromDate) return maxDateBase.toISOString().split("T")[0];
   const from = dayjs(fromDate);
-  if (leaveType === "Medical") return from.add(6, "day").toISOString().split("T")[0];
-  return from.add(3, "day").toISOString().split("T")[0]; // This gives 3 days total (from date + 2 more days)
+  
+  if (leaveType === "Medical") {
+    return from.add(6, "day").toISOString().split("T")[0];
+  }
+  
+  // For full day or morning/forenoon sessions, max is +2 days (3 total)
+  if (fromDuration === "full" || 
+      (fromDuration === "half" && fromSession === "forenoon") || 
+      (fromDuration === "short" && fromSession === "morning")) {
+    return from.add(3, "day").toISOString().split("T")[0]; // Max 3 days total
+  } 
+  // For afternoon/evening sessions, allow +3 days (4 total) but with restrictions
+  else {
+    return from.add(4, "day").toISOString().split("T")[0]; // Max 4 days total
+  }
 };
+
+
   // Check if a date falls within shift period
   const isDateInShiftPeriod = (dateStr) => {
     if (!employeeData?.shiftEffectiveFrom || !employeeData?.shiftValidUpto) return false;
@@ -416,10 +432,80 @@ const validateLeaveDates = (segments) => {
   const errors = [];
   let totalWorkingDays = calculateTotalWorkingDays(segments);
 
-  // Check total days limit
-  if (totalWorkingDays > 3) {
+  // Check if we have a valid 4-day scenario
+  let hasValidFourDayScenario = false;
+  
+  segments.forEach((segment, index) => {
+    if (segment.fullDay.to) {
+      const fromDate = dayjs(segment.fullDay.from);
+      const toDate = dayjs(segment.fullDay.to);
+      const daysDiff = toDate.diff(fromDate, 'day');
+      
+      // Check if this is a 4-day span (daysDiff === 3 means 4 calendar days)
+      if (daysDiff === 3) {
+        const fromDuration = segment.fullDay.fromDuration;
+        const fromSession = segment.fullDay.fromSession;
+        const toDuration = segment.fullDay.toDuration;
+        const toSession = segment.fullDay.toSession;
+        
+        // Valid 4-day scenario: First day ends in afternoon/evening AND Last day starts in forenoon/morning
+        const isValidFrom = (fromDuration === "half" && fromSession === "afternoon") || 
+                           (fromDuration === "short" && fromSession === "evening");
+        const isValidTo = (toDuration === "half" && toSession === "forenoon") || 
+                         (toDuration === "short" && toSession === "morning");
+        
+        if (isValidFrom && isValidTo) {
+          // Calculate working days for first 3 days
+          let first3DaysWorking = 0;
+          let current = fromDate.clone();
+          
+          // Day 1
+          if (!isHoliday(current.toDate())) {
+            first3DaysWorking += fromDuration === "full" ? 1 : 
+                               fromDuration === "half" ? 0.5 : 0.25;
+          }
+          current = current.add(1, "day");
+          
+          // Day 2
+          if (!isHoliday(current.toDate())) {
+            first3DaysWorking += 1; // Middle days are always full in multi-day leaves
+          }
+          current = current.add(1, "day");
+          
+          // Day 3
+          if (!isHoliday(current.toDate())) {
+            first3DaysWorking += 1; // Middle days are always full in multi-day leaves
+          }
+          
+          // Allow 4-day scenario even if first 3 days don't equal exactly 3 working days
+          // Just show a warning but don't block submission
+          hasValidFourDayScenario = true;
+          
+          // Optional: Show info about working days but don't treat as error
+          console.log(`4-day scenario detected: First 3 days = ${first3DaysWorking.toFixed(2)} working days`);
+        } else if (isValidFrom && !isValidTo) {
+          errors.push({
+            segmentIndex: index,
+            message: "On the 4th day, only half-forenoon or short-morning sessions are allowed."
+          });
+        } else if (!isValidFrom) {
+          errors.push({
+            segmentIndex: index,
+            message: "A 4th day is only allowed if the first day is half-afternoon or short-evening."
+          });
+        }
+      }
+    }
+  });
+
+  // Validate total working days
+  if (totalWorkingDays > 4) {
     errors.push({
-      message: "Total working days across all segments cannot exceed 3 days."
+      message: "Total working days cannot exceed 4."
+    });
+  } else if (totalWorkingDays > 3 && !hasValidFourDayScenario) {
+    errors.push({
+      message: "Total working days cannot exceed 3 unless: (1) First day is half-afternoon or short-evening, (2) 4th day is half-forenoon or short-morning only."
     });
   }
 
@@ -430,21 +516,21 @@ const validateLeaveDates = (segments) => {
     });
   }
 
- // In the validateLeaveDates function, update the existingLeaveDates computation (around line 460-470)
-const existingLeaveDates = new Set();
-existingLeaves.forEach((leave) => {
-  // Only consider non-rejected leaves
-  if (leave.status !== "Rejected") {
-    const leaveFrom = dayjs(leave.fullDay.from);
-    const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
-    let current = leaveFrom.clone();
-    while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
-      existingLeaveDates.add(current.format("YYYY-MM-DD"));
-      current = current.add(1, "day");
+  // Existing leave dates check
+  const existingLeaveDates = new Set();
+  existingLeaves.forEach((leave) => {
+    if (leave.status !== "Rejected" && leave.status !== "Cancelled") {
+      const leaveFrom = dayjs(leave.fullDay.from);
+      const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
+      let current = leaveFrom.clone();
+      while (current.isBefore(leaveTo) || current.isSame(leaveTo, "day")) {
+        existingLeaveDates.add(current.format("YYYY-MM-DD"));
+        current = current.add(1, "day");
+      }
     }
-  }
-});
+  });
 
+  // Segment-specific validations
   segments.forEach((segment, index) => {
     const fromDate = dayjs(segment.fullDay.from);
     const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
@@ -515,8 +601,6 @@ existingLeaves.forEach((leave) => {
     let totalDays = 0;
     
     while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
-     
-
       totalDays += 1;
       if (!isHoliday(current.toDate())) {
         if (current.isSame(fromDate, "day") && segment.fullDay.fromDuration !== "full") {
@@ -542,17 +626,62 @@ existingLeaves.forEach((leave) => {
         errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
       }
     } else if (segment.leaveType !== "Emergency" && !segment.isEmergency) {
-      // Enhanced 3-day policy validation
-      if (totalDays > 3) {
+      // Only enforce 3-day limit if not a valid 4-day scenario
+      const calendarDaysSpan = segment.fullDay.to ? 
+        Math.ceil((toDate.valueOf() - fromDate.valueOf()) / (24 * 60 * 60 * 1000)) + 1 : 1;
+      
+      // Check if this segment is part of a valid 4-day scenario
+      let isPartOfValidFourDay = false;
+      if (calendarDaysSpan === 4) {
+        const fromDuration = segment.fullDay.fromDuration;
+        const fromSession = segment.fullDay.fromSession;
+        const toDuration = segment.fullDay.toDuration;
+        const toSession = segment.fullDay.toSession;
+        
+        const isValidFrom = (fromDuration === "half" && fromSession === "afternoon") || 
+                           (fromDuration === "short" && fromSession === "evening");
+        const isValidTo = (toDuration === "half" && toSession === "forenoon") || 
+                         (toDuration === "short" && toSession === "morning");
+        
+        if (isValidFrom && isValidTo) {
+          // Calculate working days for first 3 days
+          let first3DaysWorking = 0;
+          let currentDate = fromDate.clone();
+          
+          // Day 1
+          if (!isHoliday(currentDate.toDate())) {
+            first3DaysWorking += fromDuration === "full" ? 1 : 
+                               fromDuration === "half" ? 0.5 : 0.25;
+          }
+          currentDate = currentDate.add(1, "day");
+          
+          // Day 2
+          if (!isHoliday(currentDate.toDate())) {
+            first3DaysWorking += 1;
+          }
+          currentDate = currentDate.add(1, "day");
+          
+          // Day 3
+          if (!isHoliday(currentDate.toDate())) {
+            first3DaysWorking += 1;
+          }
+          
+          // Allow 4-day scenario even if first 3 days don't equal exactly 3 working days
+          isPartOfValidFourDay = true;
+        }
+      }
+      
+      // Only throw error if it's more than 3 days AND not a valid 4-day scenario
+      if (calendarDaysSpan > 3 && !isPartOfValidFourDay) {
         errors.push({ 
           segmentIndex: index, 
           message: "Maximum 3 consecutive days allowed, including Sundays and yearly holidays." 
         });
       }
 
-      // Check forbidden consecutive patterns
-      if (totalDays === 3) {
-        const startDay = fromDate.day(); // 0=Sunday, 1=Monday, ..., 6=Saturday
+      // Check forbidden consecutive patterns (only if not a valid 4-day scenario)
+      if (calendarDaysSpan === 3 && !isPartOfValidFourDay) {
+        const startDay = fromDate.day();
         const endDay = toDate.day();
         
         // Check for Monday-Tuesday-Wednesday (1-2-3)
@@ -564,22 +693,22 @@ existingLeaves.forEach((leave) => {
         }
         
         // Check for forbidden October stretch
-  const forbiddenDates = [];
-  let current = fromDate.clone();
-  while (current.isBefore(toDate, "day") || current.isSame(toDate, "day")) {
-    const dateStr = current.format("YYYY-MM-DD");
-    if (FORBIDDEN_OCTOBER_DATES.includes(dateStr)) {
-      forbiddenDates.push(dateStr);
-    }
-    current = current.add(1, "day");
-  }
-  
-  if (forbiddenDates.length === 3) {
-    errors.push({
-      segmentIndex: index,
-      message: "Cannot take 22, 23, and 24 October in a stretch. These dates are restricted."
-    });
-  }
+        const forbiddenDates = [];
+        let current = fromDate.clone();
+        while (current.isBefore(toDate, "day") || current.isSame(toDate, "day")) {
+          const dateStr = current.format("YYYY-MM-DD");
+          if (FORBIDDEN_OCTOBER_DATES.includes(dateStr)) {
+            forbiddenDates.push(dateStr);
+          }
+          current = current.add(1, "day");
+        }
+        
+        if (forbiddenDates.length === 3) {
+          errors.push({
+            segmentIndex: index,
+            message: "Cannot take 22, 23, and 24 October in a stretch. These dates are restricted."
+          });
+        }
 
         // Check for Thursday-Friday-Saturday (4-5-6)
         if (startDay === 4 && endDay === 6) {
@@ -610,7 +739,7 @@ existingLeaves.forEach((leave) => {
   });
 
   return errors;
-};//here some function is incomplete a bit need to go for this
+};
 
   const handleGenreChange = (genre) => {
     // Check emergency leave eligibility
@@ -932,7 +1061,7 @@ const calculateLeaveBreakdown = (segments) => {
     return data;
   };
 
-  const tileDisabled = ({ date }) => {
+const tileDisabled = ({ date }) => {
   const dateStr = dayjs(date).format("YYYY-MM-DD");
   const todayStr = getToday().format('YYYY-MM-DD');
 
@@ -948,13 +1077,17 @@ const calculateLeaveBreakdown = (segments) => {
   
   return (
     existingLeaves.some((leave) => {
+      // Skip rejected and cancelled leaves
+      if (leave.status === "Rejected" || leave.status === "Cancelled") {
+        return false;
+      }
+      
       const leaveFrom = dayjs(leave.fullDay.from);
       const leaveTo = leave.fullDay.to ? dayjs(leave.fullDay.to) : leaveFrom;
       return (
-        (dayjs(dateStr).isSame(leaveFrom, "day") ||
-         dayjs(dateStr).isSame(leaveTo, "day") ||
-         (dayjs(dateStr).isAfter(leaveFrom) && dayjs(dateStr).isBefore(leaveTo))) &&
-        leave.status !== "Rejected"
+        dayjs(dateStr).isSame(leaveFrom, "day") ||
+        dayjs(dateStr).isSame(leaveTo, "day") ||
+        (dayjs(dateStr).isAfter(leaveFrom) && dayjs(dateStr).isBefore(leaveTo))
       );
     })
   );
@@ -1355,7 +1488,7 @@ const handleSubmit = async (e) => {
     </Select>
   </div>
 )}
-                     {/* Update To Date input */}
+ {/* Update To Date input - REPLACE EXISTING */}
 {(leaveGenre === "multiple" || leaveGenre === "medical") && !segment.isEmergency && (
   <div className="space-y-2">
     <Label className="text-sm font-medium">
@@ -1366,79 +1499,197 @@ const handleSubmit = async (e) => {
       value={segment.fullDay.to}
       onChange={(e) => handleSegmentChange(index, { target: { name: "fullDay.to", value: e.target.value } })}
       min={segment.fullDay.from ? dayjs(segment.fullDay.from).add(1, "day").format("YYYY-MM-DD") : ""}
-      max={getMaxToDate(segment.fullDay.from, segment.leaveType)}
+      max={getMaxToDate(
+        segment.fullDay.from, 
+        segment.leaveType, 
+        segment.fullDay.fromDuration, 
+        segment.fullDay.fromSession
+      )}
       disabled={!segment.fullDay.from}
       required
     />
+    {segment.fullDay.from && segment.fullDay.fromDuration && (
+      <p className="text-xs text-muted-foreground mt-1">
+        {(() => {
+          const fromDuration = segment.fullDay.fromDuration;
+          const fromSession = segment.fullDay.fromSession;
+          const fromDate = dayjs(segment.fullDay.from);
+          
+          if (fromDuration === "full" || 
+              (fromDuration === "half" && fromSession === "forenoon") || 
+              (fromDuration === "short" && fromSession === "morning")) {
+            return "Maximum 3 days allowed (including start date)";
+          } else {
+            return "Maximum 4 days allowed, but 4th day must be half-forenoon or short-morning only";
+          }
+        })()}
+      </p>
+    )}
   </div>
 )}
 
-                          {/* To Duration for multiple days */}
-                          {leaveGenre === "multiple" && segment.fullDay.to && (
-                            <div className="space-y-2">
-                              <Label className="text-sm font-medium">To Duration</Label>
-                              <Select
-                                value={segment.fullDay.toDuration}
-                                onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toDuration", value } })}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select to duration" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  <SelectItem value="full">Full Day (1.0)</SelectItem>
-                                  <SelectItem value="half">Half Day (0.5)</SelectItem>
-                                  {canApplyShortLeaveForDate(segment.fullDay.to) && (
-                                    <SelectItem value="short">Short Leave (0.25)</SelectItem>
-                                  )}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          )}
+                    {/* To Duration for multiple days - REPLACE EXISTING */}
+{leaveGenre === "multiple" && segment.fullDay.to && (
+  <div className="space-y-2">
+    <Label className="text-sm font-medium">To Duration</Label>
+    <Select
+      value={segment.fullDay.toDuration}
+      onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toDuration", value } })}
+    >
+      <SelectTrigger>
+        <SelectValue placeholder="Select to duration" />
+      </SelectTrigger>
+      <SelectContent>
+        {(() => {
+          const fromDate = dayjs(segment.fullDay.from);
+          const toDate = dayjs(segment.fullDay.to);
+          const daysDiff = toDate.diff(fromDate, 'day');
+          
+          // If it's the 4th day (daysDiff === 3), only allow half-forenoon or short-morning
+          if (daysDiff === 3) {
+            const fromDuration = segment.fullDay.fromDuration;
+            const fromSession = segment.fullDay.fromSession;
+            
+            // Only allow if from date was afternoon/evening
+            if ((fromDuration === "half" && fromSession === "afternoon") || 
+                (fromDuration === "short" && fromSession === "evening")) {
+              return (
+                <>
+                  <SelectItem value="half">Half Day (0.5)</SelectItem>
+                  {canApplyShortLeaveForDate(segment.fullDay.to) && (
+                    <SelectItem value="short">Short Leave (0.25)</SelectItem>
+                  )}
+                </>
+              );
+            } else {
+              // Disable all options for 4th day if from date wasn't afternoon/evening
+              return (
+                <>
+                  <SelectItem value="full" disabled>
+                    Full Day (1.0) - Not allowed on 4th day
+                  </SelectItem>
+                  <SelectItem value="half" disabled>
+                    Half Day (0.5) - Not allowed on 4th day
+                  </SelectItem>
+                  {canApplyShortLeaveForDate(segment.fullDay.to) && (
+                    <SelectItem value="short" disabled>
+                      Short Leave (0.25) - Not allowed on 4th day
+                    </SelectItem>
+                  )}
+                </>
+              );
+            }
+          } 
+          // Normal case (days 1-3)
+          else {
+            return (
+              <>
+                <SelectItem value="full">Full Day (1.0)</SelectItem>
+                <SelectItem value="half">Half Day (0.5)</SelectItem>
+                {canApplyShortLeaveForDate(segment.fullDay.to) && (
+                  <SelectItem value="short">Short Leave (0.25)</SelectItem>
+                )}
+              </>
+            );
+          }
+        })()}
+      </SelectContent>
+    </Select>
+  </div>
+)}
 
-                          {/* To Session */}
-                          {leaveGenre === "multiple" && segment.fullDay.to && 
-                           (segment.fullDay.toDuration === "half" || segment.fullDay.toDuration === "short") && (
-                            <div className="space-y-2">
-                              <Label className="text-sm font-medium">To Session</Label>
-                              <Select
-                                value={segment.fullDay.toSession}
-                                onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toSession", value } })}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select to session" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {segment.fullDay.to && (() => {
-                                    const effectiveShift = getEffectiveShiftForDate(segment.fullDay.to);
-                                    const config = shiftConfigs[effectiveShift];
-                                    
-                                    if (segment.fullDay.toDuration === "half" && config?.half) {
-                                      // For continuity, to date should be forenoon/morning sessions
-                                      return (
-                                        <>
-                                          <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
-                                          <SelectItem value="afternoon" disabled>
-                                            {config.half.afternoon} (Use forenoon for continuity)
-                                          </SelectItem>
-                                        </>
-                                      );
-                                    } else if (segment.fullDay.toDuration === "short" && config?.short) {
-                                      return (
-                                        <>
-                                          <SelectItem value="morning">{config.short.morning}</SelectItem>
-                                          <SelectItem value="evening" disabled>
-                                            {config.short.evening} (Use morning for continuity)
-                                          </SelectItem>
-                                        </>
-                                      );
-                                    }
-                                    return null;
-                                  })()}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          )}
-
+{/* To Session - REPLACE EXISTING */}
+{leaveGenre === "multiple" && segment.fullDay.to && 
+ (segment.fullDay.toDuration === "half" || segment.fullDay.toDuration === "short") && (
+  <div className="space-y-2">
+    <Label className="text-sm font-medium">To Session</Label>
+    <Select
+      value={segment.fullDay.toSession}
+      onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.toSession", value } })}
+    >
+      <SelectTrigger>
+        <SelectValue placeholder="Select to session" />
+      </SelectTrigger>
+      <SelectContent>
+        {segment.fullDay.to && (() => {
+          const effectiveShift = getEffectiveShiftForDate(segment.fullDay.to);
+          const config = shiftConfigs[effectiveShift];
+          const fromDate = dayjs(segment.fullDay.from);
+          const toDate = dayjs(segment.fullDay.to);
+          const daysDiff = toDate.diff(fromDate, 'day');
+          
+          // For 4th day (daysDiff === 3), only allow forenoon/morning
+          if (daysDiff === 3) {
+            const fromDuration = segment.fullDay.fromDuration;
+            const fromSession = segment.fullDay.fromSession;
+            
+            // Only allow if from date was afternoon/evening
+            if ((fromDuration === "half" && fromSession === "afternoon") || 
+                (fromDuration === "short" && fromSession === "evening")) {
+              if (segment.fullDay.toDuration === "half" && config?.half) {
+                return (
+                  <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
+                );
+              } else if (segment.fullDay.toDuration === "short" && config?.short) {
+                return (
+                  <SelectItem value="morning">{config.short.morning}</SelectItem>
+                );
+              }
+            } else {
+              // Show disabled options if 4th day but from date wasn't afternoon/evening
+              if (segment.fullDay.toDuration === "half" && config?.half) {
+                return (
+                  <>
+                    <SelectItem value="forenoon" disabled>
+                      {config.half.forenoon} - Not allowed (from date not afternoon/evening)
+                    </SelectItem>
+                    <SelectItem value="afternoon" disabled>
+                      {config.half.afternoon} - Not allowed on 4th day
+                    </SelectItem>
+                  </>
+                );
+              } else if (segment.fullDay.toDuration === "short" && config?.short) {
+                return (
+                  <>
+                    <SelectItem value="morning" disabled>
+                      {config.short.morning} - Not allowed (from date not afternoon/evening)
+                    </SelectItem>
+                    <SelectItem value="evening" disabled>
+                      {config.short.evening} - Not allowed on 4th day
+                    </SelectItem>
+                  </>
+                );
+              }
+            }
+          } 
+          // Normal continuity logic for days 1-3
+          else {
+            if (segment.fullDay.toDuration === "half" && config?.half) {
+              return (
+                <>
+                  <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
+                  <SelectItem value="afternoon" disabled>
+                    {config.half.afternoon} (Use forenoon for continuity)
+                  </SelectItem>
+                </>
+              );
+            } else if (segment.fullDay.toDuration === "short" && config?.short) {
+              return (
+                <>
+                  <SelectItem value="morning">{config.short.morning}</SelectItem>
+                  <SelectItem value="evening" disabled>
+                    {config.short.evening} (Use morning for continuity)
+                  </SelectItem>
+                </>
+              );
+            }
+          }
+          return null;
+        })()}
+      </SelectContent>
+    </Select>
+  </div>
+)}
                           {/* Rest of the existing fields for Compensatory, RH, Medical */}
                           {segment.leaveType === "Compensatory" && (
                             <div className="md:col-span-2 lg:col-span-3 space-y-4">
