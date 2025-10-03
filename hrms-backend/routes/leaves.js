@@ -38,6 +38,100 @@ const isHoliday = (date) => {
   return date.getDay() === 0 || FIXED_HOLIDAYS.includes(dateStr);
 };
 
+// Make sure you have this helper function defined at the top of your file (after the other helpers):
+const hasDailyConflict = (duration1, session1, duration2, session2) => {
+  // If either is full day, there's always a conflict
+  if (duration1 === "full" || duration2 === "full") {
+    return true;
+  }
+  
+  // Map sessions to time slots for comparison
+  const getTimeSlot = (duration, session) => {
+    if (duration === "half") {
+      return session === "forenoon" ? "morning" : "afternoon";
+    } else if (duration === "short") {
+      return session === "morning" ? "morning" : "evening";
+    }
+    return "full"; // Default case
+  };
+  
+  const slot1 = getTimeSlot(duration1, session1);
+  const slot2 = getTimeSlot(duration2, session2);
+  
+  // Conflict only if SAME time slot
+  return slot1 === slot2;
+};
+
+// This should be your hasSessionOverlap function
+const hasSessionOverlap = (leave1Start, leave1End, leave1FromDuration, leave1FromSession, leave1ToDuration, leave1ToSession,
+                           leave2Start, leave2End, leave2FromDuration, leave2FromSession, leave2ToDuration, leave2ToSession) => {
+  
+  // Normalize dates to midnight for comparison
+  const normalizeDate = (date) => {
+    const d = new Date(date);
+    d.setHours(0, 0, 0, 0);
+    return d.getTime();
+  };
+  
+  const l1Start = normalizeDate(leave1Start);
+  const l1End = normalizeDate(leave1End || leave1Start); // Handle single day
+  const l2Start = normalizeDate(leave2Start);
+  const l2End = normalizeDate(leave2End || leave2Start); // Handle single day
+  
+  // Check if dates overlap
+  const datesOverlap = l1Start <= l2End && l2Start <= l1End;
+  if (!datesOverlap) return false;
+  
+  // For multi-day leaves, check each overlapping day individually
+  if (l1Start !== l1End || l2Start !== l2End) {
+    let currentDay = Math.max(l1Start, l2Start);
+    const lastDay = Math.min(l1End, l2End);
+    
+    while (currentDay <= lastDay) {
+      // Determine duration and session for leave 1 on this day
+      let dur1, sess1;
+      if (currentDay === l1Start) {
+        dur1 = leave1FromDuration;
+        sess1 = leave1FromSession;
+      } else if (currentDay === l1End && l1Start !== l1End) {
+        dur1 = leave1ToDuration;
+        sess1 = leave1ToSession;
+      } else {
+        // Middle day of multi-day leave - full day by default
+        dur1 = "full";
+        sess1 = "";
+      }
+      
+      // Determine duration and session for leave 2 on this day
+      let dur2, sess2;
+      if (currentDay === l2Start) {
+        dur2 = leave2FromDuration;
+        sess2 = leave2FromSession;
+      } else if (currentDay === l2End && l2Start !== l2End) {
+        dur2 = leave2ToDuration;
+        sess2 = leave2ToSession;
+      } else {
+        // Middle day of multi-day leave - full day by default
+        dur2 = "full";
+        sess2 = "";
+      }
+      
+      // Check for conflict on this specific day
+      if (hasDailyConflict(dur1, sess1, dur2, sess2)) {
+        return true;
+      }
+      
+      currentDay += 24 * 60 * 60 * 1000; // Move to next day
+    }
+    
+    return false;
+  }
+  
+  // Single day overlap - check sessions directly
+  return hasDailyConflict(leave1FromDuration, leave1FromSession, leave2FromDuration, leave2FromSession);
+};
+
+
 router.post(
   "/",
   auth,
@@ -195,34 +289,89 @@ router.post(
             throw new Error("Cannot apply leave on non-working days (Sundays or Yearly Holidays), Refer for YH List below.");
           }
 
-          if (segment.leaveType === "Medical") {
-            if (totalDays > 7) {
-              throw new Error("Medical leave cannot exceed 7 days, including Sundays");
-            }
-            if (!segment.fullDay.to) throw new Error("To date required for Medical leave");
-            if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
-              throw new Error("Medical leave cannot be combined with other leave types");
-            }
-            if (leaveStart < sevenDaysAgo || leaveStart > sevenDaysFuture) {
-              throw new Error("Medical leave must be within ±7 days from today");
-            }
-          } else {
-            if (totalDays > 3) {
-              throw new Error("Maximum 3 days allowed, including Sundays and holidays");
-            }
-            if (workingDays > 3) {
-              throw new Error("Maximum 3 working days allowed");
-            }
-            const startDay = leaveStart.getDay();
-            if (totalDays === 3 && !isHoliday(leaveStart) && !isHoliday(leaveEnd)) {
-              if (
-                (startDay === 1 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]) ||
-                (startDay === 4 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
-              ) {
-                throw new Error("Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch");
-              }
-            }
-          }
+if (segment.leaveType === "Medical") {
+  if (totalDays > 7) {
+    throw new Error("Medical leave cannot exceed 7 days, including Sundays");
+  }
+  if (!segment.fullDay.to) throw new Error("To date required for Medical leave");
+  if (leaveSegments.some((s, i) => i !== index && s.leaveType !== "Medical")) {
+    throw new Error("Medical leave cannot be combined with other leave types");
+  }
+  if (leaveStart < sevenDaysAgo || leaveStart > sevenDaysFuture) {
+    throw new Error("Medical leave must be within ±7 days from today");
+  }
+} else {
+  // Calculate actual calendar days span (including weekends/holidays)
+
+  
+
+  const calendarDaysSpan = segment.fullDay.to ? 
+    Math.ceil((leaveEnd.getTime() - leaveStart.getTime()) / (24 * 60 * 60 * 1000)) + 1 : 1;
+  
+  // Check if this is a valid 4-day scenario
+  // Valid 4-day scenario: First day ends in afternoon/evening AND Last day starts in forenoon/morning
+  const isValidFourDayScenario = calendarDaysSpan === 4 && 
+    ((fromDuration === "half" && fromSession === "afternoon") || 
+     (fromDuration === "short" && fromSession === "evening")) &&
+    segment.fullDay.to && // Must have to date
+    ((toDuration === "half" && toSession === "forenoon") || 
+     (toDuration === "short" && toSession === "morning"));
+  
+  // Validate days limit
+  if (calendarDaysSpan > 4) {
+    throw new Error("Maximum 4 consecutive calendar days allowed, including Sundays and holidays");
+  }
+  
+  // Only throw error if it's more than 3 days AND not a valid 4-day scenario
+  if (calendarDaysSpan > 3 && !isValidFourDayScenario) {
+    throw new Error("Maximum 3 consecutive calendar days allowed, unless: (1) First day is half-afternoon or short-evening, (2) Last day is half-forenoon or short-morning");
+  }
+  
+  // Still enforce maximum 3 working days (actual leave deduction)
+  if (workingDays > 3) {
+    throw new Error("Maximum 3 working days allowed for leave deduction");
+  }
+  
+  // Check forbidden consecutive patterns (only if not a valid 4-day scenario)
+  if (calendarDaysSpan === 3 && !isValidFourDayScenario && !isHoliday(leaveStart) && !isHoliday(leaveEnd)) {
+    const startDay = leaveStart.getDay();
+    if (
+      (startDay === 1 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]) ||
+      (startDay === 4 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
+    ) {
+      throw new Error("Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch");
+    }
+  }
+  
+  // Add this debug logging before the calendarDaysSpan validation
+console.log("Leave Validation Debug:", {
+  fromDate: leaveStart.toISOString().split("T")[0],
+  toDate: segment.fullDay.to ? leaveEnd.toISOString().split("T")[0] : null,
+  calendarDaysSpan: calendarDaysSpan,
+  fromDuration: fromDuration,
+  fromSession: fromSession,
+  toDuration: toDuration,
+  toSession: toSession,
+  isValidFourDayScenario: isValidFourDayScenario,
+  workingDays: workingDays
+});
+  // Special check for October forbidden dates
+  if (calendarDaysSpan >= 3) {
+    const forbiddenDates = [];
+    let current = new Date(leaveStart);
+    while (current <= leaveEnd) {
+      const dateStr = current.toISOString().split("T")[0];
+      if (["2025-10-22", "2025-10-23", "2025-10-24"].includes(dateStr)) {
+        forbiddenDates.push(dateStr);
+      }
+      current.setDate(current.getDate() + 1);
+    }
+    
+    if (forbiddenDates.length === 3) {
+      throw new Error("Cannot take 22, 23, and 24 October in a stretch. These dates are restricted.");
+    }
+  }
+}
 
           if (segment.leaveType === "Restricted Holidays") {
             const restrictedHolidayDate = segment.restrictedHoliday;
@@ -237,66 +386,105 @@ router.post(
             }
           }
 
-          const overlappingLeaves = await Leave.find({
-            employee: user._id,
-            status: "Approved",
-            $or: [
-              { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
-              { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
-              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
-              { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
-            ],
-          });
+// Check for overlapping leaves - MODIFIED to exclude rejected AND cancelled leaves
+const overlappingLeaves = await Leave.find({
+  employee: user._id,
+  status: { $nin: ["Rejected", "Cancelled"] }, // Exclude both rejected and cancelled
+  $and: [{
+    $or: [
+      { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
+      { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
+      { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+      { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
+    ]
+  }]
+});
           if (overlappingLeaves.length > 0) {
             throw new Error(`Leave already applied for overlapping dates: ${overlappingLeaves.map((l) => l.fullDay.from.toISOString().split("T")[0]).join(", ")}`);
           }
 
-          const overlappingChargeAssignments = await Leave.find({
-            chargeGivenTo: user._id,
-            status: { $ne: "Rejected" },
-            $or: [
-              { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
-              { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
-              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
-              { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
-            ],
-          });
-          if (!segment.isEmergency && overlappingChargeAssignments.length > 0) {
-            throw new Error("Cannot apply non-Emergency leave while assigned as Charge Given To");
-          }
+ // Check if user is currently assigned as Charge Given To (excluding cancelled and rejected leaves)
+const overlappingChargeAssignments = await Leave.find({
+  chargeGivenTo: user._id,
+  status: { $nin: ["Rejected", "Cancelled"] }, // FIXED: Exclude both Rejected AND Cancelled
+  $or: [
+    { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
+    { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
+    { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+    { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
+  ],
+});
 
+// Check for session-level conflicts with charge assignments (respecting cancelled leaves)
+const hasChargeConflict = overlappingChargeAssignments.some(existingLeave => {
+  return hasSessionOverlap(
+    leaveStart, leaveEnd, fromDuration, fromSession, toDuration, toSession,
+    existingLeave.fullDay.from, existingLeave.fullDay.to || existingLeave.fullDay.from,
+    existingLeave.fullDay.fromDuration, existingLeave.fullDay.fromSession,
+    existingLeave.fullDay.toDuration, existingLeave.fullDay.toSession
+  );
+});
+
+if (!segment.isEmergency && hasChargeConflict) {
+  throw new Error("Cannot apply non-Emergency leave while assigned as Charge Given To for overlapping sessions");
+}
           const chargeGivenToEmployee = await Employee.findById(chargeGivenTo);
           if (!chargeGivenToEmployee) {
             throw new Error("Charge Given To employee not found");
           }
 
-          const overlappingChargeLeaves = await Leave.find({
-            chargeGivenTo: chargeGivenTo,
-            status: { $in: ["Approved"] },
-            $or: [
-              { "fullDay.from": { $gte: leaveStart, $lte: leaveEnd } },
-              { "fullDay.to": { $gte: leaveStart, $lte: leaveEnd } },
-              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
-              { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
-            ],
-          });
-          if (overlappingChargeLeaves.length > 0) {
-            throw new Error(`Charge Given To is already assigned to another leave on ${overlappingChargeLeaves.map((l) => l.fullDay.from.toISOString().split("T")[0]).join(", ")}`);
-          }
+// In the POST / route, find this section and replace it:
+// Check if charge person is already assigned - SESSION-AWARE
+const overlappingChargeLeaves = await Leave.find({
+  chargeGivenTo: chargeGivenTo,
+  status: { $nin: ["Rejected", "Cancelled"] }, // This is correct - exclude cancelled leaves
+  $or: [
+    { "fullDay.from": { $gte: leaveStart, $lte: leaveEnd } },
+    { "fullDay.to": { $gte: leaveStart, $lte: leaveEnd } },
+    { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+    { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
+  ],
+});
 
-          const chargePersonLeaves = await Leave.find({
-            employee: chargeGivenTo,
-            status: { $ne: "Rejected" },
-            $or: [
-              { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
-              { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
-              { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
-              { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
-            ],
-          });
-          if (chargePersonLeaves.length > 0) {
-            throw new Error("Charge Given To is on leave during the requested period");
-          }
+// Filter based on session overlap
+const hasConflict = overlappingChargeLeaves.some(existingLeave => {
+  return hasSessionOverlap(
+    leaveStart, leaveEnd, fromDuration, fromSession, toDuration, toSession,
+    existingLeave.fullDay.from, existingLeave.fullDay.to || existingLeave.fullDay.from,
+    existingLeave.fullDay.fromDuration, existingLeave.fullDay.fromSession,
+    existingLeave.fullDay.toDuration, existingLeave.fullDay.toSession
+  );
+});
+
+if (hasConflict) {
+  throw new Error(`Charge Given To is already assigned to another leave during the same time period`);
+}
+
+// Also update the charge person's own leave conflict check:
+const chargePersonLeaves = await Leave.find({
+  employee: chargeGivenTo,
+  status: { $nin: ["Rejected", "Cancelled"] }, // Exclude cancelled leaves
+  $or: [
+    { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } },
+    { "fullDay.to": { $lte: leaveEnd, $gte: leaveStart } },
+    { $and: [{ "fullDay.from": { $lte: leaveStart } }, { "fullDay.to": { $gte: leaveEnd } }] },
+    { $and: [{ "fullDay.to": null }, { "fullDay.from": { $lte: leaveEnd, $gte: leaveStart } }] },
+  ],
+});
+
+// Filter based on session overlap using our improved function
+const chargePersonHasConflict = chargePersonLeaves.some(existingLeave => {
+  return hasSessionOverlap(
+    leaveStart, leaveEnd, fromDuration, fromSession, toDuration, toSession,
+    existingLeave.fullDay.from, existingLeave.fullDay.to || existingLeave.fullDay.from,
+    existingLeave.fullDay.fromDuration, existingLeave.fullDay.fromSession,
+    existingLeave.fullDay.toDuration, existingLeave.fullDay.toSession
+  );
+});
+
+if (chargePersonHasConflict) {
+  throw new Error("Charge Given To is on leave during the same time period");
+}  
 
           const approvalChain = user.approvalChain.map((chainItem) => ({
             approver: chainItem.approver,
@@ -368,9 +556,10 @@ fullDay: {
 
           let daysToDeduct = segmentDays;
 
-          if (genre === "multiple" && totalWorkingDays > 3) {
-            throw new Error("Total working days across all segments cannot exceed 3");
-          }
+       // For multiple segments, still enforce max 3 working days total
+if (genre === "multiple" && totalWorkingDays > 3) {
+  throw new Error("Total working days across all segments cannot exceed 3");
+}
 
           switch (segment.leaveType) {
             case "Casual or LWP":
@@ -675,10 +864,56 @@ if (requestedApproved.length === 0) {
     leave.approvalChain[i].remarks = "Leave fully rejected by previous approver";
   }
   
+  // Notify employee who initiated the leave
   await Notification.create({
     userId: leave.employee.employeeId || leave.employee._id.toString(),
     message: `Your leave request has been fully rejected by ${user.name}. Reason: ${remarks}`
   });
+  
+  // NEW: Notify the person who was assigned charge
+  if (leave.chargeGivenTo) {
+    const chargeEmployee = await Employee.findById(leave.chargeGivenTo).lean();
+    if (chargeEmployee) {
+      const chargeUserId = chargeEmployee.employeeId || chargeEmployee._id.toString();
+      
+      // Format date range for notification
+      const fromDate = new Date(leave.fullDay.from).toISOString().split('T')[0];
+      const toDate = leave.fullDay.to ? new Date(leave.fullDay.to).toISOString().split('T')[0] : fromDate;
+      const dateRange = fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`;
+      
+      await Notification.create({
+        userId: chargeUserId,
+        message: `The leave request from ${leave.name} for which you were assigned charge (${dateRange}) has been rejected by ${user.name}. You are no longer responsible for this work.`,
+        type: "leave_rejected",
+        metadata: {
+          rejectedBy: user.name,
+          rejectedById: user._id.toString(),
+          leaveId: leave._id.toString(),
+          employeeName: leave.name,
+          fromDate: leave.fullDay.from,
+          toDate: leave.fullDay.to,
+          rejectionReason: remarks
+        }
+      });
+      
+      // Emit real-time notification if socket.io is available
+      if (global._io) {
+        global._io.to(chargeUserId).emit("notification", {
+          message: `The leave request from ${leave.name} for which you were assigned charge (${dateRange}) has been rejected by ${user.name}. You are no longer responsible for this work.`,
+          type: "leave_rejected",
+          metadata: {
+            rejectedBy: user.name,
+            rejectedById: user._id.toString(),
+            leaveId: leave._id.toString(),
+            employeeName: leave.name,
+            fromDate: leave.fullDay.from,
+            toDate: leave.fullDay.to,
+            rejectionReason: remarks
+          }
+        });
+      }
+    }
+  }
 }
     // If final approver and has approved dates
     else if (currentApproverIndex === leave.approvalChain.length - 1) {
@@ -697,22 +932,63 @@ if (requestedApproved.length === 0) {
       });
     }
     // Forward to next approver
-    else {
-      // If partially rejected, restore balance for rejected dates
-      if (requestedRejected.length > 0) {
-        await restoreLeaveBalance(leave, requestedRejected);
-      }
-
-      const nextApprover = leave.approvalChain[currentApproverIndex + 1].approver;
-      const nextApproverEmployee = await Employee.findById(nextApprover).lean();
-      
-      if (nextApproverEmployee) {
+  // Forward to next approver
+else {
+  // If partially rejected, restore balance for rejected dates
+  if (requestedRejected.length > 0) {
+    await restoreLeaveBalance(leave, requestedRejected);
+    
+    // NEW: Notify charge person about partially rejected dates during approval process
+    if (leave.chargeGivenTo) {
+      const chargeEmployee = await Employee.findById(leave.chargeGivenTo).lean();
+      if (chargeEmployee) {
+        const chargeUserId = chargeEmployee.employeeId || chargeEmployee._id.toString();
+        
+        // Format rejected dates for notification
+        const rejectedDatesStr = requestedRejected.map(d => d.date).join(", ");
+        
         await Notification.create({
-          userId: nextApproverEmployee.employeeId || nextApproverEmployee._id.toString(),
-          message: `Leave request from ${leave.name} (${leave.employeeId}) awaiting your approval`
+          userId: chargeUserId,
+          message: `Some dates in the leave request from ${leave.name} for which you were assigned charge have been rejected by ${user.name} (${rejectedDatesStr}). The leave request is still pending further approval.`,
+          type: "leave_partially_rejected_pending",
+          metadata: {
+            rejectedBy: user.name,
+            rejectedById: user._id.toString(),
+            leaveId: leave._id.toString(),
+            employeeName: leave.name,
+            rejectedDates: requestedRejected,
+            rejectionReason: remarks
+          }
         });
+        
+        if (global._io) {
+          global._io.to(chargeUserId).emit("notification", {
+            message: `Some dates in the leave request from ${leave.name} for which you were assigned charge have been rejected by ${user.name} (${rejectedDatesStr}). The leave request is still pending further approval.`,
+            type: "leave_partially_rejected_pending",
+            metadata: {
+              rejectedBy: user.name,
+              rejectedById: user._id.toString(),
+              leaveId: leave._id.toString(),
+              employeeName: leave.name,
+              rejectedDates: requestedRejected,
+              rejectionReason: remarks
+            }
+          });
+        }
       }
     }
+  }
+
+  const nextApprover = leave.approvalChain[currentApproverIndex + 1].approver;
+  const nextApproverEmployee = await Employee.findById(nextApprover).lean();
+  
+  if (nextApproverEmployee) {
+    await Notification.create({
+      userId: nextApproverEmployee.employeeId || nextApproverEmployee._id.toString(),
+      message: `Leave request from ${leave.name} (${leave.employeeId}) awaiting your approval`
+    });
+  }
+}
 
     await leave.save();
     res.status(200).json({ message: `Leave ${actionType.toLowerCase()} successfully` });
@@ -919,9 +1195,9 @@ router.get("/", auth, async (req, res) => {
       .populate("chargeGivenTo", "name employeeId")
       .populate("approvalChain.approver", "name employeeId")
       .populate("department", "name")
-      .select(
-        "_id employeeId employee name designation department genre leaveType fullDay fromDuration fromSession reason chargeGivenTo emergencyContact compensatoryEntryId projectDetails restrictedHoliday medicalCertificate compositeLeaveId approvalChain approvedDates rejectedDates createdAt updatedAt __v"
-      );
+    .select(
+  "_id employeeId employee name designation department genre leaveType fullDay fromDuration fromSession reason chargeGivenTo emergencyContact compensatoryEntryId projectDetails restrictedHoliday medicalCertificate compositeLeaveId approvalChain approvedDates rejectedDates leaveBalanceBreakdown statusHistory status cancellationReason cancelledAt cancelledBy createdAt updatedAt __v"
+);
 
     console.log('Leaves fetched, count:', leaves.length);
     res.json({ leaves });
@@ -1028,5 +1304,175 @@ function getLeaveDays(leave) {
   }
   return days;
 }
+
+// REPLACE the existing router.delete("/:id", ...) with this improved version:
+router.delete("/:id", auth, async (req, res) => {
+  try {
+    const leave = await Leave.findById(req.params.id)
+      .populate("employee chargeGivenTo");
+    
+    if (!leave) return res.status(404).json({ message: "Leave not found" });
+
+    const user = await Employee.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    // Only the employee who applied can cancel
+    if (leave.employee._id.toString() !== user._id.toString()) {
+      return res.status(403).json({ message: "Not authorized to cancel this leave" });
+    }
+
+    // Cannot cancel if fully rejected
+    const isFullyRejected = leave.approvalChain.every(chain => 
+      chain.status === "Rejected" || chain.status === "N/A"
+    );
+    
+    if (isFullyRejected) {
+      return res.status(400).json({ message: "Cannot cancel a rejected leave" });
+    }
+
+    // Get cancellation reason from request body
+    const { cancellationReason } = req.body;
+    if (!cancellationReason || cancellationReason.trim() === "") {
+      return res.status(400).json({ message: "Cancellation reason is required" });
+    }
+
+    // Update status to "Cancelled"
+    leave.status = "Cancelled";
+    leave.cancellationReason = cancellationReason;
+    leave.cancelledAt = new Date();
+    leave.cancelledBy = user._id;
+
+    // Update approval chain: Pending → N/A, others remain same
+    leave.approvalChain.forEach(chain => {
+      if (chain.status === "Pending") {
+        chain.status = "N/A";
+        chain.remarks = "Leave cancelled by employee";
+      }
+    });
+
+    // Restore leave balance based on leaveBalanceBreakdown
+    const employee = await Employee.findById(leave.employee._id);
+    const breakdown = leave.leaveBalanceBreakdown || { clDays: 0, lwpDays: 0, totalDays: 0 };
+
+    if (breakdown.clDays > 0) {
+      employee.paidLeaves = (employee.paidLeaves || 0) + breakdown.clDays;
+    }
+
+    if (breakdown.lwpDays > 0) {
+      employee.unpaidLeavesTaken = Math.max(0, (employee.unpaidLeavesTaken || 0) - breakdown.lwpDays);
+    }
+
+    switch (leave.leaveType) {
+      case "Medical":
+        employee.medicalLeaves = (employee.medicalLeaves || 0) + breakdown.totalDays;
+        break;
+      case "Restricted Holidays":
+        employee.restrictedHolidays = (employee.restrictedHolidays || 0) + 1;
+        break;
+      case "Compensatory":
+        const entry = employee.compensatoryAvailable.id(leave.compensatoryEntryId);
+        if (entry) {
+          entry.status = "Available";
+          employee.compensatoryLeaves = (employee.compensatoryLeaves || 0) + 1;
+        }
+        break;
+    }
+
+    await employee.save();
+    
+    // Create detailed notification for charge person
+    if (leave.chargeGivenTo) {
+      const chargeEmployee = await Employee.findById(leave.chargeGivenTo).lean();
+      if (chargeEmployee) {
+        const chargeUserId = chargeEmployee.employeeId || chargeEmployee._id.toString();
+        
+        // Format date range for notification
+        const fromDate = new Date(leave.fullDay.from).toISOString().split('T')[0];
+        const toDate = leave.fullDay.to ? new Date(leave.fullDay.to).toISOString().split('T')[0] : fromDate;
+        const dateRange = fromDate === toDate ? fromDate : `${fromDate} to ${toDate}`;
+        
+        // Create notification that clearly states they can now apply for leave
+        await Notification.create({
+          userId: chargeUserId,
+          message: `${user.name} has cancelled their leave request for ${dateRange}. You are no longer assigned charge for this period and can now apply for leave during these dates.`,
+          type: "leave_cancelled",
+          metadata: {
+            cancelledBy: user.name,
+            cancelledById: user._id.toString(),
+            leaveId: leave._id.toString(),
+            fromDate: leave.fullDay.from,
+            toDate: leave.fullDay.to,
+            fromDuration: leave.fullDay.fromDuration,
+            fromSession: leave.fullDay.fromSession,
+            toDuration: leave.fullDay.toDuration,
+            toSession: leave.fullDay.toSession,
+            cancellationReason: cancellationReason
+          }
+        });
+        
+        // Emit real-time notification
+        if (global._io) {
+          global._io.to(chargeUserId).emit("notification", {
+            message: `${user.name} has cancelled their leave request for ${dateRange}. You are no longer assigned charge for this period and can now apply for leave during these dates.`,
+            type: "leave_cancelled",
+            metadata: {
+              cancelledBy: user.name,
+              cancelledById: user._id.toString(),
+              leaveId: leave._id.toString(),
+              fromDate: leave.fullDay.from,
+              toDate: leave.fullDay.to,
+              fromDuration: leave.fullDay.fromDuration,
+              fromSession: leave.fullDay.fromSession,
+              toDuration: leave.fullDay.toDuration,
+              toSession: leave.fullDay.toSession,
+              cancellationReason: cancellationReason
+            }
+          });
+        }
+      }
+    }
+
+    // Notify pending approvers
+    for (const chainItem of leave.approvalChain) {
+      if (chainItem.status === "N/A") { // These were pending before
+        const approverEmployee = await Employee.findById(chainItem.approver).lean();
+        if (approverEmployee) {
+          const approverUserId = approverEmployee.employeeId || approverEmployee._id.toString();
+          await Notification.create({
+            userId: approverUserId,
+            message: `${user.name} cancelled leave request for ${new Date(leave.fullDay.from).toISOString().split('T')[0]}. Reason: ${cancellationReason}`,
+          });
+        }
+      }
+    }
+
+    await Audit.create({
+      user: user.employeeId || user._id.toString(),
+      action: "Cancelled Leave",
+      details: `Cancelled ${leave.leaveType} leave. Reason: ${cancellationReason}`,
+    });
+
+    await leave.save(); // Save instead of delete
+
+    res.status(200).json({ 
+      message: "Leave cancelled successfully",
+      restoredBalance: {
+        clDays: breakdown.clDays,
+        lwpDays: breakdown.lwpDays
+      },
+      updatedLeave: {
+        _id: leave._id,
+        status: leave.status,
+        cancellationReason: leave.cancellationReason,
+        cancelledAt: leave.cancelledAt,
+        approvalChain: leave.approvalChain
+      }
+    });
+  } catch (err) {
+    console.error("Leave cancellation error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+});
+
 
 export default router;

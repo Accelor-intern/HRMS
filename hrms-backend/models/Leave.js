@@ -41,7 +41,13 @@ const leaveSchema = new mongoose.Schema({
   restrictedHoliday: { type: String },
   medicalCertificate: { type: mongoose.Schema.Types.ObjectId, ref: 'Uploads.files', default: null },
   compositeLeaveId: { type: String, default: null },
-  approvalChain: [{
+  // ADD THIS STATUS FIELD
+  status: { 
+    type: String, 
+    enum: ['Pending', 'Approved', 'Rejected', 'Partially Approved', 'Cancelled'], 
+    default: 'Pending' 
+  },
+   approvalChain: [{
     approver: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
     status: { type: String, enum: ['Pending', 'Approved', 'Rejected', 'N/A','Partially Approved','Acknowledged','Partial'], default: 'Pending' },
     remarks: { type: String, default: 'N/A' }
@@ -63,7 +69,10 @@ statusHistory: [{
   rejectedDates: [{ date: Date, duration: String, session: String }],
   remarks: { type: String },
   timestamp: { type: Date, default: Date.now }
-}]
+}],
+cancellationReason: { type: String },
+cancelledAt: { type: Date },
+cancelledBy: { type: mongoose.Schema.Types.ObjectId, ref: "Employee" }
 }, { timestamps: true });
 
 export default mongoose.model('Leave', leaveSchema);
