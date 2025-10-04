@@ -582,62 +582,104 @@ function ODApprovals() {
             onPageChange={setCurrentPage}
             onItemsPerPageChange={setItemsPerPage}
           />
+// Replace your existing Dialog component (the one for OD Details) with this code:
 
-          <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
-            <DialogContent className="max-w-lg p-6">
-              <DialogHeader>
-                <DialogTitle>OD Details</DialogTitle>
-                <DialogDescription>Detailed view of the OD request.</DialogDescription>
-              </DialogHeader>
-              {selectedOD && (
-                <div className="space-y-4">
-                  <p>
-                    <strong>Name:</strong> {selectedOD.name}
-                  </p>
-                  <p>
-                    <strong>Designation:</strong> {selectedOD.designation}
-                  </p>
-                  <p>
-                    <strong>Department:</strong> {selectedOD.department?.name}
-                  </p>
-                  <p>
-                    <strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}
-                  </p>
-                  <p>
-                    <strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}
-                  </p>
-                  <p>
-                    <strong>Date In:</strong> {formatDate(selectedOD.dateIn)}
-                  </p>
-                  <p>
-                    <strong>Time In:</strong> {selectedOD.timeIn || "N/A"}
-                  </p>
-                  <p>
-                    <strong>Purpose:</strong> {selectedOD.purpose}
-                  </p>
-                  <p>
-                    <strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}
-                  </p>
-                  <p>
-                    <strong>OD Type:</strong> {selectedOD.odType}{" "}
-                    {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}
-                  </p>
-                  <p>
-                    <strong>Status History:</strong>
-                    <ul className="list-disc pl-5 mt-2">
-                      {selectedOD.statusHistory?.map((history, index) => (
-                        <li key={index}>
-                          <strong>{history.stage.toUpperCase()}:</strong> {history.status}
-                          {history.reason && ` (Reason: ${history.reason})`}
-                          {" on "} {formatDate(history.changedAt)} {new Date(history.changedAt).toLocaleTimeString()}
-                        </li>
-                      ))}
-                    </ul>
-                  </p>
-                </div>
-              )}
-            </DialogContent>
-          </Dialog>
+<Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
+  <DialogContent className="max-w-lg p-6 max-h-[80vh] overflow-y-auto">
+    <DialogHeader>
+      <DialogTitle>OD Details</DialogTitle>
+      <DialogDescription>Detailed view of the OD request.</DialogDescription>
+    </DialogHeader>
+    {selectedOD && (
+      <div className="space-y-4">
+        <p>
+          <strong>Name:</strong> {selectedOD.name}
+        </p>
+        <p>
+          <strong>Designation:</strong> {selectedOD.designation}
+        </p>
+        <p>
+          <strong>Department:</strong> {selectedOD.department?.name}
+        </p>
+        <p>
+          <strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}
+        </p>
+        <p>
+          <strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}
+        </p>
+        <p>
+          <strong>Date In:</strong> {formatDate(selectedOD.dateIn)}
+        </p>
+        <p>
+          <strong>Time In:</strong> {selectedOD.timeIn || "N/A"}
+        </p>
+        <p>
+          <strong>Purpose:</strong> {selectedOD.purpose}
+        </p>
+        <p>
+          <strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}
+        </p>
+        <p>
+          <strong>OD Type:</strong> {selectedOD.odType}{" "}
+          {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}
+        </p>
+        <p>
+          <strong>Status History:</strong>
+          <ul className="list-disc pl-5 mt-2">
+            {selectedOD.statusHistory?.map((history, index) => (
+              <li key={index}>
+                <strong>{history.stage.toUpperCase()}:</strong> {history.status}
+                {history.reason && ` (Reason: ${history.reason})`}
+                {" on "} {formatDate(history.changedAt)} {new Date(history.changedAt).toLocaleTimeString()}
+              </li>
+            ))}
+          </ul>
+        </p>
+
+        {/* Actual Punch Times Section */}
+        {selectedOD.actualPunchTimes && selectedOD.actualPunchTimes.length > 0 && (
+          <div className="border-t pt-4 mt-4">
+            <h4 className="font-semibold text-lg mb-2 text-primary">
+              Actual Punch Times (ESSL)
+            </h4>
+            <div className="space-y-2">
+              {(() => {
+                // Remove duplicates based on recordedAt timestamp
+                const uniquePunches = selectedOD.actualPunchTimes.reduce((acc, punch) => {
+                  const key = punch.recordedAt || `${punch.actualTimeOut}-${punch.actualTimeIn}`;
+                  if (!acc.find(p => (p.recordedAt || `${p.actualTimeOut}-${p.actualTimeIn}`) === key)) {
+                    acc.push(punch);
+                  }
+                  return acc;
+                }, []);
+                
+                return uniquePunches.map((punch, idx) => (
+                  <div key={punch.punchId || punch.recordedAt || idx} className="p-3 rounded-lg bg-muted/30">
+                    <p>
+                      <strong>Time Out:</strong>{" "}
+                      {punch.actualTimeOut 
+                        ? new Date(punch.actualTimeOut).toLocaleString() 
+                        : "N/A"}
+                    </p>
+                    <p>
+                      <strong>Time In:</strong>{" "}
+                      {punch.actualTimeIn 
+                        ? new Date(punch.actualTimeIn).toLocaleString() 
+                        : "N/A"}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Recorded: {punch.recordedAt ? new Date(punch.recordedAt).toLocaleString() : "N/A"}
+                    </p>
+                  </div>
+                ));
+              })()}
+            </div>
+          </div>
+        )}
+      </div>
+    )}
+  </DialogContent>
+</Dialog>
 
           <Dialog open={!!showActionModal} onOpenChange={() => { setShowActionModal(null); setActionReason(""); }}>
             <DialogContent className="max-w-md p-6">

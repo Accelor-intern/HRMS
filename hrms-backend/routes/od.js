@@ -268,12 +268,15 @@ router.post('/', auth, async (req, res) => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const outDate = new Date(dateOut);
+const todayStr = today.toISOString().split('T')[0];
+
     if (outDate < today) {
       return res.status(400).json({ message: 'Date Out cannot be in the past' });
     }
     if (new Date(dateIn) < outDate) {
       return res.status(400).json({ message: 'Date In cannot be before Date Out' });
     }
+
     if (odType === 'single' && timeIn && timeOut) {
       const [outH, outM] = timeOut.split(':').map(Number);
       const [inH, inM] = timeIn.split(':').map(Number);
@@ -291,24 +294,18 @@ router.post('/', auth, async (req, res) => {
     }
 
     // ... (existing validations)
-const todayStr = today.toISOString().split('T')[0];
-if (outDate < today) {
-  return res.status(400).json({ message: 'Date Out cannot be in the past' });
-}
-if (new Date(dateIn) < outDate) {
-  return res.status(400).json({ message: 'Date In cannot be before Date Out' });
-}
-if (dateOut === todayStr && timeOut) {  // Fix: Check for today
-  const [outH, outM] = timeOut.split(':').map(Number);
-  const now = new Date();
-  const currentTimeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
-  const [currH, currM] = currentTimeStr.split(':').map(Number);
-  const outMinutes = outH * 60 + outM;
-  const currMinutes = currH * 60 + currM;
-  if (outMinutes < currMinutes) {
-    return res.status(400).json({ message: 'Time Out cannot be in the past if Date Out is today' });
-  }
-}
+
+// if (dateOut === todayStr && timeOut) {  // Fix: Check for today
+//   const [outH, outM] = timeOut.split(':').map(Number);
+//   const now = new Date();
+//   const currentTimeStr = `${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')}`;
+//   const [currH, currM] = currentTimeStr.split(':').map(Number);
+//   const outMinutes = outH * 60 + outM;
+//   const currMinutes = currH * 60 + currM;
+//   if (outMinutes < currMinutes) {
+//     return res.status(400).json({ message: 'Time Out cannot be in the past if Date Out is today' });
+//   }
+// }
 // ... (rest unchanged)
 
     // Determine if gatepass flow is required
@@ -377,21 +374,24 @@ if (dateOut === todayStr && timeOut) {  // Fix: Check for today
 
     await od.save();
 
-    // Notify the first approver (Level 1)
-    if (finalApprovalChain.length > 0) {
-      const firstApprover = await Employee.findById(finalApprovalChain[0].approver);
-      if (firstApprover) {
-        await Notification.create({
-          userId: firstApprover.employeeId,
-          message: `OD request from ${user.name} awaiting your approval (Level 1)`
-        });
-        if (global._io) {
-          global._io.to(firstApprover.employeeId).emit('notification', {
-            message: `OD request from ${user.name} awaiting your approval (Level 1)`
-          });
-        }
-      }
+   // Inside router.post('/', auth, async (req, res) => {
+// After await od.save();
+
+// Notify ONLY the first approver (Level 1)
+if (finalApprovalChain.length > 0) {
+  const firstApprover = await Employee.findById(finalApprovalChain[0].approver);
+  if (firstApprover) {
+    await Notification.create({
+      userId: firstApprover.employeeId,
+      message: `OD request from ${user.name} awaiting your approval (Level 1)`
+    });
+    if (global._io) {
+      global._io.to(firstApprover.employeeId).emit('notification', {
+        message: `OD request from ${user.name} awaiting your approval (Level 1)`
+      });
     }
+  }
+}
 
     res.json(od);
   } catch (err) {
@@ -402,17 +402,17 @@ if (dateOut === todayStr && timeOut) {  // Fix: Check for today
 
 router.put('/:id/approve', auth, async (req, res) => {
   try {
-    console.log('Received PUT /approve request:', req.params.id, 'body:', req.body, 'user:', req.user); // Debug log start
+    console.log('Received PUT /approve request:', req.params.id, 'body:', req.body, 'user:', req.user);
 
     const od = await OD.findById(req.params.id).populate("employee");
     if (!od) {
-      console.log('OD not found:', req.params.id); // Debug
+      console.log('OD not found:', req.params.id);
       return res.status(404).json({ message: "OD request not found" });
     }
 
     const user = await Employee.findById(req.user.id);
     if (!user) {
-      console.log('User not found:', req.user.id); // Debug
+      console.log('User not found:', req.user.id);
       return res.status(404).json({ message: "User not found" });
     }
 
@@ -424,21 +424,37 @@ router.put('/:id/approve', auth, async (req, res) => {
 
     const levelInfo = od.status.get(level);
     if (!levelInfo) {
-      console.log('Level not found:', level); // Debug
+      console.log('Level not found:', level);
       return res.status(404).json({ message: "Specified level not found" });
     }
 
     if (levelInfo.approverId.toString() !== user._id.toString()) {
-      console.log('User not authorized for level:', level, 'approverId:', levelInfo.approverId); // Debug
+      console.log('User not authorized for level:', level, 'approverId:', levelInfo.approverId);
       return res.status(403).json({ message: "Not authorized for this level" });
     }
 
-    // Define valid requested statuses
-    const validRequestedStatuses = ["approve", "reject", "undo"];
+    // Determine the index of the current level to manage flow
+    const levels = Array.from(od.status.keys()).sort((a, b) => 
+      parseInt(a.replace('level', '')) - parseInt(b.replace('level', ''))
+    );
+    const lastLevel = levels[levels.length - 1];
+    const currentIndex = levels.indexOf(level);
+
+    // Check if this is HR final acknowledgment level
+    const isHRFinalLevel = level === lastLevel && user.employeeId === '123456';
+
+    // Define valid requested statuses based on whether it's HR final level
+    let validRequestedStatuses;
+    if (isHRFinalLevel) {
+      validRequestedStatuses = ["acknowledge", "undo"];
+    } else {
+      validRequestedStatuses = ["approve", "reject", "undo"];
+    }
+
     if (!validRequestedStatuses.includes(requestedStatus)) {
-      console.log('Invalid requested status:', requestedStatus, 'for level:', level); // Debug
+      console.log('Invalid requested status:', requestedStatus, 'for level:', level);
       return res.status(400).json({
-        message: `Invalid action for level ${level}. Must be one of ${validRequestedStatuses.join(", ")}`,
+        message: `Invalid action for ${isHRFinalLevel ? 'HR acknowledgment' : 'level ' + level}. Must be one of ${validRequestedStatuses.join(", ")}`,
       });
     }
 
@@ -446,31 +462,25 @@ router.put('/:id/approve', auth, async (req, res) => {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     if (new Date(od.dateOut) < thirtyDaysAgo) {
-      console.log('30-day limit exceeded for OD:', od._id); // Debug
+      console.log('30-day limit exceeded for OD:', od._id);
       return res.status(403).json({ message: "Cannot modify status after 30 days" });
     }
 
-    // Determine the index of the current level to manage flow
-    const levels = Array.from(od.status.keys()).sort((a, b) => 
-      parseInt(a.replace('level', '')) - parseInt(b.replace('level', ''))
-    );
-    const currentIndex = levels.indexOf(level);
-
-    if (requestedStatus === "approve" || requestedStatus === "reject") {
+    if (requestedStatus === "approve" || requestedStatus === "reject" || requestedStatus === "acknowledge") {
       if (levelInfo.status !== "Pending") {
-        console.log('Level not pending:', level, 'status:', levelInfo.status); // Debug
-        return res.status(400).json({ message: "Cannot approve/reject non-pending level" });
+        console.log('Level not pending:', level, 'status:', levelInfo.status);
+        return res.status(400).json({ message: "Cannot approve/reject/acknowledge non-pending level" });
       }
     } else if (requestedStatus === "undo") {
       if (levelInfo.status === "Pending") {
-        console.log('Cannot undo pending level:', level); // Debug
+        console.log('Cannot undo pending level:', level);
         return res.status(400).json({ message: "Cannot undo a pending status" });
       }
       // Check if subsequent levels have been acted upon
       for (let i = currentIndex + 1; i < levels.length; i++) {
         const nextLevelStatus = od.status.get(levels[i]).status;
         if (nextLevelStatus !== "Pending" && nextLevelStatus !== "N/A") {
-          console.log('Subsequent level acted upon:', levels[i], 'status:', nextLevelStatus); // Debug
+          console.log('Subsequent level acted upon:', levels[i], 'status:', nextLevelStatus);
           return res.status(403).json({ message: "Cannot undo because subsequent approvals have been made" });
         }
       }
@@ -484,7 +494,9 @@ router.put('/:id/approve', auth, async (req, res) => {
     const isGatepassLevel = isGatepass && (level === "level1" || level === "level2");
 
     let status;
-    if (requestedStatus === "approve") {
+    if (requestedStatus === "acknowledge") {
+      status = "Acknowledged";
+    } else if (requestedStatus === "approve") {
       status = isGatepassLevel ? "Allowed" : "Approved";
     } else if (requestedStatus === "reject") {
       if (!reason) {
@@ -493,13 +505,21 @@ router.put('/:id/approve', auth, async (req, res) => {
       status = isGatepassLevel ? "Denied" : "Rejected";
     } else if (requestedStatus === "undo") {
       const currentStatus = levelInfo.status;
-      if (currentStatus === "Allowed" || currentStatus === "Approved") {
+      if (currentStatus === "Allowed" || currentStatus === "Approved" || currentStatus === "Acknowledged") {
         if (!reason) {
           return res.status(400).json({ message: "Reason required for rejection" });
         }
-        status = isGatepassLevel ? "Denied" : "Rejected";
+        if (isHRFinalLevel) {
+          status = "Rejected"; // HR can undo to Rejected
+        } else {
+          status = isGatepassLevel ? "Denied" : "Rejected";
+        }
       } else if (currentStatus === "Denied" || currentStatus === "Rejected") {
-        status = isGatepassLevel ? "Allowed" : "Approved";
+        if (isHRFinalLevel) {
+          status = "Acknowledged"; // HR can undo back to Acknowledged
+        } else {
+          status = isGatepassLevel ? "Allowed" : "Approved";
+        }
       } else {
         return res.status(400).json({ message: "Invalid status for undo" });
       }
@@ -510,28 +530,31 @@ router.put('/:id/approve', auth, async (req, res) => {
     od.status.set(level, levelInfo);
 
     // Manage flow progression
-    if (status === "Approved" || status === "Allowed") {
+    if (status === "Approved" || status === "Allowed" || status === "Acknowledged") {
       // Activate the next level if it exists
       if (currentIndex + 1 < levels.length) {
         const nextLevel = levels[currentIndex + 1];
         const nextInfo = od.status.get(nextLevel);
-        if (nextInfo.status === "N/A") {
+        if (nextInfo.status === "N/A" || nextInfo.status === "Pending") {
           nextInfo.status = "Pending";
           od.status.set(nextLevel, nextInfo);
           // Notify next approver
           const nextApprover = await Employee.findById(nextInfo.approverId);
           if (nextApprover) {
-            const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your approval at ${nextLevel.toUpperCase()}.`;
+            // Check if next level is HR final level
+            const isNextHRFinal = nextLevel === lastLevel && nextApprover.employeeId === '123456';
+            const actionWord = isNextHRFinal ? "acknowledgment" : "approval";
+            const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your ${actionWord} at ${nextLevel.toUpperCase()}.`;
             await Notification.create({
               userId: nextApprover.employeeId,
               message: msg,
             });
             if (global._io) {
               global._io.to(nextApprover.employeeId).emit("notification", { message: msg });
-              console.log('Notification sent to next approver:', nextApprover.employeeId); // Debug
+              console.log('Notification sent to next approver:', nextApprover.employeeId);
             }
           }
-          console.log('Activated and notified next level:', nextLevel); // Debug
+          console.log('Activated and notified next level:', nextLevel);
         }
       }
     } else if (status === "Rejected" || status === "Denied") {
@@ -540,7 +563,7 @@ router.put('/:id/approve', auth, async (req, res) => {
         const nextLevel = levels[i];
         const nextInfo = od.status.get(nextLevel);
         if (nextInfo.status !== "N/A") {
-          // Notify the approver
+          // Notify the approver that their approval is no longer needed
           const nextApprover = await Employee.findById(nextInfo.approverId);
           if (nextApprover) {
             const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), approval no longer needed at ${nextLevel.toUpperCase()}.`;
@@ -550,19 +573,18 @@ router.put('/:id/approve', auth, async (req, res) => {
             });
             if (global._io) {
               global._io.to(nextApprover.employeeId).emit("notification", { message: msg });
-              console.log('Notification sent to subsequent approver:', nextApprover.employeeId); // Debug
+              console.log('Notification sent to subsequent approver:', nextApprover.employeeId);
             }
           }
           nextInfo.status = "N/A";
           od.status.set(nextLevel, nextInfo);
-          console.log('Set and notified subsequent level to N/A:', nextLevel); // Debug
+          console.log('Set and notified subsequent level to N/A:', nextLevel);
         }
       }
     }
 
-    // Update initialStatus based on level using the existing levels variable
-    const lastLevel = levels[levels.length - 1];
-    if (level === lastLevel && (status === "Approved" || status === "Allowed" || status === "Rejected" || status === "Denied")) {
+    // Update initialStatus based on level
+    if (level === lastLevel && (status === "Approved" || status === "Allowed" || status === "Rejected" || status === "Denied" || status === "Acknowledged")) {
       od.initialStatus = status;
     } else if (level === "level1" && (status === "Allowed" || status === "Denied")) {
       od.initialStatus = status; // Temporary for gatepass
@@ -576,11 +598,11 @@ router.put('/:id/approve', auth, async (req, res) => {
       changedBy: user._id,
       changedAt: new Date(),
     });
-    console.log('Added to statusHistory:', status, 'at', level); // Debug
+    console.log('Added to statusHistory:', status, 'at', level);
 
     od.markModified('status');
     await od.save();
-    console.log('OD saved successfully:', od._id); // Debug
+    console.log('OD saved successfully:', od._id);
 
     // Create audit log
     await Audit.create({
@@ -588,7 +610,7 @@ router.put('/:id/approve', auth, async (req, res) => {
       action: `${status} OD`,
       details: `${status} OD request for ${od.name} with reason: ${reason || "No reason provided"}`,
     });
-    console.log('Audit log created'); // Debug
+    console.log('Audit log created');
 
     // Notify employee
     const employee = await Employee.findById(od.employee);
@@ -601,7 +623,7 @@ router.put('/:id/approve', auth, async (req, res) => {
       });
       if (global._io) {
         global._io.to(employee.employeeId).emit("notification", { message });
-        console.log('Notification sent to employee:', employee.employeeId); // Debug
+        console.log('Notification sent to employee:', employee.employeeId);
       }
     }
 
@@ -611,11 +633,11 @@ router.put('/:id/approve', auth, async (req, res) => {
       let message;
       if (requestedStatus === "undo") {
         message = `OD request for ${od.name} has been reverted to ${status} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
-      } else if (status === "Approved" || status === "Allowed") {
-        // Check if there's a next level (for HR as potential next approver)
+      } else if (status === "Approved" || status === "Allowed" || status === "Acknowledged") {
+        // Check if there's a next level
         const hasNextLevel = currentIndex + 1 < levels.length && od.status.get(levels[currentIndex + 1]).status === "Pending";
         message = hasNextLevel 
-          ? `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your approval.` 
+          ? `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), pending next level.` 
           : `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
       } else {
         message = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}). Reason: ${reason || "No reason provided"}`;
@@ -626,11 +648,11 @@ router.put('/:id/approve', auth, async (req, res) => {
       });
       if (global._io) {
         global._io.to(admin.employeeId).emit("notification", { message });
-        console.log('Notification sent to admin:', admin.employeeId); // Debug
+        console.log('Notification sent to admin:', admin.employeeId);
       }
     }
 
-    console.log('PUT /approve completed successfully'); // Debug end
+    console.log('PUT /approve completed successfully');
     res.json(od);
   } catch (err) {
     console.error("OD approval error:", err.stack);
@@ -639,38 +661,77 @@ router.put('/:id/approve', auth, async (req, res) => {
 });
 
 
-// Cancel OD request (only by employee if no approvals have started)
-router.delete('/:id', auth, async (req, res) => {
+// Cancel OD request - Change to PUT for status update
+router.put('/:id/cancel', auth, async (req, res) => {
   try {
-    const od = await OD.findById(req.params.id);
+    const od = await OD.findById(req.params.id).populate('employee');
     if (!od) {
       return res.status(404).json({ message: 'OD not found' });
     }
 
     const user = await Employee.findById(req.user.id);
-    if (!user || user.loginType !== 'Employee' || od.employee.toString() !== req.user.id) {
+    if (!user || user.loginType !== 'Employee' || od.employee._id.toString() !== req.user.id) {
       return res.status(403).json({ message: 'Unauthorized to cancel this OD' });
     }
 
-    // Check if any level has been approved/allowed
-    let canCancel = true;
+    // Check if already cancelled, rejected, or denied
+    if (['Cancelled', 'Rejected', 'Denied'].includes(od.initialStatus)) {
+      return res.status(400).json({ message: `Cannot cancel OD with status: ${od.initialStatus}` });
+    }
+
+    // Set all levels to N/A
     for (const [level, info] of od.status.entries()) {
-      if (['Allowed', 'Approved', 'Acknowledged'].includes(info.status)) {
-        canCancel = false;
-        break;
+      info.status = 'N/A';
+      od.status.set(level, info);
+    }
+
+    od.initialStatus = 'Cancelled';
+    od.statusHistory.push({
+      stage: 'initial',
+      status: 'Cancelled',
+      reason: 'Cancelled by employee',
+      changedBy: user._id,
+      changedAt: new Date()
+    });
+
+    od.markModified('status');
+    await od.save();
+
+    // Notify all approvers in the chain
+    const levels = Array.from(od.status.keys()).sort((a, b) => 
+      parseInt(a.replace('level', '')) - parseInt(b.replace('level', ''))
+    );
+    
+    for (const level of levels) {
+      const approverId = od.status.get(level).approverId;
+      const approver = await Employee.findById(approverId);
+      if (approver) {
+        const msg = `OD request for ${od.name} has been cancelled by the employee.`;
+        await Notification.create({
+          userId: approver.employeeId,
+          message: msg
+        });
+        if (global._io) {
+          global._io.to(approver.employeeId).emit('notification', { message: msg });
+        }
       }
     }
 
-    if (!canCancel) {
-      return res.status(403).json({ message: 'Cannot cancel: Approvals have already been made' });
+    // Notify admin
+    const admin = await Employee.findOne({ loginType: 'Admin' });
+    if (admin) {
+      await Notification.create({
+        userId: admin.employeeId,
+        message: `OD request for ${od.name} has been cancelled by the employee.`
+      });
+      if (global._io) {
+        global._io.to(admin.employeeId).emit('notification', {
+          message: `OD request for ${od.name} has been cancelled by the employee.`
+        });
+      }
     }
 
-    await OD.deleteOne({ _id: req.params.id });
-
-    // Optional: Notify approvers or admin if needed
-    // For example, notify the first approver that the request was cancelled
-
-    res.json({ message: 'OD request cancelled successfully' });
+    res.json({ message: 'OD request cancelled successfully', od });
   } catch (err) {
     console.error('OD cancel error:', err.stack);
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -1776,7 +1837,7 @@ router.get('/my-approvals', auth, async (req, res) => {
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(parseInt(limit))
-      .select('employeeId name designation department dateOut dateIn timeOut timeIn purpose placeUnitVisit odType subtype numberOfDays estimatedTime initialStatus status statusHistory');
+      .select('employeeId name designation department dateOut dateIn timeOut timeIn purpose placeUnitVisit odType subtype numberOfDays estimatedTime initialStatus status statusHistory actualPunchTimes');
 
     res.json({ odRecords, total });
   } catch (err) {
