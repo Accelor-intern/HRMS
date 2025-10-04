@@ -213,13 +213,11 @@ const getOverallStatus = (od, currentStatus) => {
   return "Pending";
 };
 
-  // Check if can cancel
-  const canCancelOD = (od) => {
-    if (!od?.employee?._id || user?.loginType !== "Employee" || od.employee._id.toString() !== user._id.toString()) return false;
-    const currentStatus = getCurrentStatus(od);
-    const allLevels = Object.keys(currentStatus);
-    return !allLevels.some((level) => ["Allowed", "Approved", "Acknowledged"].includes(currentStatus[level]?.status));
-  };
+ const canCancelOD = (od) => {
+  if (!od?.employee?._id || user?.loginType !== "Employee" || od.employee._id.toString() !== user._id.toString()) return false;
+  // Can cancel unless Rejected, Denied, or already Cancelled
+  return !['Rejected', 'Denied', 'Cancelled'].includes(od.initialStatus);
+};
 
   const fetchODs = useCallback(
     async (filterParams) => {
@@ -298,17 +296,17 @@ const getOverallStatus = (od, currentStatus) => {
     }
   }, [user]);
 
-  const handleCancel = async (id) => {
-     if (!window.confirm("Are you sure you want to cancel this OD request?")) return;
-     try {
-       await api.delete(`/od/${id}`);
-       fetchODs(filters);
-       setSelectedOD(null);
-     } catch (err) {
-       console.error("Cancel error:", err);
-       setError(`Failed to cancel OD: ${err.response?.data?.message || err.message}`);
-     }
-   };
+const handleCancel = async (id) => {
+  if (!window.confirm("Are you sure you want to cancel this OD request? All approvers will be notified.")) return;
+  try {
+    await api.put(`/od/${id}/cancel`);
+    fetchODs(filters);
+    setSelectedOD(null);
+  } catch (err) {
+    console.error("Cancel error:", err);
+    setError(`Failed to cancel OD: ${err.response?.data?.message || err.message}`);
+  }
+};
 
 
   return (

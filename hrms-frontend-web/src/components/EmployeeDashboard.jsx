@@ -1,18 +1,45 @@
 import React, { useEffect, useContext, useCallback, useState } from 'react';
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/card';
 import { Button } from '../components/ui/button';
+import { Calendar, Clock, User, Briefcase } from 'lucide-react';
 import api from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import ContentLayout from './ContentLayout';
 import io from 'socket.io-client';
 import OTTable from './OTTable';
 import CompensatoryTable from './CompensatoryTable';
-import Clock from 'react-clock';
-import 'react-clock/dist/Clock.css';
 
 function EmployeeDashboard() {
   const { user } = useContext(AuthContext);
   const [data, setData] = useState({
+    attendance: {
+      todayStatus: 'Present',
+      checkInTime: '09:15 AM',
+      checkOutTime: null,
+      totalHoursToday: '4h 30m',
+      monthlyPresent: 18,
+      monthlyAbsent: 2,
+    },
+    shift: {
+      shiftName: 'General Shift',
+      shiftTiming: '09:00 AM - 05:30 PM',
+      breakTime: '1 hour',
+      weeklyOff: 'Sunday',
+    },
+    employee: {
+      name: 'John Doe',
+      employeeId: 'EMP001',
+      employeeType: 'Confirmed',
+      department: 'IT',
+      designation: 'Software Developer',
+    },
+    leaveBalances: {
+      casualLeave: 12,
+      medicalLeave: 8,
+      restrictedHolidays: 1,
+      lwp: 0,
+      compensatory: 2,
+    },
     paidLeavesRemaining: 0,
     unpaidLeavesTaken: 0,
     restrictedHolidays: 0,
@@ -83,7 +110,6 @@ function EmployeeDashboard() {
       const istOffsetMs = 5.5 * 60 * 60 * 1000;
       const istNow = new Date(now.getTime() + istOffsetMs);
 
-      // Fetch all data in parallel
       const [
         employeesRes,
         employeeInfoRes,
@@ -113,14 +139,12 @@ function EmployeeDashboard() {
       const unclaimedCompRecords = unclaimedCompRes.data || [];
       const claimedCompRecords = claimedCompRes.data.compClaims || [];
 
-      // Process birthday messages
       const birthdayEmployees = employees.filter(emp => {
         if (!emp.dateOfBirth) return false;
         const dob = new Date(emp.dateOfBirth);
         return dob.getMonth() === istNow.getMonth() && dob.getDate() === istNow.getDate();
       });
 
-      // Process work anniversary messages
       const workAnniversaryEmployees = employees.filter(emp => {
         if (!emp.dateOfJoining) return false;
         const doj = new Date(emp.dateOfJoining);
@@ -134,7 +158,6 @@ function EmployeeDashboard() {
         ? `Happy Work Anniversary to ${workAnniversaryEmployees.map(emp => emp.name).join(', ')}!` 
         : '';
 
-      // Random motivational quotes
       const quotes = [
         "The only way to do great work is to love what you do. - Steve Jobs",
         "Success is not final, failure is not fatal: It is the courage to continue that counts. - Winston Churchill",
@@ -145,12 +168,10 @@ function EmployeeDashboard() {
       const randomQuote = quotes[Math.floor(Math.random() * quotes.length)];
       setQuote(randomQuote);
 
-      // Set greeting based on time
       const hour = istNow.getHours();
       const greetingMsg = hour < 12 ? 'Good Morning' : hour < 18 ? 'Good Afternoon' : 'Good Evening';
       setGreeting(greetingMsg);
 
-      // Check OT eligibility
       const eligibleDepartments = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
       const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
       const isEligibleEmployee = eligibleDepartments.includes(employeeInfo.department?.name) && 
@@ -158,6 +179,34 @@ function EmployeeDashboard() {
       setIsEligible(isEligibleEmployee);
 
       setData({
+        attendance: {
+          todayStatus: 'Present',
+          checkInTime: '09:15 AM',
+          checkOutTime: null,
+          totalHoursToday: '4h 30m',
+          monthlyPresent: 18,
+          monthlyAbsent: 2,
+        },
+        shift: {
+          shiftName: 'General Shift',
+          shiftTiming: '09:00 AM - 05:30 PM',
+          breakTime: '1 hour',
+          weeklyOff: 'Sunday',
+        },
+        employee: {
+          name: user.name || 'John Doe',
+          employeeId: user.employeeId || 'EMP001',
+          employeeType: employeeInfo.employeeType || 'Confirmed',
+          department: employeeInfo.department?.name || 'IT',
+          designation: employeeInfo.designation || 'Software Developer',
+        },
+        leaveBalances: {
+          casualLeave: employeeInfo.paidLeaves || 0,
+          medicalLeave: employeeInfo.medicalLeaves || 0,
+          restrictedHolidays: employeeInfo.restrictedHolidays || 0,
+          lwp: employeeInfo.unpaidLeavesTaken || 0,
+          compensatory: employeeInfo.compensatoryLeaves || 0,
+        },
         paidLeavesRemaining: employeeInfo.paidLeaves || 0,
         unpaidLeavesTaken: employeeInfo.unpaidLeavesTaken || 0,
         restrictedHolidays: employeeInfo.restrictedHolidays || 0,
@@ -188,6 +237,8 @@ function EmployeeDashboard() {
     fetchData();
   }, [fetchData]);
 
+  const isConfirmedEmployee = data.employee.employeeType === 'Confirmed';
+
   if (loading) {
     return (
       <ContentLayout>
@@ -214,183 +265,250 @@ function EmployeeDashboard() {
 
   return (
     <ContentLayout>
-      <div className="p-4 sm:p-6 space-y-6 sm:space-y-8 w-full max-w-7xl mx-auto">
-        {/* Greeting and Quote */}
-        <div className="text-center">
-          <h1 className="text-2xl sm:text-3xl font-bold text-blue-900 mb-2 sm:mb-4">
-            {greeting}, {user.name}!
-          </h1>
-          <p className="text-base sm:text-lg text-gray-700 italic">{quote}</p>
-        </div>
+      <div className="min-h-screen bg-background p-4 md:p-6 lg:p-8">
+        <div className="max-w-7xl mx-auto space-y-6">
+          <div className="space-y-2">
+            <h1 className="text-3xl md:text-4xl font-bold text-foreground">
+              {greeting}, {data.employee.name}!
+            </h1>
+            <p className="text-muted-foreground">
+              {currentTime.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+            </p>
+          </div>
 
-        {/* Birthday and Work Anniversary Messages */}
-        {data.birthdayMessage && (
-          <Card className="bg-gradient-to-br from-pink-100 to-pink-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-base sm:text-lg font-semibold text-pink-900">
-                {data.birthdayMessage}
-              </p>
-            </CardContent>
-          </Card>
-        )}
-        {data.workAnniversaryMessage && (
-          <Card className="bg-gradient-to-br from-green-100 to-green-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-base sm:text-lg font-semibold text-green-900">
-                {data.workAnniversaryMessage}
-              </p>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Leave Balance Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 sm:gap-6">
-          {/* Casual Leave */}
-          <Card className="w-full bg-gradient-to-br from-blue-100 to-blue-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="p-3 sm:p-4">
-              <CardTitle className="text-base sm:text-lg font-semibold text-blue-900">
-                Casual Leave (CL)
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-blue-700">Balance: {data.paidLeavesRemaining || 0}</p>
-              <p className="text-sm sm:text-md text-blue-600">Available for use</p>
-            </CardContent>
-          </Card>
-
-          {/* Medical Leave */}
-          <Card className="w-full bg-gradient-to-br from-red-100 to-red-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="p-3 sm:p-4">
-              <CardTitle className="text-base sm:text-lg font-semibold text-red-900">
-                Medical Leave (ML)
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-red-700">Balance: {data.medicalLeaves || 0}</p>
-              <p className="text-sm sm:text-md text-red-600">For confirmed employees</p>
-            </CardContent>
-          </Card>
-
-          {/* Restricted Holidays */}
-          <Card className="w-full bg-gradient-to-br from-yellow-100 to-yellow-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="p-3 sm:p-4">
-              <CardTitle className="text-base sm:text-lg font-semibold text-yellow-900">
-                Restricted Holidays (RH)
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-yellow-700">
-                Balance: {data.restrictedHolidays || 0}
-              </p>
-              <p className="text-sm sm:text-md text-yellow-600">Out of 1 allowed</p>
-            </CardContent>
-          </Card>
-
-          {/* Unpaid Leave */}
-          <Card className="w-full bg-gradient-to-br from-purple-100 to-purple-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="p-3 sm:p-4">
-              <CardTitle className="text-base sm:text-lg font-semibold text-purple-900">
-                Unpaid Leave (LWP)
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-purple-700">
-                Taken: {data.unpaidLeavesTaken || 0}
-              </p>
-              <p className="text-sm sm:text-md text-purple-600">Days this year</p>
-            </CardContent>
-          </Card>
-
-          {/* Compensatory Leave */}
-          <Card className="w-full bg-gradient-to-br from-teal-100 to-teal-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardHeader className="p-3 sm:p-4">
-              <CardTitle className="text-base sm:text-lg font-semibold text-teal-900">
-                Compensatory Leave
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-3 sm:p-4 text-center">
-              <p className="text-xl sm:text-2xl font-bold text-teal-700">
-                Balance: {(data.compensatoryLeaves || 0)}h
-              </p>
-              <p className="text-sm sm:text-md text-teal-600">Available hours</p>
-            </CardContent>
-          </Card>
-
-          {/* Clock Card - shown when space available
-          <Card className="w-full sm:col-span-2 md:col-span-1 lg:col-span-2 xl:col-span-1 bg-gradient-to-br from-gray-100 to-gray-200 shadow-md hover:shadow-lg transition-shadow">
-            <CardContent className="p-3 sm:p-4 h-full flex flex-col sm:flex-row items-center justify-around">
-              <div className="flex items-center justify-center w-full sm:w-1/2 mb-4 sm:mb-0">
-                <Clock value={currentTime} size={80} className="sm:w-[100px] md:w-[120px]" />
-              </div>
-              <div className="flex flex-col items-center justify-center w-full sm:w-1/2 space-y-1">
-                <p className="text-2xl sm:text-3xl font-bold text-blue-900">
-                  {currentTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+          {data.birthdayMessage && (
+            <Card className="bg-gradient-to-br from-pink-100 to-pink-200 shadow-md hover:shadow-lg transition-shadow">
+              <CardContent className="p-3 sm:p-4 text-center">
+                <p className="text-base sm:text-lg font-semibold text-pink-900">
+                  {data.birthdayMessage}
                 </p>
-                <p className="text-xs sm:text-sm text-blue-900">
-                  {currentTime.toLocaleDateString(undefined, {
-                    weekday: 'long',
-                    month: 'short',
-                    day: 'numeric',
-                  })}
+              </CardContent>
+            </Card>
+          )}
+          {data.workAnniversaryMessage && (
+            <Card className="bg-gradient-to-br from-green-100 to-green-200 shadow-md hover:shadow-lg transition-shadow">
+              <CardContent className="p-3 sm:p-4 text-center">
+                <p className="text-base sm:text-lg font-semibold text-green-900">
+                  {data.workAnniversaryMessage}
                 </p>
-              </div>
-            </CardContent>
-          </Card> */}
-        </div>
-
-        {/* OT and Compensatory Records */}
-        <div className="mt-8 grid grid-cols-1 gap-6 w-full max-w-7xl overflow-x-auto">
-          {/* Compensatory Records */}
-          {data.unclaimedCompRecords.length > 0 && (
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base sm:text-lg">Compensatory Records</CardTitle>
-              </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <CompensatoryTable
-                  unclaimedCompRecords={data.unclaimedCompRecords}
-                  claimedCompRecords={data.claimedCompRecords}
-                  onClaimSuccess={fetchData}
-                />
               </CardContent>
             </Card>
           )}
 
-          {/* OT Records - Only show for eligible employees */}
-          {isEligible && (data.unclaimedOTRecords.length > 0 || data.claimedOTRecords.length > 0) && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <Card>
               <CardHeader>
-                <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-                  Overtime Records
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                    Eligible Employee
-                  </span>
+                <CardTitle className="flex items-center gap-2">
+                  <Calendar className="h-5 w-5 text-primary" />
+                  Today's Attendance
                 </CardTitle>
-                <p className="text-sm text-gray-600">
-                  You can claim overtime for hours worked beyond your shift. Claims must be submitted by 11:59 PM the next day.
-                </p>
               </CardHeader>
-              <CardContent className="overflow-x-auto">
-                <OTTable
-                  unclaimedOTRecords={data.unclaimedOTRecords}
-                  claimedOTRecords={data.claimedOTRecords}
-                  onClaimSuccess={fetchData}
-                />
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Status</span>
+                  <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-[hsl(var(--attendance-present))] text-[hsl(var(--attendance-present-foreground))]">
+                    {data.attendance.todayStatus}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Check In</span>
+                  <span className="font-semibold">{data.attendance.checkInTime}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Check Out</span>
+                  <span className="font-semibold">{data.attendance.checkOutTime || 'Not yet'}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Hours Today</span>
+                  <span className="font-semibold text-primary">{data.attendance.totalHoursToday}</span>
+                </div>
+                <div className="pt-4 border-t grid grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-xs text-muted-foreground">This Month</p>
+                    <p className="text-lg font-bold text-[hsl(var(--attendance-present))]">
+                      {data.attendance.monthlyPresent} Present
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-muted-foreground">Absents</p>
+                    <p className="text-lg font-bold text-[hsl(var(--attendance-absent))]">
+                      {data.attendance.monthlyAbsent} Days
+                    </p>
+                  </div>
+                </div>
               </CardContent>
             </Card>
-          )}
 
-          {/* Message for non-eligible employees */}
-          {!isEligible && (
-            <Card className="border-dashed border-2 border-gray-300">
-              <CardContent className="p-6 text-center">
-                <p className="text-gray-600">
-                  Overtime claims are available for employees in Production, Mechanical, Testing, Inspection and AMETL departments 
-                  with Technician, Sr. Technician, or Junior Engineer designations.
-                </p>
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Clock className="h-5 w-5 text-primary" />
+                  Current Shift Details
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Shift</span>
+                  <span className="font-semibold">{data.shift.shiftName}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Timing</span>
+                  <span className="font-semibold">{data.shift.shiftTiming}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Break Time</span>
+                  <span className="font-semibold">{data.shift.breakTime}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Weekly Off</span>
+                  <span className="font-semibold">{data.shift.weeklyOff}</span>
+                </div>
+                <div className="pt-4 border-t">
+                  <div className="flex items-center gap-2">
+                    <User className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm text-muted-foreground">{data.employee.employeeId}</span>
+                  </div>
+                  <div className="flex items-center gap-2 mt-2">
+                    <Briefcase className="h-4 w-4 text-muted-foreground" />
+                    <span className="text-sm text-muted-foreground">
+                      {data.employee.designation} • {data.employee.department}
+                    </span>
+                  </div>
+                </div>
               </CardContent>
             </Card>
-          )}
+          </div>
+
+          <div>
+            <h2 className="text-2xl font-bold text-foreground mb-4">Leave Balances</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+              <Card className="bg-gradient-to-br from-[hsl(var(--casual-leave))]/10 to-[hsl(var(--casual-leave))]/5 border-[hsl(var(--casual-leave))]/20">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base text-[hsl(var(--casual-leave))]">
+                    Casual Leave (CL)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-3xl font-bold text-[hsl(var(--casual-leave))]">
+                    {data.leaveBalances.casualLeave}
+                  </p>
+                  <p className="text-sm text-muted-foreground mt-1">Days available</p>
+                </CardContent>
+              </Card>
+
+              {isConfirmedEmployee && (
+                <Card className="bg-gradient-to-br from-[hsl(var(--medical-leave))]/10 to-[hsl(var(--medical-leave))]/5 border-[hsl(var(--medical-leave))]/20">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-base text-[hsl(var(--medical-leave))]">
+                      Medical Leave (ML)
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                  <p className="text-3xl font-bold text-[hsl(var(--medical-leave))]">
+                    {data.leaveBalances.medicalLeave}
+                  </p>
+                  <p className="text-sm text-muted-foreground mt-1">Days available</p>
+                  <span className="inline-flex items-center rounded-full px-2.5 py-0.5 mt-2 text-xs font-semibold bg-secondary text-secondary-foreground">
+                    Confirmed Employee
+                  </span>
+                </CardContent>
+                </Card>
+              )}
+
+              <Card className="bg-gradient-to-br from-[hsl(var(--restricted-holiday))]/10 to-[hsl(var(--restricted-holiday))]/5 border-[hsl(var(--restricted-holiday))]/20">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base text-[hsl(var(--restricted-holiday))]">
+                    Restricted Holidays (RH)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-3xl font-bold text-[hsl(var(--restricted-holiday))]">
+                    {data.leaveBalances.restrictedHolidays}
+                  </p>
+                  <p className="text-sm text-muted-foreground mt-1">Days remaining</p>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-gradient-to-br from-[hsl(var(--lwp))]/10 to-[hsl(var(--lwp))]/5 border-[hsl(var(--lwp))]/20">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base text-[hsl(var(--lwp))]">
+                    Unpaid Leave (LWP)
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-3xl font-bold text-[hsl(var(--lwp))]">
+                    {data.leaveBalances.lwp}
+                  </p>
+                  <p className="text-sm text-muted-foreground mt-1">Days taken</p>
+                </CardContent>
+              </Card>
+
+              <Card className="bg-gradient-to-br from-[hsl(var(--compensatory))]/10 to-[hsl(var(--compensatory))]/5 border-[hsl(var(--compensatory))]/20">
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base text-[hsl(var(--compensatory))]">
+                    Compensatory Leave
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-3xl font-bold text-[hsl(var(--compensatory))]">
+                    {data.leaveBalances.compensatory}
+                  </p>
+                  <p className="text-sm text-muted-foreground mt-1">Days available</p>
+                </CardContent>
+              </Card>
+            </div>
+          </div>
+
+          <div className="mt-8 grid grid-cols-1 gap-6 w-full max-w-7xl overflow-x-auto">
+            {data.unclaimedCompRecords.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base sm:text-lg">Compensatory Records</CardTitle>
+                </CardHeader>
+                <CardContent className="overflow-x-auto">
+                  <CompensatoryTable
+                    unclaimedCompRecords={data.unclaimedCompRecords}
+                    claimedCompRecords={data.claimedCompRecords}
+                    onClaimSuccess={fetchData}
+                  />
+                </CardContent>
+              </Card>
+            )}
+
+            {isEligible && (data.unclaimedOTRecords.length > 0 || data.claimedOTRecords.length > 0) && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+                    Overtime Records
+                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
+                      Eligible Employee
+                    </span>
+                  </CardTitle>
+                  <p className="text-sm text-gray-600">
+                    You can claim overtime for hours worked beyond your shift. Claims must be submitted by 11:59 PM the next day.
+                  </p>
+                </CardHeader>
+                <CardContent className="overflow-x-auto">
+                  <OTTable
+                    unclaimedOTRecords={data.unclaimedOTRecords}
+                    claimedOTRecords={data.claimedOTRecords}
+                    onClaimSuccess={fetchData}
+                  />
+                </CardContent>
+              </Card>
+            )}
+
+            {!isEligible && (
+              <Card className="border-dashed border-2 border-gray-300">
+                <CardContent className="p-6 text-center">
+                  <p className="text-gray-600">
+                    Overtime claims are available for employees in Production, Mechanical, Testing, Inspection and AMETL departments 
+                    with Technician, Sr. Technician, or Junior Engineer designations.
+                  </p>
+                </CardContent>
+              </Card>
+            )}
+          </div>
         </div>
       </div>
     </ContentLayout>

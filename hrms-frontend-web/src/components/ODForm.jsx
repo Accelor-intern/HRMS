@@ -156,13 +156,15 @@ const validateForm = () => {
     return 'Date Out cannot be in the past';
   }
   if (!form.timeOut) return 'Time Out is required';
+
+   // Use formOpenTime instead of getCurrentTime() for validation
   if (form.dateOut === getCurrentDate() && form.timeOut) {
     const [outH, outM] = form.timeOut.split(':').map(Number);
-    const [currH, currM] = getCurrentTime().split(':').map(Number);
+    const [currH, currM] = formOpenTime.split(':').map(Number); // Use formOpenTime here
     const outMinutes = outH * 60 + outM;
     const currMinutes = currH * 60 + currM;
     if (outMinutes < currMinutes) {
-      return 'Time Out cannot be in the past if Date Out is today';
+      return `Time Out cannot be before ${formOpenTime} (form open time)`;
     }
   }
   if (odType === 'multiple' && (!form.numberOfDays || parseInt(form.numberOfDays) <= 1)) {
@@ -193,9 +195,8 @@ const validateForm = () => {
   if (!form.placeUnitVisit) return 'Place/Unit Visit is required';
   return null;
 };
-  const checkOverlappingOD = async () => {
+const checkOverlappingOD = async () => {
   try {
-    // Get all ODs for this user
     const response = await api.get('/od', {
       params: {
         employeeId: user.employeeId
@@ -206,33 +207,72 @@ const validateForm = () => {
     const newDateOut = new Date(form.dateOut);
     const newDateIn = new Date(form.dateIn);
     
-    // Check for overlaps
-    for (const od of existingODs) {
-      const existingDateOut = new Date(od.dateOut);
-      const existingDateIn = new Date(od.dateIn);
+    // For hour-based OD, check time slot overlap on same date
+    if (odType === 'hour') {
+      const [newOutH, newOutM] = form.timeOut.split(':').map(Number);
+      const [newInH, newInM] = (form.timeIn || '23:59').split(':').map(Number);
+      const newOutMinutes = newOutH * 60 + newOutM;
+      const newInMinutes = newInH * 60 + newInM;
       
-      // Check if dates overlap
-      const hasOverlap = (
-        (newDateOut >= existingDateOut && newDateOut <= existingDateIn) ||
-        (newDateIn >= existingDateOut && newDateIn <= existingDateIn) ||
-        (newDateOut <= existingDateOut && newDateIn >= existingDateIn)
-      );
-      
-      if (hasOverlap) {
-        return {
-          hasOverlap: true,
-          message: `OD already exists for the period ${existingDateOut.toLocaleDateString()} to ${existingDateIn.toLocaleDateString()}`
-        };
+      for (const od of existingODs) {
+        // Skip if rejected, denied, or cancelled
+        if (['Rejected', 'Denied', 'Cancelled'].includes(od.initialStatus)) continue;
+        
+        const existingDateOut = new Date(od.dateOut);
+        const existingDateIn = new Date(od.dateIn);
+        
+        // Check if same date
+        if (newDateOut.toDateString() === existingDateOut.toDateString() && od.odType === 'hour') {
+          const [exOutH, exOutM] = od.timeOut.split(':').map(Number);
+          const [exInH, exInM] = (od.timeIn || '23:59').split(':').map(Number);
+          const exOutMinutes = exOutH * 60 + exOutM;
+          const exInMinutes = exInH * 60 + exInM;
+          
+          // Check time slot overlap
+          const hasOverlap = (
+            (newOutMinutes >= exOutMinutes && newOutMinutes < exInMinutes) ||
+            (newInMinutes > exOutMinutes && newInMinutes <= exInMinutes) ||
+            (newOutMinutes <= exOutMinutes && newInMinutes >= exInMinutes)
+          );
+          
+          if (hasOverlap) {
+            return {
+              hasOverlap: true,
+              message: `Time slot overlap detected: ${od.timeOut} - ${od.timeIn} already exists for ${existingDateOut.toLocaleDateString()}`
+            };
+          }
+        }
+      }
+    } else {
+      // For single/multiple day OD, check date overlap (existing logic)
+      for (const od of existingODs) {
+        // Skip if rejected, denied, or cancelled
+        if (['Rejected', 'Denied', 'Cancelled'].includes(od.initialStatus)) continue;
+        
+        const existingDateOut = new Date(od.dateOut);
+        const existingDateIn = new Date(od.dateIn);
+        
+        const hasOverlap = (
+          (newDateOut >= existingDateOut && newDateOut <= existingDateIn) ||
+          (newDateIn >= existingDateOut && newDateIn <= existingDateIn) ||
+          (newDateOut <= existingDateOut && newDateIn >= existingDateIn)
+        );
+        
+        if (hasOverlap) {
+          return {
+            hasOverlap: true,
+            message: `OD already exists for the period ${existingDateOut.toLocaleDateString()} to ${existingDateIn.toLocaleDateString()}`
+          };
+        }
       }
     }
     
     return { hasOverlap: false };
   } catch (err) {
     console.error('Error checking overlapping ODs:', err);
-    return { hasOverlap: false }; // Allow submission if check fails
+    return { hasOverlap: false };
   }
 };
-
   const handleSubmit = async (e) => {
     e.preventDefault();
     const validationError = validateForm();
