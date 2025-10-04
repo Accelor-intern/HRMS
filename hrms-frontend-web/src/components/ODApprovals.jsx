@@ -582,7 +582,7 @@ function ODApprovals() {
             onPageChange={setCurrentPage}
             onItemsPerPageChange={setItemsPerPage}
           />
-// Replace your existing Dialog component (the one for OD Details) with this code:
+
 
 <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
   <DialogContent className="max-w-lg p-6 max-h-[80vh] overflow-y-auto">
