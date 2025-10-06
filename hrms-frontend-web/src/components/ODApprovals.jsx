@@ -733,55 +733,68 @@ function ODApprovals() {
             </div>
           )}
 
-          {/* Status History */}
-          <div className="bg-purple-50 p-4 rounded-lg">
-            <h3 className="font-semibold text-lg mb-3 text-purple-700">Status History</h3>
-            <div className="space-y-2">
-              {selectedOD.statusHistory?.length > 0 ? (
-                <ul className="space-y-2">
-                  {selectedOD.statusHistory.map((history, index) => (
-                    <li 
-                      key={index} 
-                      className="p-3 bg-white rounded border border-purple-200"
-                    >
-                      <div className="flex items-start gap-2">
-                        <span className="text-lg">📅</span>
-                        <div className="flex-1">
-                          <p className="font-medium text-sm">
-                            <span className="text-purple-600 uppercase">{history.stage}:</span>{" "}
-                            <span className={`${
-                              history.status === 'Approved' || history.status === 'Allowed' 
-                                ? 'text-green-600' 
-                                : history.status === 'Rejected' || history.status === 'Denied'
-                                ? 'text-red-600'
-                                : 'text-slate-600'
-                            }`}>
-                              {history.status}
-                            </span>
-                          </p>
-                          {history.reason && (
-                            <p className="text-xs text-slate-600 mt-1">
-                              Reason: {history.reason}
-                            </p>
-                          )}
-                          <p className="text-xs text-slate-500 mt-1">
-                            {formatDate(history.changedAt)} at{" "}
-                            {new Date(history.changedAt).toLocaleTimeString('en-IN', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              hour12: true
-                            })}
-                          </p>
-                        </div>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-sm text-slate-500">No status history available</p>
-              )}
+    {/* Status History */}
+<div className="bg-purple-50 p-4 rounded-lg">
+  <h3 className="font-semibold text-lg mb-3 text-purple-700">Status History</h3>
+  <div className="space-y-2">
+    {selectedOD.statusHistory?.length > 0 ? (
+      <ul className="space-y-2">
+        {selectedOD.statusHistory.map((history, index) => (
+          <li 
+            key={index} 
+            className="p-3 bg-white rounded border border-purple-200"
+          >
+            <div className="flex items-start gap-2">
+              <span className="text-lg">📅</span>
+              <div className="flex-1">
+                <p className="font-medium text-sm">
+                  <span className="text-purple-600 uppercase">{history.stage}:</span>{" "}
+                  <span className={`${
+                    history.status === 'Approved' || history.status === 'Allowed' 
+                      ? 'text-green-600' 
+                      : history.status === 'Rejected' || history.status === 'Denied'
+                      ? 'text-red-600'
+                      : 'text-slate-600'
+                  }`}>
+                    {history.status}
+                  </span>
+                </p>
+                
+                {/* ADD THIS APPROVER NAME DISPLAY */}
+                {history.changedBy && (
+                  <p className="text-xs text-blue-600 font-medium mt-1">
+                    By: {typeof history.changedBy === 'object' 
+                      ? history.changedBy.name 
+                      : 'Unknown'}
+                    {typeof history.changedBy === 'object' && history.changedBy.employeeId && (
+                      <span className="text-slate-500"> ({history.changedBy.employeeId})</span>
+                    )}
+                  </p>
+                )}
+                
+                {history.reason && (
+                  <p className="text-xs text-slate-600 mt-1">
+                    Reason: {history.reason}
+                  </p>
+                )}
+                <p className="text-xs text-slate-500 mt-1">
+                  {formatDate(history.changedAt)} at{" "}
+                  {new Date(history.changedAt).toLocaleTimeString('en-IN', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    hour12: true
+                  })}
+                </p>
+              </div>
             </div>
-          </div>
+          </li>
+        ))}
+      </ul>
+    ) : (
+      <p className="text-sm text-slate-500">No status history available</p>
+    )}
+  </div>
+</div>
         </div>
       );
     })()}
