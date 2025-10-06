@@ -509,7 +509,7 @@ function EmployeeDashboard() {
                     <span className="font-semibold text-orange-600">{data.attendance.halfDay}</span>
                   </div>
                 )}
-                <div className="pt-4 border-t border-gray-100 grid grid-cols-2 gap-4">
+                {/* <div className="pt-4 border-t border-gray-100 grid grid-cols-2 gap-4">
                   <div>
                     <p className="text-xs font-medium text-gray-500">This Month</p>
                     <p className="text-lg font-bold text-green-600">
@@ -522,7 +522,7 @@ function EmployeeDashboard() {
                       {data.attendance.monthlyAbsent || 0} Days
                     </p>
                   </div>
-                </div>
+                </div> */}
               </CardContent>
             </Card>
 
