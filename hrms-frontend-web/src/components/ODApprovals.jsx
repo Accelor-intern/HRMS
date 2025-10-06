@@ -582,102 +582,209 @@ function ODApprovals() {
             onPageChange={setCurrentPage}
             onItemsPerPageChange={setItemsPerPage}
           />
-
-
+{/* OD Details Dialog with Punch Times */}
 <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>
-  <DialogContent className="max-w-lg p-6 max-h-[80vh] overflow-y-auto">
+  <DialogContent className="max-w-2xl p-6 max-h-[85vh] overflow-y-auto">
     <DialogHeader>
-      <DialogTitle>OD Details</DialogTitle>
-      <DialogDescription>Detailed view of the OD request.</DialogDescription>
+      <DialogTitle className="text-2xl font-bold">OD Request Details</DialogTitle>
+      <DialogDescription>Complete information about the OD request</DialogDescription>
     </DialogHeader>
-    {selectedOD && (
-      <div className="space-y-4">
-        <p>
-          <strong>Name:</strong> {selectedOD.name}
-        </p>
-        <p>
-          <strong>Designation:</strong> {selectedOD.designation}
-        </p>
-        <p>
-          <strong>Department:</strong> {selectedOD.department?.name}
-        </p>
-        <p>
-          <strong>Date Out:</strong> {formatDate(selectedOD.dateOut)}
-        </p>
-        <p>
-          <strong>Time Out:</strong> {selectedOD.timeOut || "N/A"}
-        </p>
-        <p>
-          <strong>Date In:</strong> {formatDate(selectedOD.dateIn)}
-        </p>
-        <p>
-          <strong>Time In:</strong> {selectedOD.timeIn || "N/A"}
-        </p>
-        <p>
-          <strong>Purpose:</strong> {selectedOD.purpose}
-        </p>
-        <p>
-          <strong>Place/Unit Visit:</strong> {selectedOD.placeUnitVisit}
-        </p>
-        <p>
-          <strong>OD Type:</strong> {selectedOD.odType}{" "}
-          {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}
-        </p>
-        <p>
-          <strong>Status History:</strong>
-          <ul className="list-disc pl-5 mt-2">
-            {selectedOD.statusHistory?.map((history, index) => (
-              <li key={index}>
-                <strong>{history.stage.toUpperCase()}:</strong> {history.status}
-                {history.reason && ` (Reason: ${history.reason})`}
-                {" on "} {formatDate(history.changedAt)} {new Date(history.changedAt).toLocaleTimeString()}
-              </li>
-            ))}
-          </ul>
-        </p>
+    
+    {selectedOD && (() => {
+      // Remove duplicate punch times
+      const getUniquePunchTimes = (punchTimes) => {
+        if (!punchTimes || punchTimes.length === 0) return [];
+        const uniquePunches = punchTimes.reduce((acc, punch) => {
+          const key = punch.recordedAt || `${punch.actualTimeOut}-${punch.actualTimeIn}`;
+          if (!acc.find(p => (p.recordedAt || `${p.actualTimeOut}-${p.actualTimeIn}`) === key)) {
+            acc.push(punch);
+          }
+          return acc;
+        }, []);
+        return uniquePunches;
+      };
 
-        {/* Actual Punch Times Section */}
-        {selectedOD.actualPunchTimes && selectedOD.actualPunchTimes.length > 0 && (
-          <div className="border-t pt-4 mt-4">
-            <h4 className="font-semibold text-lg mb-2 text-primary">
-              Actual Punch Times (ESSL)
-            </h4>
-            <div className="space-y-2">
-              {(() => {
-                // Remove duplicates based on recordedAt timestamp
-                const uniquePunches = selectedOD.actualPunchTimes.reduce((acc, punch) => {
-                  const key = punch.recordedAt || `${punch.actualTimeOut}-${punch.actualTimeIn}`;
-                  if (!acc.find(p => (p.recordedAt || `${p.actualTimeOut}-${p.actualTimeIn}`) === key)) {
-                    acc.push(punch);
-                  }
-                  return acc;
-                }, []);
-                
-                return uniquePunches.map((punch, idx) => (
-                  <div key={punch.punchId || punch.recordedAt || idx} className="p-3 rounded-lg bg-muted/30">
-                    <p>
-                      <strong>Time Out:</strong>{" "}
-                      {punch.actualTimeOut 
-                        ? new Date(punch.actualTimeOut).toLocaleString() 
-                        : "N/A"}
-                    </p>
-                    <p>
-                      <strong>Time In:</strong>{" "}
-                      {punch.actualTimeIn 
-                        ? new Date(punch.actualTimeIn).toLocaleString() 
-                        : "N/A"}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      Recorded: {punch.recordedAt ? new Date(punch.recordedAt).toLocaleString() : "N/A"}
-                    </p>
-                  </div>
-                ));
-              })()}
+      const formatDateTime = (date) => {
+        if (!date) return "N/A";
+        return new Date(date).toLocaleString('en-IN', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: true
+        });
+      };
+
+      const uniquePunchTimes = getUniquePunchTimes(selectedOD.actualPunchTimes);
+
+      return (
+        <div className="space-y-6">
+          {/* Employee Information */}
+          <div className="bg-slate-50 p-4 rounded-lg">
+            <h3 className="font-semibold text-lg mb-3 text-slate-700">Employee Information</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <span className="text-sm text-slate-600">Name:</span>
+                <p className="font-medium">{selectedOD.name}</p>
+              </div>
+              <div>
+                <span className="text-sm text-slate-600">Employee ID:</span>
+                <p className="font-medium">{selectedOD.employeeId}</p>
+              </div>
+              <div>
+                <span className="text-sm text-slate-600">Designation:</span>
+                <p className="font-medium">{selectedOD.designation}</p>
+              </div>
+              <div>
+                <span className="text-sm text-slate-600">Department:</span>
+                <p className="font-medium">{selectedOD.department?.name || "N/A"}</p>
+              </div>
             </div>
           </div>
-        )}
-      </div>
-    )}
+
+          {/* OD Details */}
+          <div className="bg-blue-50 p-4 rounded-lg">
+            <h3 className="font-semibold text-lg mb-3 text-blue-700">OD Details</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <span className="text-sm text-blue-600">OD Type:</span>
+                <p className="font-medium">
+                  {selectedOD.odType} {selectedOD.subtype ? `(${selectedOD.subtype})` : ""}
+                </p>
+              </div>
+              <div>
+                <span className="text-sm text-blue-600">Date Out:</span>
+                <p className="font-medium">{formatDate(selectedOD.dateOut)}</p>
+              </div>
+              <div>
+                <span className="text-sm text-blue-600">Time Out:</span>
+                <p className="font-medium">{selectedOD.timeOut || "N/A"}</p>
+              </div>
+              <div>
+                <span className="text-sm text-blue-600">Date In:</span>
+                <p className="font-medium">{formatDate(selectedOD.dateIn)}</p>
+              </div>
+              <div>
+                <span className="text-sm text-blue-600">Time In:</span>
+                <p className="font-medium">{selectedOD.timeIn || "N/A"}</p>
+              </div>
+              <div className="col-span-2">
+                <span className="text-sm text-blue-600">Purpose:</span>
+                <p className="font-medium">{selectedOD.purpose}</p>
+              </div>
+              <div className="col-span-2">
+                <span className="text-sm text-blue-600">Place/Unit Visit:</span>
+                <p className="font-medium">{selectedOD.placeUnitVisit}</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Actual Punch Times from ESSL */}
+          {uniquePunchTimes.length > 0 ? (
+            <div className="bg-green-50 p-4 rounded-lg border border-green-200">
+              <div className="flex items-center gap-2 mb-3">
+                <span className="text-2xl">🕒</span>
+                <h3 className="font-semibold text-lg text-green-700">
+                  Actual Punch Times (ESSL)
+                </h3>
+              </div>
+              <div className="space-y-3">
+                {uniquePunchTimes.map((punch, idx) => (
+                  <div 
+                    key={punch.punchId || punch.recordedAt || idx} 
+                    className="p-3 rounded-lg bg-white border border-green-200"
+                  >
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-xs text-green-600 font-medium">Punch Out:</span>
+                        <p className="font-semibold text-sm">
+                          {punch.actualTimeOut 
+                            ? formatDateTime(punch.actualTimeOut)
+                            : "Not recorded"}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="text-xs text-green-600 font-medium">Punch In:</span>
+                        <p className="font-semibold text-sm">
+                          {punch.actualTimeIn 
+                            ? formatDateTime(punch.actualTimeIn)
+                            : "Not recorded"}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-2 pt-2 border-t border-green-100">
+                      <span className="text-xs text-slate-500">
+                        Recorded: {punch.recordedAt ? formatDateTime(punch.recordedAt) : "N/A"}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg">
+              <div className="flex items-center gap-2">
+                <span className="text-xl">⚠️</span>
+                <p className="text-amber-800 text-sm">
+                  No actual punch times recorded yet from ESSL system.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Status History */}
+          <div className="bg-purple-50 p-4 rounded-lg">
+            <h3 className="font-semibold text-lg mb-3 text-purple-700">Status History</h3>
+            <div className="space-y-2">
+              {selectedOD.statusHistory?.length > 0 ? (
+                <ul className="space-y-2">
+                  {selectedOD.statusHistory.map((history, index) => (
+                    <li 
+                      key={index} 
+                      className="p-3 bg-white rounded border border-purple-200"
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className="text-lg">📅</span>
+                        <div className="flex-1">
+                          <p className="font-medium text-sm">
+                            <span className="text-purple-600 uppercase">{history.stage}:</span>{" "}
+                            <span className={`${
+                              history.status === 'Approved' || history.status === 'Allowed' 
+                                ? 'text-green-600' 
+                                : history.status === 'Rejected' || history.status === 'Denied'
+                                ? 'text-red-600'
+                                : 'text-slate-600'
+                            }`}>
+                              {history.status}
+                            </span>
+                          </p>
+                          {history.reason && (
+                            <p className="text-xs text-slate-600 mt-1">
+                              Reason: {history.reason}
+                            </p>
+                          )}
+                          <p className="text-xs text-slate-500 mt-1">
+                            {formatDate(history.changedAt)} at{" "}
+                            {new Date(history.changedAt).toLocaleTimeString('en-IN', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                              hour12: true
+                            })}
+                          </p>
+                        </div>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-slate-500">No status history available</p>
+              )}
+            </div>
+          </div>
+        </div>
+      );
+    })()}
   </DialogContent>
 </Dialog>
 

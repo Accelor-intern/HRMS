@@ -263,57 +263,57 @@ async function syncESSLAttendance() {
   }
 }
 
-// Process RawPunchlog to Attendance
-async function processToAttendance() {
-  try {
-    const unprocessedLogs = await RawPunchlog.find({ processed: false });
-    const attendanceRecords = {};
+// // Process RawPunchlog to Attendance
+// async function processToAttendance() {
+//   try {
+//     const unprocessedLogs = await RawPunchlog.find({ processed: false });
+//     const attendanceRecords = {};
 
-    unprocessedLogs.forEach(log => {
-      const key = `${log.UserID}_${log.LogDate.toISOString().split('T')[0]}`;
-      if (!attendanceRecords[key]) {
-        attendanceRecords[key] = {
-          userId: log.UserID,
-          LogDate: log.LogDate,
-          inTime: null,
-          outTime: null,
-        };
-      }
+//     unprocessedLogs.forEach(log => {
+//       const key = `${log.UserID}_${log.LogDate.toISOString().split('T')[0]}`;
+//       if (!attendanceRecords[key]) {
+//         attendanceRecords[key] = {
+//           userId: log.UserID,
+//           LogDate: log.LogDate,
+//           inTime: null,
+//           outTime: null,
+//         };
+//       }
 
-      if (log.Direction === 'in' && !attendanceRecords[key].inTime) {
-        attendanceRecords[key].inTime = log.LogTime;
-      } else if (log.Direction === 'out') {
-        attendanceRecords[key].outTime = log.LogTime;
-      }
-    });
+//       if (log.Direction === 'in' && !attendanceRecords[key].inTime) {
+//         attendanceRecords[key].inTime = log.LogTime;
+//       } else if (log.Direction === 'out') {
+//         attendanceRecords[key].outTime = log.LogTime;
+//       }
+//     });
 
-    const attendanceDocs = Object.values(attendanceRecords);
-    for (const doc of attendanceDocs) {
-      await Attendance.updateOne(
-        { userId: doc.userId, LogDate: doc.LogDate },
-        { $set: { inTime: doc.inTime, outTime: doc.outTime, updatedAt: new Date() } },
-        { upsert: true }
-      );
-    }
+//     const attendanceDocs = Object.values(attendanceRecords);
+//     for (const doc of attendanceDocs) {
+//       await Attendance.updateOne(
+//         { userId: doc.userId, LogDate: doc.LogDate },
+//         { $set: { inTime: doc.inTime, outTime: doc.outTime, updatedAt: new Date() } },
+//         { upsert: true }
+//       );
+//     }
 
-    await RawPunchlog.updateMany({ processed: false }, { processed: true });
-    console.log(`Processed ${attendanceDocs.length} attendance records`);
-  } catch (error) {
-    console.error('Error processing to Attendance:', error.message);
-    throw error;
-  }
-}
+//     await RawPunchlog.updateMany({ processed: false }, { processed: true });
+//     console.log(`Processed ${attendanceDocs.length} attendance records`);
+//   } catch (error) {
+//     console.error('Error processing to Attendance:', error.message);
+//     throw error;
+//   }
+// }
 
-// ESSL Attendance Endpoint
-app.get('/api/attendance/essl', async (req, res) => {
-  try {
-    const result = await syncESSLAttendance();
-    res.json(result);
-  } catch (error) {
-    console.error('Error fetching ESSL attendance:', error.message, error.response ? error.response.data : '');
-    res.status(500).send('Error fetching attendance data');
-  }
-});
+// // ESSL Attendance Endpoint
+// app.get('/api/attendance/essl', async (req, res) => {
+//   try {
+//     const result = await syncESSLAttendance();
+//     res.json(result);
+//   } catch (error) {
+//     console.error('Error fetching ESSL attendance:', error.message, error.response ? error.response.data : '');
+//     res.status(500).send('Error fetching attendance data');
+//   }
+// });
 
 // MongoDB Connection
 mongoose.connect(process.env.MONGO_URI)
@@ -328,7 +328,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 34 12 * * *', async () => {
+        cron.schedule('0 05 19 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -352,7 +352,7 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('42 12 * * *', async () => {
+  cron.schedule('03 20 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');

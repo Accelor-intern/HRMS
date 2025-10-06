@@ -859,7 +859,7 @@ router.patch('/:id', auth, async (req, res) => {
 
 
 // Updated GET / in od.js
-// Get ODs
+// Get ODs - For viewing own OD requests
 router.get('/', auth, async (req, res) => {
   try {
     const user = await Employee.findById(req.user.id);
@@ -899,17 +899,23 @@ router.get('/', auth, async (req, res) => {
       query.department = departmentId;
     }
 
-    if (req.user.role === 'Employee') {
+    // Role-based filtering
+    // **FIXED: Both Employee and HOD see only their own requests on this page**
+    if (req.user.role === 'Employee' || req.user.role === 'HOD') {
       query.employeeId = user.employeeId;
-    } else if (req.user.role === 'HOD') {
-      query.department = user.department;
     }
+    // Admin sees all (no additional filtering needed)
 
     if (status && status !== 'all') {
-      // Adjusted for dynamic status Map: Find ODs where any status level matches the filter
-      // Note: This may not be perfect for "overall" status; consider computing overall in frontend or aggregation
-      query.$or = Array.from({ length: 5 }, (_, i) => ({ [`status.level${i+1}.status`]: status })); // Assuming up to 5 levels
-      query.$or.push({ initialStatus: status });
+      const statusConditions = [
+        { initialStatus: status }
+      ];
+      
+      for (let i = 1; i <= 5; i++) {
+        statusConditions.push({ [`status.level${i}.status`]: status });
+      }
+      
+      query.$or = statusConditions;
     }
 
     if (odType && odType !== 'all') {
@@ -931,9 +937,9 @@ router.get('/', auth, async (req, res) => {
       endDate.setHours(23, 59, 59, 999);
       if (!query.dateOut) query.dateOut = {};
       query.dateOut.$lte = endDate;
-      // Note: Changed from dateIn to dateOut for consistency in filtering by out date range
-      // If you need to filter by dateIn, revert or add separately
     }
+
+    console.log('Final query:', JSON.stringify(query, null, 2));
 
     const total = await OD.countDocuments(query);
     let odRecords = await OD.find(query)
@@ -965,7 +971,6 @@ router.get('/', auth, async (req, res) => {
       approverMap[emp._id.toString()] = emp.name;
     });
 
-    // Convert to plain objects if needed
     odRecords = odRecords.map(od => od.toObject());
 
     res.json({ odRecords, total, approverMap });
@@ -974,6 +979,8 @@ router.get('/', auth, async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
+
 // // Approve OD (ORIGINAL OGG)
 // router.put('/:id/approve', auth, role(['HOD', 'CEO', 'Admin']), async (req, res) => {
 //   try {
