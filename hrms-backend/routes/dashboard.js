@@ -10,9 +10,10 @@ import PunchMissed from '../models/PunchMissed.js';
 import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import { buildAttendanceData } from '../utils/attendanceUtils.js';
+
 const router = express.Router();
 
-const quotes = [
+const motivationalQuotes = [
   'Fall in love with the process ❤️‍🔥✨',
   'Keep pushing forward 🚀💼',
   'Embrace the journey 🌄🛤️',
@@ -20,14 +21,301 @@ const quotes = [
   'Believe in Yourself 💡✨',
   'Trust the Process 🌱🙌',
   'This too shall pass ⏳🕊️',
+  'Success is the sum of small efforts repeated day in and day out',
+  'Your only limit is you',
+  'Dream bigger. Do bigger',
+  'Wake up with determination. Go to bed with satisfaction',
+  'Push yourself, because no one else is going to do it for you',
+  'Great things never come from comfort zones',
+  'Dream it. Wish it. Do it',
+  'Success doesn\'t just find you. You have to go out and get it',
+  'The harder you work for something, the greater you\'ll feel when you achieve it',
+  'Don\'t stop when you\'re tired. Stop when you\'re done',
+  'Do something today that your future self will thank you for',
+  'Little things make big days',
+  'It\'s going to be hard, but hard does not mean impossible',
+  'Don\'t wait for opportunity. Create it',
+  'Sometimes we\'re tested not to show our weaknesses, but to discover our strengths',
+  'The key to success is to focus on goals, not obstacles',
+  'Dream it. Believe it. Build it'
 ];
 
-// Get dashboard statistics
+// Get random motivational quote
+router.get('/quote', auth, (req, res) => {
+  try {
+    const randomQuote = motivationalQuotes[Math.floor(Math.random() * motivationalQuotes.length)];
+    res.json({ quote: randomQuote });
+  } catch (err) {
+    console.error('Error fetching quote:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get today's attendance for employee
+router.get('/my-attendance', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    
+    // Get current date in IST
+    const now = new Date();
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(now.getTime() + istOffset);
+    
+    // Set to start of day in IST
+    const startOfDay = new Date(istNow);
+    startOfDay.setHours(0, 0, 0, 0);
+    
+    // Convert to UTC for database query
+    const startOfDayUTC = new Date(startOfDay.getTime() - istOffset);
+    const endOfDayUTC = new Date(startOfDayUTC);
+    endOfDayUTC.setHours(23, 59, 59, 999);
+
+    console.log('Searching for attendance records for employeeId:', employeeId);
+    console.log('Date range (UTC):', startOfDayUTC.toISOString(), 'to', endOfDayUTC.toISOString());
+    console.log('Current IST time:', istNow.toString());
+
+    // Fetch today's attendance record
+    const attendanceRecord = await Attendance.findOne({
+      employeeId,
+      logDate: { $gte: startOfDayUTC, $lte: endOfDayUTC }
+    }).select('status timeIn timeOut ot halfDay currentShift logDate');
+
+    if (!attendanceRecord) {
+      // For testing purposes with future dates, let's also check for any recent records
+      console.log('No record found for today, checking for any recent records...');
+      const anyRecentRecord = await Attendance.findOne({
+        employeeId
+      }).sort({ logDate: -1 }).select('status timeIn timeOut ot halfDay currentShift logDate');
+      
+      if (anyRecentRecord) {
+        console.log('Found recent record:', anyRecentRecord);
+        // Use this record for testing purposes
+        const totalHours = calculateTotalHours(anyRecentRecord, istNow);
+        
+        // Get month statistics based on the record's date
+        const recordDate = new Date(anyRecentRecord.logDate);
+        const startOfMonth = new Date(recordDate.getFullYear(), recordDate.getMonth(), 1);
+        const endOfMonth = new Date(recordDate.getFullYear(), recordDate.getMonth() + 1, 0);
+        endOfMonth.setHours(23, 59, 59, 999);
+        
+        const startOfMonthUTC = new Date(startOfMonth.getTime() - istOffset);
+        const endOfMonthUTC = new Date(endOfMonth.getTime() - istOffset);
+
+        const monthlyAttendance = await Attendance.find({
+          employeeId,
+          logDate: { $gte: startOfMonthUTC, $lte: endOfMonthUTC }
+        }).select('status');
+
+        const monthlyPresent = monthlyAttendance.filter(record => 
+          record.status && (
+            record.status.includes('Present') || 
+            record.status === 'Leave (Approved)'
+          )
+        ).length;
+
+        const monthlyAbsent = monthlyAttendance.filter(record => 
+          record.status === 'Absent' || record.status === 'AWI'
+        ).length;
+
+        return res.json({
+          todayStatus: anyRecentRecord.status,
+          checkInTime: anyRecentRecord.timeIn,
+          checkOutTime: anyRecentRecord.timeOut,
+          totalHoursToday: totalHours,
+          overtimeMinutes: anyRecentRecord.ot || 0,
+          halfDay: anyRecentRecord.halfDay,
+          currentShift: anyRecentRecord.currentShift,
+          monthlyPresent,
+          monthlyAbsent,
+          debugInfo: {
+            usingTestRecord: true,
+            recordDate: anyRecentRecord.logDate,
+            currentDate: now.toISOString()
+          }
+        });
+      }
+      
+      console.log('No attendance record found for employee:', employeeId);
+      return res.json({
+        todayStatus: 'Not Marked',
+        checkInTime: null,
+        checkOutTime: null,
+        totalHoursToday: '0h 0m',
+        overtimeMinutes: 0,
+        halfDay: null,
+        currentShift: 'General (09:00-17:30)',
+        monthlyPresent: 0,
+        monthlyAbsent: 0,
+        debugInfo: {
+          usingDefault: true,
+          searchedDateRange: {
+            start: startOfDayUTC.toISOString(),
+            end: endOfDayUTC.toISOString()
+          },
+          istTime: istNow.toString()
+        }
+      });
+    }
+
+    // Calculate total hours worked
+    const totalHours = calculateTotalHours(attendanceRecord, istNow);
+
+    // Get month statistics
+    const startOfMonth = new Date(istNow.getFullYear(), istNow.getMonth(), 1);
+    const endOfMonth = new Date(istNow.getFullYear(), istNow.getMonth() + 1, 0);
+    endOfMonth.setHours(23, 59, 59, 999);
+    
+    const startOfMonthUTC = new Date(startOfMonth.getTime() - istOffset);
+    const endOfMonthUTC = new Date(endOfMonth.getTime() - istOffset);
+
+    const monthlyAttendance = await Attendance.find({
+      employeeId,
+      logDate: { $gte: startOfMonthUTC, $lte: endOfMonthUTC }
+    }).select('status');
+
+    const monthlyPresent = monthlyAttendance.filter(record => 
+      record.status && (
+        record.status.includes('Present') || 
+        record.status === 'Leave (Approved)'
+      )
+    ).length;
+
+    const monthlyAbsent = monthlyAttendance.filter(record => 
+      record.status === 'Absent' || record.status === 'AWI'
+    ).length;
+
+    res.json({
+      todayStatus: attendanceRecord.status,
+      checkInTime: attendanceRecord.timeIn,
+      checkOutTime: attendanceRecord.timeOut,
+      totalHoursToday: totalHours,
+      overtimeMinutes: attendanceRecord.ot || 0,
+      halfDay: attendanceRecord.halfDay,
+      currentShift: attendanceRecord.currentShift,
+      monthlyPresent,
+      monthlyAbsent,
+      debugInfo: {
+        recordFound: true,
+        recordDate: attendanceRecord.logDate,
+        currentDate: now.toISOString()
+      }
+    });
+
+  } catch (err) {
+    console.error('Error fetching attendance:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Helper function to calculate total hours
+function calculateTotalHours(record, istNow) {
+  let totalHours = '0h 0m';
+  
+  if (record.timeIn && record.timeOut) {
+    const timeInParts = record.timeIn.split(':');
+    const timeOutParts = record.timeOut.split(':');
+    
+    const timeInMinutes = parseInt(timeInParts[0]) * 60 + parseInt(timeInParts[1]);
+    const timeOutMinutes = parseInt(timeOutParts[0]) * 60 + parseInt(timeOutParts[1]);
+    
+    let diffMinutes = timeOutMinutes - timeInMinutes;
+    if (diffMinutes < 0) {
+      diffMinutes += 24 * 60; // Handle next day checkout
+    }
+    
+    const hours = Math.floor(diffMinutes / 60);
+    const minutes = diffMinutes % 60;
+    totalHours = `${hours}h ${minutes}m`;
+  } else if (record.timeIn) {
+    // Calculate hours from check-in to now
+    const timeInParts = record.timeIn.split(':');
+    const timeInMinutes = parseInt(timeInParts[0]) * 60 + parseInt(timeInParts[1]);
+    
+    const currentMinutes = istNow.getHours() * 60 + istNow.getMinutes();
+    let diffMinutes = currentMinutes - timeInMinutes;
+    
+    if (diffMinutes > 0) {
+      const hours = Math.floor(diffMinutes / 60);
+      const minutes = diffMinutes % 60;
+      totalHours = `${hours}h ${minutes}m`;
+    }
+  }
+  
+  return totalHours;
+}
+
+// Get current shift details for employee
+router.get('/my-shift', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (req, res) => {
+  try {
+    const { employeeId } = req.user;
+    
+    const employee = await Employee.findOne({ employeeId })
+      .select('shift shiftEffectiveFrom shiftValidUpto upcomingShifts employeeId name designation')
+      .populate('department', 'name');
+
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Parse shift timing from shift name
+    const getShiftTiming = (shiftName) => {
+      const timingMap = {
+        'General (09:00-17:30)': { start: '09:00 AM', end: '05:30 PM', break: '1 hour' },
+        'General': { start: '09:00 AM', end: '05:30 PM', break: '1 hour' },
+        'Shift A (06:00-14:30)': { start: '06:00 AM', end: '02:30 PM', break: '30 minutes' },
+        'A Shift': { start: '06:00 AM', end: '02:30 PM', break: '30 minutes' },
+        'Shift B (14:00-22:30)': { start: '02:00 PM', end: '10:30 PM', break: '30 minutes' },
+        'B Shift': { start: '02:00 PM', end: '10:30 PM', break: '30 minutes' },
+        'Shift C (22:00-06:30)': { start: '10:00 PM', end: '06:30 AM', break: '30 minutes' },
+        'C Shift': { start: '10:00 PM', end: '06:30 AM', break: '30 minutes' },
+        'Regular': { start: '09:00 AM', end: '05:30 PM', break: '1 hour' }
+      };
+      return timingMap[shiftName] || { start: '09:00 AM', end: '05:30 PM', break: '1 hour' };
+    };
+
+    const currentShiftTiming = getShiftTiming(employee.shift);
+
+    // Format upcoming shifts if any
+    const upcomingShifts = employee.upcomingShifts && employee.upcomingShifts.length > 0
+      ? employee.upcomingShifts.map(shift => ({
+          shiftName: shift.shift,
+          effectiveFrom: shift.effectiveFrom,
+          validUpto: shift.validUpto,
+          timing: getShiftTiming(shift.shift)
+        }))
+      : [];
+
+    res.json({
+      currentShift: {
+        shiftName: employee.shift,
+        shiftTiming: `${currentShiftTiming.start} - ${currentShiftTiming.end}`,
+        breakTime: currentShiftTiming.break,
+        effectiveFrom: employee.shiftEffectiveFrom,
+        validUpto: employee.shiftValidUpto,
+        weeklyOff: 'Sunday' // You can make this dynamic based on company policy
+      },
+      upcomingShifts,
+      employee: {
+        employeeId: employee.employeeId,
+        name: employee.name,
+        designation: employee.designation,
+        department: employee.department ? employee.department.name : 'N/A'
+      }
+    });
+
+  } catch (err) {
+    console.error('Error fetching shift details:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Get dashboard statistics (existing route - keeping as is)
 router.get('/stats', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
     const { loginType, employeeId } = req.user;
     let departmentId = null;
-let excludedEmployeeIds = [];
+    let excludedEmployeeIds = [];
+    
     if (loginType === 'HOD') {
       const hod = await Employee.findOne({ employeeId }).select('department');
       excludedEmployeeIds.push(hod._id);
@@ -45,8 +333,8 @@ let excludedEmployeeIds = [];
     tomorrow.setDate(today.getDate() + 1);
 
     const employeeMatch = departmentId
-  ? { department: departmentId, status: 'Working', _id: { $nin: excludedEmployeeIds } }
-  : { status: 'Working' };
+      ? { department: departmentId, status: 'Working', _id: { $nin: excludedEmployeeIds } }
+      : { status: 'Working' };
 
     const employeeStats = await Employee.aggregate([
       { $match: employeeMatch },
@@ -139,12 +427,12 @@ let excludedEmployeeIds = [];
           OT.countDocuments(adminMatch),
           PunchMissed.countDocuments(adminPunchMissedMatch),
         ]);
-      pendingApprovals = {
-  leaves: leaveCount,
-  ods: odCount,
-  ots: otCount,
-  punchMissed: punchMissedCount
-};
+        pendingApprovals = {
+          leaves: leaveCount,
+          ods: odCount,
+          ots: otCount,
+          punchMissed: punchMissedCount
+        };
 
         console.log(`Admin pending counts: Leaves=${leaveCount}, ODs=${odCount}, OTs=${otCount}, PunchMissed=${punchMissedCount}`);
       } else if (loginType === 'CEO') {
@@ -163,12 +451,12 @@ let excludedEmployeeIds = [];
           OT.countDocuments(ceoMatch),
           PunchMissed.countDocuments(ceoPunchMissedMatch),
         ]);
-      pendingApprovals = {
-  leaves: leaveCount,
-  ods: odCount,
-  ots: otCount,
-  punchMissed: punchMissedCount
-};
+        pendingApprovals = {
+          leaves: leaveCount,
+          ods: odCount,
+          ots: otCount,
+          punchMissed: punchMissedCount
+        };
 
         console.log(`CEO pending counts: Leaves=${leaveCount}, ODs=${odCount}, OTs=${otCount}, PunchMissed=${punchMissedCount}`);
       } else if (loginType === 'HOD') {
@@ -192,12 +480,12 @@ let excludedEmployeeIds = [];
           OT.countDocuments(hodMatch),
           PunchMissed.countDocuments(hodMatch),
         ]);
-      pendingApprovals = {
-  leaves: leaveCount,
-  ods: odCount,
-  ots: otCount,
-  punchMissed: punchMissedCount
-};
+        pendingApprovals = {
+          leaves: leaveCount,
+          ods: odCount,
+          ots: otCount,
+          punchMissed: punchMissedCount
+        };
 
         console.log(`HOD pending counts: Leaves=${leaveCount}, ODs=${odCount}, OTs=${otCount}, PunchMissed=${punchMissedCount}`);
       }
@@ -215,11 +503,10 @@ let excludedEmployeeIds = [];
       ojtEmployees: employeeCounts.OJT,
       apprenticeEmployees: employeeCounts.Apprentice,
       presentToday,
-    pendingLeaves: pendingApprovals.leaves,
-pendingOD: pendingApprovals.ods,
-pendingOT: pendingApprovals.ots,
-pendingPunchMissed: pendingApprovals.punchMissed,
-
+      pendingLeaves: pendingApprovals.leaves,
+      pendingOD: pendingApprovals.ods,
+      pendingOT: pendingApprovals.ots,
+      pendingPunchMissed: pendingApprovals.punchMissed,
     };
 
     console.log(`Dashboard stats for ${loginType}:`, stats);

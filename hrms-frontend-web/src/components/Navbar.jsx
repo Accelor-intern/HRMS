@@ -28,7 +28,7 @@ function Navbar() {
           { text: "Acknowledge Leave", path: "/admin/approval-page" },
           { text: "Acknowledge OD", path: "/admin/approve-od" },
           { text: "Acknowledge OT", path: "/admin/approve-ot" },
-          { text: "Acknowledge Punch Missed", path: "/admin/approve-punch-missed" },
+       //   { text: "Acknowledge Punch Missed", path: "/admin/approve-punch-missed" },
         ],
       },
       { text: "Payroll Download", path: "/admin/payroll-download" },
@@ -44,8 +44,8 @@ function Navbar() {
       { text: "Attendance", path: "/ceo/attendance" },
       { text: "Approve Leaves", path: "/ceo/approve-leaves" },
       { text: "Approve OT", path: "/ceo/approve-ot" },
-      { text: "Approve Punch Missed", path: "/ceo/approve-punch-missed" },
-      { text: "Approval Page", path: "/ceo/approval-page" },
+    //  { text: "Approve Punch Missed", path: "/ceo/approve-punch-missed" },
+      { text: "Leave Approval Page", path: "/ceo/approval-page" },
       { text: "OD Approval", path: "/ceo/od-approval-page" },
     ],
     HOD: [
@@ -60,12 +60,12 @@ function Navbar() {
               text: "Approvals",
               subItems: [
                  { text: "Approve Leave", path: "/hod/approval-page" },
-                { text: "Approve OD", path: "/hod/approve-od" },
+              
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL","Inspection","Testing"].includes(user.department.name)
                   ? [{ text: "Approve OT", path: "/hod/approve-ot" }]
                   : []),
-                { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
+              //  { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
                 { text: "OD Approvals", path: "/hod/od-approval-page" },
                 { text: "Approve OT", path: "/hod/approve-ot" },
               ],
@@ -78,7 +78,7 @@ function Navbar() {
               subItems: [
                 { text: "Apply Leave", path: "/hod/leave" },
                 { text: "Apply OD", path: "/hod/od" },
-                { text: "Apply Punch Missed", path: "/hod/punch-missed" },
+              //  { text: "Apply Punch Missed", path: "/hod/punch-missed" },
               ],
             },
             {
@@ -86,15 +86,15 @@ function Navbar() {
               subItems: [
               //  { text: "Applied Leave", path: "/hod/hod-my-leave-list" },
                 { text: "Applied Leave", path: "/hod/leave-list" },
-                { text: "Applied OD", path: "/hod/hod-od-list" },
-                 { text: "Applied OD", path: "/employee/od-list" },
+               { text: "Applied OD", path: "/hod/approve-od" },
+               
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) &&
                 user?.designation &&
                 ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
                   ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
                   : []),
-                { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
+               // { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
               ],
             },
            
@@ -108,7 +108,7 @@ function Navbar() {
         subItems: [
           { text: "Apply Leave", path: "/employee/leave" },
           { text: "Apply OD", path: "/employee/od" },
-          { text: "Apply Punch Missed", path: "/employee/punch-missed" },
+         // { text: "Apply Punch Missed", path: "/employee/punch-missed" },
         ],
       },
       {
@@ -122,7 +122,7 @@ function Navbar() {
           ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
             ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
             : []),
-          { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
+        //  { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
         ],
       },
        { text: "Approve Leave", path: "/employee/approval-page" },
