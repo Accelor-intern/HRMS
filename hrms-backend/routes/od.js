@@ -1841,6 +1841,10 @@ router.get('/my-approvals', auth, async (req, res) => {
     const odRecords = await OD.find(query)
       .populate('employee', 'name employeeId designation')
       .populate('department', 'name')
+       .populate({
+    path: 'statusHistory.changedBy',  // ADD THIS
+    select: 'name employeeId'          // ADD THIS
+  })
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(parseInt(limit))
