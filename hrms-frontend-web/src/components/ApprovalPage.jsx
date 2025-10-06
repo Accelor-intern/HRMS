@@ -91,7 +91,7 @@ const getLeaveDays = (leave, useApproved = true) => {
   const fromDate = new Date(leave.fullDay.from);
   const toDate = leave.fullDay.to ? new Date(leave.fullDay.to) : fromDate;
   
-  // CRITICAL FIX: Reset time to midnight for accurate date comparison
+  // Reset time to midnight for accurate date comparison
   fromDate.setUTCHours(0, 0, 0, 0);
   toDate.setUTCHours(0, 0, 0, 0);
   
@@ -101,10 +101,13 @@ const getLeaveDays = (leave, useApproved = true) => {
     const isFromOrToDate = current.getTime() === fromDate.getTime() || 
                            current.getTime() === toDate.getTime();
     
-    if (!isHoliday(current) || isFromOrToDate || 
-        leave.leaveType?.toLowerCase() === 'medical' || 
-        leave.leaveType?.toLowerCase().includes('restricted')) {
-      
+    // NEW: Only include working days OR medical/restricted holidays
+    // Don't include Sundays/holidays for regular leaves
+    const isWorkingDay = !isHoliday(current);
+    const allowNonWorkingDay = leave.leaveType?.toLowerCase() === 'medical' || 
+                               leave.leaveType?.toLowerCase().includes('restricted');
+    
+    if (isWorkingDay || (allowNonWorkingDay && isFromOrToDate)) {
       let duration = 'full';
       let session = '';
       
@@ -343,16 +346,18 @@ const handleApproveReject = async () => {
     });
   };
 
-  const formatDuration = (leave) => {
-    const daysList = getLeaveDays(leave, false); // Original for display
-    const days = calculateDays(daysList);
-    if (!leave.fullDay.to) {
-      const dur = leave.fullDay.fromDuration || 'full';
-      const ses = leave.fullDay.fromSession ? ` (${leave.fullDay.fromSession})` : '';
-      return dur === 'full' ? 'Full Day' : dur === 'half' ? `Half Day${ses}` : `Short Leave${ses}`;
-    }
-    return `${days} days`;
-  };
+const formatDuration = (leave) => {
+  // Use the corrected getLeaveDays which excludes Sundays
+  const daysList = getLeaveDays(leave, false);
+  const days = calculateDays(daysList);
+  
+  if (!leave.fullDay.to) {
+    const dur = leave.fullDay.fromDuration || 'full';
+    const ses = leave.fullDay.fromSession ? ` (${leave.fullDay.fromSession})` : '';
+    return dur === 'full' ? 'Full Day' : dur === 'half' ? `Half Day${ses}` : `Short Leave${ses}`;
+  }
+  return `${days} days`;
+};
 
   const getStatusColor = (status) => {
     switch (status) {

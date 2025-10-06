@@ -432,6 +432,14 @@ const validateLeaveDates = (segments) => {
   const errors = [];
   let totalWorkingDays = calculateTotalWorkingDays(segments);
 
+  // NEW: Validate minimum 1 day for multiple-day leaves
+  if (leaveGenre === "multiple" && totalWorkingDays < 1) {
+    errors.push({
+      message: "Multiple day leaves require at least 1 full working day. Current total is " + totalWorkingDays.toFixed(2) + " days."
+    });
+    return errors; // Return early to prevent further processing
+  }
+
   // Check if we have a valid 4-day scenario
   let hasValidFourDayScenario = false;
   

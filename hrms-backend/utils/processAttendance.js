@@ -68,7 +68,7 @@ async function processShiftCAttendance(employee, todayStart, yesterdayStart, all
           yesterdayAttendance.timeOut = timeOut;
 
           // >>>>>>>>>>>> ✅ DEFINE shiftEndMins HERE — OUTSIDE CONDITIONALS <<<<<<<<<<<<
-      const shiftEndMins = 6 * 60 + 30; // 06:30 → 390 mins
+      const shiftEndMins = 7 * 60 + 30; // 06:30 → 390 mins
 
           // Calculate OT if eligible
           if (isOTEligible && yesterdayAttendance.timeIn) {
@@ -120,6 +120,20 @@ async function processShiftCAttendance(employee, todayStart, yesterdayStart, all
       { $set: { processed: true } }
     );
     console.log(`  ✓ Marked ${morningLogIds.length} early morning logs as processed`);
+
+    // ➕ ADD THIS:
+for (let log of todayLogs) {
+  if (morningLogIds.includes(log._id.toString())) {
+    log.processed = true;
+  }
+}
+
+ const todayLogs = allLogs.filter(log => {
+    const logDate = new Date(log.LogDate);
+    const todayEnd = new Date(todayStart);
+    todayEnd.setUTCHours(23, 59, 59, 999);
+    return logDate >= todayStart && logDate <= todayEnd;
+  });
   }
 
   // ========================================================================
@@ -307,9 +321,89 @@ async function processShiftCAttendance(employee, todayStart, yesterdayStart, all
     }
   }
 
-  console.log(`=== Completed Shift C processing for ${employee.employeeId} ===\n`);
+  // ========================================================================
+// PART 5: Handle TODAY's remaining punches (outside 00:00-06:30 and 22:00-23:59) 
+// ⚠️ IGNORE DIRECTION — treat as potential IN for TODAY (covers cases like 21:21)
+// ========================================================================
+const todayRemainingLogs = todayLogs.filter(log => {
+  // Skip if already processed (e.g., by Part 1 or elsewhere)
+  if (log.processed) return false;
+
+  const [hours, minutes] = log.LogTime.split(':').map(Number);
+  const totalMinutes = hours * 60 + minutes;
+  return totalMinutes > (6 * 60 + 30) && totalMinutes < (22 * 60); // 06:31 to 21:59
+});
+
+if (todayRemainingLogs.length > 0) {
+  console.log(`\nProcessing TODAY's remaining punches (${todayRemainingLogs.length}) as potential IN for TODAY`);
+
+  todayRemainingLogs.sort((a, b) => a.LogTime.localeCompare(b.LogTime));
+
+  todayRemainingLogs.forEach(log => {
+    console.log(`  Remaining punch: ${log.LogTime} [${log.Direction}] on ${new Date(log.LogDate).toISOString()} — TREATED AS IN FOR TODAY`);
+  });
+
+  // Take the EARLIEST punch as timeIn for today
+  const firstPunch = todayRemainingLogs[0];
+  const timeIn = firstPunch.LogTime;
+
+  // Validate time format
+  if (!/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
+    console.warn(`  Invalid timeIn format: ${timeIn}. Skipping.`);
+  } else {
+    // Find or create TODAY's attendance record
+    let todayAttendance = await Attendance.findOne({
+      employeeId: employee.employeeId,
+      logDate: todayStart
+    });
+
+    const [inHours, inMinutes] = timeIn.split(':').map(Number);
+    const inTotalMins = inHours * 60 + inMinutes;
+    const lateWindowMins = 22 * 60 + 30; // 22:30
+    const status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+
+    if (todayAttendance) {
+      // Update timeIn if not set or if new time is earlier
+      if (!todayAttendance.timeIn || timeIn < todayAttendance.timeIn) {
+        todayAttendance.timeIn = timeIn;
+        todayAttendance.status = status;
+        todayAttendance.currentShift = currentShift;
+        todayAttendance.otEligible = isOTEligible;
+        await todayAttendance.save();
+        console.log(`  ✓ Updated TODAY's attendance: timeIn=${timeIn}, status=${status}`);
+      } else {
+        console.log(`  ⊘ TODAY's timeIn already set to ${todayAttendance.timeIn}, skipping`);
+      }
+    } else {
+      // Create new attendance record for TODAY
+      todayAttendance = await Attendance.create({
+        employeeId: employee.employeeId,
+        userId: employee.userId,
+        name: employee.name,
+        logDate: todayStart,
+        timeIn: timeIn,
+        timeOut: null,
+        status,
+        currentShift,
+        halfDay: null,
+        ot: 0,
+        otEligible: isOTEligible
+      });
+      console.log(`  ✓ Created TODAY's attendance: timeIn=${timeIn}, status=${status}`);
+    }
+  }
+
+  // Mark ALL remaining logs as processed
+  const remainingLogIds = todayRemainingLogs.map(log => log._id);
+  await RawPunchlog.updateMany(
+    { _id: { $in: remainingLogIds } },
+    { $set: { processed: true } }
+  );
+  console.log(`  ✓ Marked ${remainingLogIds.length} remaining logs as processed`);
 }
 
+  console.log(`=== Completed Shift C processing for ${employee.employeeId} ===\n`);
+}
 // Main function
 async function processPunchLogAttendance() {
   try {
@@ -347,12 +441,12 @@ async function processPunchLogAttendance() {
 
     // Fetch UNPROCESSED punch logs for today AND yesterday (for Shift C)
     const punchLogs = await RawPunchlog.find({
-      LogDate: {
-        $gte: yesterdayStart,
-        $lte: todayEnd
-      },
-      processed: false
-    }).lean();
+  LogDate: {
+    $gte: yesterdayStart,
+    $lte: todayEnd
+  },
+  processed: false
+}); // ← Remove .lean()
     console.log(`Fetched ${punchLogs.length} UNPROCESSED punch logs`);
 
     // Group punches by UserID and Date

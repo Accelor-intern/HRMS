@@ -237,6 +237,15 @@ router.post(
             }
         leaveEnd = new Date(segment.fullDay.to + "T00:00:00.000Z");
             if (isNaN(leaveEnd.getTime())) throw new Error("Invalid to date");
+
+            if (leaveStart.getTime() === leaveEnd.getTime()) {
+    // Treat as single day
+    totalDays = 1;
+    if (!isHoliday(leaveStart) || ["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
+      segmentDays = fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
+      workingDays = segmentDays;
+    }
+  } 
             if (!["full", "half", "short"].includes(toDuration)) {
               throw new Error("Invalid toDuration");
             }
@@ -247,22 +256,36 @@ router.post(
               throw new Error("toSession is required for half/short-day toDuration");
             }
 
-            let current = new Date(leaveStart);
-            current.setHours(0, 0, 0, 0);
-            leaveEnd.setHours(0, 0, 0, 0);
-            while (current <= leaveEnd) {
-              totalDays += 1;
-              if (!isHoliday(current) || ["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
-                if (current.toISOString().split("T")[0] === leaveStart.toISOString().split("T")[0]) {
-                  workingDays += fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
-                } else if (current.toISOString().split("T")[0] === leaveEnd.toISOString().split("T")[0] && segment.fullDay.to) {
-                  workingDays += toDuration === "full" ? 1 : toDuration === "half" ? 0.5 : 0.25;
-                } else {
-                  workingDays += 1;
-                }
-              }
-              current.setDate(current.getDate() + 1);
-            }
+let current = new Date(leaveStart);
+current.setHours(0, 0, 0, 0);
+leaveEnd.setHours(0, 0, 0, 0);
+while (current <= leaveEnd) {
+  totalDays += 1;
+  
+  // Check if current day is a working day
+  const isWorkingDay = !isHoliday(current);
+  const allowNonWorkingDay = ["Medical", "Restricted Holidays"].includes(segment.leaveType);
+  
+  if (isWorkingDay || allowNonWorkingDay) {
+    if (current.toISOString().split("T")[0] === leaveStart.toISOString().split("T")[0]) {
+      // First day - only count if it's a working day OR medical/RH
+      if (isWorkingDay) {
+        workingDays += fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
+      }
+    } else if (current.toISOString().split("T")[0] === leaveEnd.toISOString().split("T")[0] && segment.fullDay.to) {
+      // Last day - only count if it's a working day OR medical/RH
+      if (isWorkingDay) {
+        workingDays += toDuration === "full" ? 1 : toDuration === "half" ? 0.5 : 0.25;
+      }
+    } else {
+      // Middle days - only count if working day
+      if (isWorkingDay) {
+        workingDays += 1;
+      }
+    }
+  }
+  current.setDate(current.getDate() + 1);
+}
             segmentDays = workingDays;
           } else {
             totalDays = 1;
@@ -1270,7 +1293,7 @@ function getLeaveDays(leave) {
   const fromDate = new Date(leave.fullDay.from);
   const toDate = leave.fullDay.to ? new Date(leave.fullDay.to) : fromDate;
   
-  // CRITICAL FIX: Reset time to midnight for accurate date comparison
+  // Reset time to midnight for accurate date comparison
   fromDate.setUTCHours(0, 0, 0, 0);
   toDate.setUTCHours(0, 0, 0, 0);
   
@@ -1280,9 +1303,12 @@ function getLeaveDays(leave) {
     const isFromOrToDate = current.getTime() === fromDate.getTime() || 
                            current.getTime() === toDate.getTime();
     
-    if (!isHoliday(current) || isFromOrToDate || 
-        ["Medical", "Restricted Holidays"].includes(leave.leaveType)) {
-      
+    // NEW: Only include working days for regular leaves
+    // Exclude Sundays and holidays unless it's Medical or Restricted Holiday type
+    const isWorkingDay = !isHoliday(current);
+    const allowNonWorkingDay = ["Medical", "Restricted Holidays"].includes(leave.leaveType);
+    
+    if (isWorkingDay || (allowNonWorkingDay && isFromOrToDate)) {
       let duration = 'full';
       let session = '';
       
