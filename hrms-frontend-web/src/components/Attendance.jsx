@@ -182,7 +182,7 @@ function Attendance() {
       }
     } catch (err) {
       console.error('Error fetching attendance:', err);
-      setError(err.response?.data?.message || 'Failed to fetch attendance data');
+     // setError(err.response?.data?.message || 'Failed to fetch attendance data');
     } finally {
       setLoading(false);
     }
