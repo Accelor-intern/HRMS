@@ -231,69 +231,84 @@ router.post(
           let workingDays = 0;
           let totalDays = 0;
 
-          if (segment.fullDay.to) {
-            if (!/^\d{4}-\d{2}-\d{2}$/.test(segment.fullDay.to)) {
-              throw new Error("Invalid to date format");
-            }
-        leaveEnd = new Date(segment.fullDay.to + "T00:00:00.000Z");
-            if (isNaN(leaveEnd.getTime())) throw new Error("Invalid to date");
+if (segment.fullDay.to) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(segment.fullDay.to)) {
+    throw new Error("Invalid to date format");
+  }
+  leaveEnd = new Date(segment.fullDay.to + "T00:00:00.000Z");
+  if (isNaN(leaveEnd.getTime())) throw new Error("Invalid to date");
 
-            if (leaveStart.getTime() === leaveEnd.getTime()) {
-    // Treat as single day
+  // Single day check
+  if (leaveStart.getTime() === leaveEnd.getTime()) {
     totalDays = 1;
     if (!isHoliday(leaveStart) || ["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
       segmentDays = fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
       workingDays = segmentDays;
     }
-  } 
-            if (!["full", "half", "short"].includes(toDuration)) {
-              throw new Error("Invalid toDuration");
-            }
-            if ((toDuration === "half" || toDuration === "short") && !["forenoon", "afternoon", "morning", "evening"].includes(toSession)) {
-              throw new Error("Invalid toSession");
-            }
-            if ((toDuration === "half" || toDuration === "short") && !toSession) {
-              throw new Error("toSession is required for half/short-day toDuration");
-            }
-
-let current = new Date(leaveStart);
-current.setHours(0, 0, 0, 0);
-leaveEnd.setHours(0, 0, 0, 0);
-while (current <= leaveEnd) {
-  totalDays += 1;
-  
-  // Check if current day is a working day
-  const isWorkingDay = !isHoliday(current);
-  const allowNonWorkingDay = ["Medical", "Restricted Holidays"].includes(segment.leaveType);
-  
-  if (isWorkingDay || allowNonWorkingDay) {
-    if (current.toISOString().split("T")[0] === leaveStart.toISOString().split("T")[0]) {
-      // First day - only count if it's a working day OR medical/RH
-      if (isWorkingDay) {
-        workingDays += fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
-      }
-    } else if (current.toISOString().split("T")[0] === leaveEnd.toISOString().split("T")[0] && segment.fullDay.to) {
-      // Last day - only count if it's a working day OR medical/RH
-      if (isWorkingDay) {
-        workingDays += toDuration === "full" ? 1 : toDuration === "half" ? 0.5 : 0.25;
-      }
-    } else {
-      // Middle days - only count if working day
-      if (isWorkingDay) {
-        workingDays += 1;
-      }
+  } else {
+    // ===== NEW CODE STARTS HERE =====
+    // Validate toDuration and toSession
+    if (!["full", "half", "short"].includes(toDuration)) {
+      throw new Error("Invalid toDuration");
     }
-  }
-  current.setDate(current.getDate() + 1);
-}
-            segmentDays = workingDays;
-          } else {
-            totalDays = 1;
-            if (!isHoliday(leaveStart) || ["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
-              segmentDays = fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
-              workingDays = segmentDays;
-            }
+    if ((toDuration === "half" || toDuration === "short") && !["forenoon", "afternoon", "morning", "evening"].includes(toSession)) {
+      throw new Error("Invalid toSession");
+    }
+    if ((toDuration === "half" || toDuration === "short") && !toSession) {
+      throw new Error("toSession is required for half/short-day toDuration");
+    }
+
+    // Normalize dates
+    leaveStart.setHours(0, 0, 0, 0);
+    leaveEnd.setHours(0, 0, 0, 0);
+
+    // Multi-day leave calculation
+    let current = new Date(leaveStart);
+
+    while (current <= leaveEnd) {
+      totalDays += 1;
+      
+      const isWorkingDay = !isHoliday(current);
+      const allowNonWorkingDay = ["Medical", "Restricted Holidays"].includes(segment.leaveType);
+      
+      if (isWorkingDay || allowNonWorkingDay) {
+        const currentTime = current.getTime();
+        const startTime = leaveStart.getTime();
+        const endTime = leaveEnd.getTime();
+        
+        const isFirstDay = currentTime === startTime;
+        const isLastDay = currentTime === endTime;
+        
+        if (isFirstDay) {
+          // First day - use fromDuration
+          if (isWorkingDay) {
+            workingDays += fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
           }
+        } else if (isLastDay) {
+          // Last day - use toDuration
+          if (isWorkingDay) {
+            workingDays += toDuration === "full" ? 1 : toDuration === "half" ? 0.5 : 0.25;
+          }
+        } else {
+          // Middle days - always full
+          if (isWorkingDay) {
+            workingDays += 1;
+          }
+        }
+      }
+      current.setDate(current.getDate() + 1);
+    }
+    segmentDays = workingDays;
+    // ===== NEW CODE ENDS HERE =====
+  }
+} else {
+  // Single day without 'to' date
+  totalDays = 1;
+  if (!isHoliday(leaveStart) || ["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
+    segmentDays = fromDuration === "full" ? 1 : fromDuration === "half" ? 0.5 : 0.25;
+    workingDays = segmentDays;
+  }
+}
 
           totalWorkingDays += segmentDays;
 
@@ -579,9 +594,28 @@ fullDay: {
 
           let daysToDeduct = segmentDays;
 
-       // For multiple segments, still enforce max 3 working days total
+ // For multiple segments, still enforce max 3 working days total
 if (genre === "multiple" && totalWorkingDays > 3) {
   throw new Error("Total working days across all segments cannot exceed 3");
+}
+
+// FIXED: Allow multiple-day leaves with total >= 0.5 days (instead of 1)
+// This allows combinations like 0.25+0.25, 0.5+0.25, etc. across different dates
+if (genre === "multiple") {
+  if (totalWorkingDays < 0.5) {
+    throw new Error("Multiple day leaves require at least 0.5 working days total");
+  }
+  
+  // Ensure leaves span at least 2 different calendar dates
+  const uniqueDates = new Set(
+    leaveSegments.map(seg => seg.fullDay.from).concat(
+      leaveSegments.filter(seg => seg.fullDay.to).map(seg => seg.fullDay.to)
+    )
+  );
+  
+  if (uniqueDates.size < 2) {
+    throw new Error("Multiple day leaves must span at least 2 different dates");
+  }
 }
 
           switch (segment.leaveType) {
@@ -712,7 +746,17 @@ if (genre === "multiple" && totalWorkingDays > 3) {
         });
       }
 
-      res.status(201).json({ message: "Leave applied successfully", leaves: savedLeaves });
+    res.status(201).json({ 
+        message: "Leave applied successfully", 
+        leaves: savedLeaves,
+        summary: {
+          totalDays: totalWorkingDays,
+          leaveType: savedLeaves[0]?.leaveType,
+          fromDate: savedLeaves[0]?.fullDay.from.toISOString().split("T")[0],
+          toDate: savedLeaves[savedLeaves.length - 1]?.fullDay.to?.toISOString().split("T")[0] || 
+                  savedLeaves[savedLeaves.length - 1]?.fullDay.from.toISOString().split("T")[0]
+        }
+      });
     } catch (err) {
       console.error("Leave submission error:", err.stack);
       res.status(500).json({ message: "Server error", error: err.message });

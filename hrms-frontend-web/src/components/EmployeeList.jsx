@@ -20,6 +20,35 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 
+// Helper to normalize department field from any format to { _id, name }
+const normalizeDepartment = (deptField, departmentsList = []) => {
+  // Case 1: Already normalized object
+  if (deptField && typeof deptField === 'object' && deptField._id && deptField.name) {
+    return deptField;
+  }
+
+  // Case 2: String (ObjectId)
+  if (typeof deptField === 'string') {
+    const match = departmentsList.find(d => d._id === deptField);
+    return match || { _id: deptField, name: 'Unknown' };
+  }
+
+  // Case 3: Array of strings
+  if (Array.isArray(deptField) && deptField.length > 0) {
+    const firstId = deptField[0];
+    const match = departmentsList.find(d => d._id === firstId);
+    return match || { _id: firstId, name: 'Unknown' };
+  }
+
+  // Case 4: Array of objects (populated)
+  if (Array.isArray(deptField) && deptField.length > 0 && typeof deptField[0] === 'object') {
+    return deptField[0]; // Take first department
+  }
+
+  // Default fallback
+  return null;
+};
+
 function EmployeeList() {
   console.log('EmployeeList component rendered');
   const { user } = useContext(AuthContext);
@@ -46,13 +75,13 @@ function EmployeeList() {
   const [emergencyLoading, setEmergencyLoading] = useState({}); // Track loading state for emergency toggle
   const departmentOrder = ['Admin', 'R&D', 'Production', 'AMETL'];
 
-
 useEffect(() => {
   const fetchData = async () => {
     setLoading(true);
     setError(null);
 
     try {
+      // 👇 FETCH USER FIRST
       const userRes = await api.get('/auth/me').catch(err => {
         console.error('Error fetching user:', err.response?.data || err.message);
         if (err.response?.status === 401 || err.response?.status === 403) {
@@ -66,6 +95,28 @@ useEffect(() => {
       setLoginType(userLoginType);
       console.log('User fetched:', userRes.data, 'Login Type:', userLoginType, 'Department:', userRes.data.department);
 
+      // 👇 STEP 1: ALWAYS FETCH DEPARTMENTS FIRST — FOR EVERYONE
+      let deptList = [];
+      try {
+        const deptRes = await api.get('/departments');
+        deptList = deptRes.data.filter(dept => dept._id && dept.name?.trim() !== '');
+        setDepartments(deptList);
+        console.log('✅ Departments fetched successfully:', deptList.map(d => ({ _id: d._id, name: d.name })));
+      } catch (err) {
+        console.error('Error fetching departments:', err.response?.data || err.message);
+        if (err.response?.status === 401) {
+          localStorage.removeItem('token');
+          navigate('/login');
+          throw new Error('not_authenticated');
+        } else if (err.response?.status === 403) {
+          setError('Access denied: Cannot fetch departments.');
+        } else {
+          setError('Failed to fetch departments.');
+        }
+        // Continue without blocking — use empty list
+      }
+
+      // 👇 STEP 2: FETCH EMPLOYEES
       const endpoint = userLoginType === 'HOD' ? '/employees/department' : '/employees';
       const params = userLoginType === 'HOD' ? {} : { departmentId: departmentFilter === 'all' ? undefined : departmentFilter };
       const empRes = await api.get(endpoint, { params }).catch(err => {
@@ -78,42 +129,39 @@ useEffect(() => {
         throw new Error('Failed to fetch employees. Please try again later.');
       });
 
-      // Load initial state from server and merge with local storage if available
+      // 👇 Normalize using FULL deptList (now properly loaded!)
       const storedStates = JSON.parse(localStorage.getItem('emergencyToggleStates') || '{}');
-      const updatedEmployees = empRes.data.map(emp => ({
-        ...emp,
-        canApplyEmergencyLeave: storedStates[emp._id] !== undefined ? storedStates[emp._id] : emp.canApplyEmergencyLeave !== undefined ? emp.canApplyEmergencyLeave : false
-      }));
+      const updatedEmployees = empRes.data.map(emp => {
+        const normalizedDept = normalizeDepartment(emp.department, deptList); // 👈 NOW HAS REAL DATA!
+
+        return {
+          ...emp,
+          department: normalizedDept,
+          canApplyEmergencyLeave:
+            storedStates[emp._id] !== undefined
+              ? storedStates[emp._id]
+              : emp.canApplyEmergencyLeave !== undefined
+              ? emp.canApplyEmergencyLeave
+              : false,
+        };
+      });
+
       setEmployees(updatedEmployees);
-      console.log('Employees fetched with emergency status:', updatedEmployees.map(emp => ({
+      console.log('✅ Employees fetched with normalized departments:', updatedEmployees.map(emp => ({
         employeeId: emp.employeeId,
         name: emp.name,
-        department: emp.department,
+        department: emp.department, // Should now show real name!
         shift: emp.shift,
-        canApplyEmergencyLeave: emp.canApplyEmergencyLeave,
       })));
 
-      if (['Admin', 'CEO'].includes(userLoginType)) {
-        try {
-          const deptRes = await api.get('/departments');
-          const validDepartments = deptRes.data.filter(dept => dept._id && dept.name.trim() !== '');
-          setDepartments(validDepartments);
-          console.log('Departments fetched:', validDepartments);
-        } catch (err) {
-          console.error('Error fetching departments:', err.response?.data || err.message);
-          if (err.response?.status === 401) {
-            localStorage.removeItem('token');
-            navigate('/login');
-            throw new Error('not_authenticated');
-          } else if (err.response?.status === 403) {
-            setError('Access denied: Cannot fetch departments. Department filter unavailable.');
-          } else {
-            setError('Failed to fetch departments. Department filter may be unavailable.');
-          }
+      // 👇 Set HOD department filter if needed (for UI display only)
+      if (userLoginType === 'HOD' && userRes.data?.department) {
+        const hodDept = normalizeDepartment(userRes.data.department, deptList);
+        if (hodDept?._id) {
+          setDepartments([{ _id: hodDept._id, name: hodDept.name }]);
         }
-      } else if (userLoginType === 'HOD' && userRes.data?.department) {
-        setDepartments([{ _id: userRes.data.department._id, name: userRes.data.department.name }]);
       }
+
     } catch (err) {
       if (err.message !== 'not_authenticated') {
         console.error('Fetch error:', err);
@@ -123,6 +171,7 @@ useEffect(() => {
       setLoading(false);
     }
   };
+
   fetchData();
 }, [navigate, departmentFilter, user]);
 
@@ -178,19 +227,19 @@ const handleDownloadPDF = (data) => {
         emp.employeeId.toLowerCase().includes(search.toLowerCase())
       );
     }
-    if (loginType !== 'HOD' && departmentFilter && departmentFilter !== 'all') {
-      filtered = filtered.filter(emp => {
-        if (!emp.department || !emp.department._id) {
-          console.log(`Employee ${emp.employeeId} has no department:`, emp.department);
-          return false;
-        }
-        const matchesDepartment = emp.department._id.toString() === departmentFilter;
-        if (!matchesDepartment) {
-          console.log(`Employee ${emp.employeeId} does not match department ${departmentFilter}:`, emp.department);
-        }
-        return matchesDepartment;
-      });
+ if (loginType !== 'HOD' && departmentFilter && departmentFilter !== 'all') {
+  filtered = filtered.filter(emp => {
+    if (!emp.department || !emp.department._id) {
+      console.log(`Employee ${emp.employeeId} has no department:`, emp.department);
+      return false;
     }
+    const matchesDepartment = emp.department._id.toString() === departmentFilter;
+    if (!matchesDepartment) {
+      console.log(`Employee ${emp.employeeId} does not match department ${departmentFilter}:`, emp.department);
+    }
+    return matchesDepartment;
+  });
+}
     console.log('Filtered employees:', filtered.map(emp => ({
       employeeId: emp.employeeId,
       name: emp.name,
@@ -261,30 +310,32 @@ const handleDownloadXLSX = (data) => {
       toast.error(err.response?.data?.message || 'Failed to delete employee');
     }
   };
+const handleViewDetails = async (employee) => {
+  try {
+    let fullEmployee = employee;
+    if (loginType === 'HOD') {
+      const response = await api.get(`/employees/${employee._id}`);
+      fullEmployee = response.data;
 
-  const handleViewDetails = async (employee) => {
-    try {
-      let fullEmployee = employee;
-      if (loginType === 'HOD') {
-        const response = await api.get(`/employees/${employee._id}`);
-        fullEmployee = response.data;
-        console.log('Full employee details fetched for HOD:', {
-          employeeId: fullEmployee.employeeId,
-          name: fullEmployee.name,
-          department: fullEmployee.department,
-          loginType: fullEmployee.loginType,
-          shift: fullEmployee.shift,
-          canApplyEmergencyLeave: fullEmployee.canApplyEmergencyLeave,
-        });
-      }
-      setSelectedEmployeeForDetails(fullEmployee);
-      setShowDetails(true);
-    } catch (err) {
-      console.error('Error fetching full employee details:', err.response?.data || err.message);
-      setError('Failed to load employee details. Please try again.');
-      toast.error(err.response?.data?.message || 'Failed to load employee details');
+      // 👇 Use global departments state (already loaded by fetchData)
+      fullEmployee.department = normalizeDepartment(fullEmployee.department, departments);
+
+      console.log('Full employee details fetched for HOD:', {
+        employeeId: fullEmployee.employeeId,
+        name: fullEmployee.name,
+        department: fullEmployee.department,
+        loginType: fullEmployee.loginType,
+        shift: fullEmployee.shift,
+      });
     }
-  };
+    setSelectedEmployeeForDetails(fullEmployee);
+    setShowDetails(true);
+  } catch (err) {
+    console.error('Error fetching full employee details:', err.response?.data || err.message);
+    setError('Failed to load employee details. Please try again.');
+    toast.error(err.response?.data?.message || 'Failed to load employee details');
+  }
+};
 
   const handleCloseDetailsModal = () => {
     setShowDetails(false);
@@ -407,10 +458,10 @@ const canShowEmergencyToggle = (employee) => {
     setCurrentPage(1);
   };
 
-  const hodDepartmentName =
-    loginType === 'HOD' && user?.department
-      ? departments.find((dep) => dep._id === user.department._id)?.name || 'Unknown'
-      : '';
+ const hodDepartmentName =
+  loginType === 'HOD' && user?.department
+    ? normalizeDepartment(user.department, departments)?.name || 'Unknown'
+    : '';
 
   console.log('Rendering EmployeeList, loading:', loading, 'error:', error, 'employees:', employees.length);
 
@@ -464,42 +515,7 @@ const canShowEmergencyToggle = (employee) => {
                 className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="departmentId">Department</Label>
-              {loginType === 'HOD' ? (
-                <Input
-                  id="departmentId"
-                  value={hodDepartmentName}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Department"
-                />
-              ) : (
-                <Select
-                  onValueChange={(value) => {
-                    setDepartmentFilter(value);
-                    handleFilter();
-                  }}
-                  value={departmentFilter}
-                  disabled={loading}
-                >
-                  <SelectTrigger
-                    id="departmentId"
-                    className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <SelectValue placeholder="All Departments" />
-                  </SelectTrigger>
-                  <SelectContent className="z-50">
-                    <SelectItem value="all">All Departments</SelectItem>
-                    {departments.map((dep) => (
-                      <SelectItem key={dep._id} value={dep._id}>
-                        {dep.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div>
+        
             <div className="flex gap-3 mt-6">
   <Button
     className="bg-gray-100 hover:bg-gray-200 text-black"
@@ -540,7 +556,7 @@ const canShowEmergencyToggle = (employee) => {
                     <TableHead>Name</TableHead>
                     <TableHead>Department</TableHead>
                     
-                    <TableHead>Unplanned Leave Toggle</TableHead>
+                  
                     <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
@@ -551,26 +567,7 @@ const canShowEmergencyToggle = (employee) => {
                       <TableCell>{emp.name}</TableCell>
                       <TableCell>{emp.department?.name || 'N/A'}</TableCell>
          
-                      <TableCell>
-{canShowEmergencyToggle(emp) && (
-  <div className="flex items-center space-x-2">
-    <button
-      onClick={() => handleEmergencyToggle(emp._id)}
-      disabled={emergencyLoading[emp._id]}
-      className={`px-3 py-1 rounded-full text-sm font-medium transition-colors duration-200 ${
-        emp.canApplyEmergencyLeave
-          ? 'bg-green-700 text-white'
-          : 'bg-red-700 text-white'
-      } disabled:opacity-50`}
-    >
-      {emergencyLoading[emp._id] ? (
-        <Loader2 className="h-4 w-4 animate-spin" />
-      ) : emp.canApplyEmergencyLeave ? 'Enabled' : 'Disabled'}
-    </button>
-  </div>
-)}
-
-                      </TableCell>
+                 
                       <TableCell className="space-x-2">
                         <Button
                           onClick={() => handleViewDetails(emp)}

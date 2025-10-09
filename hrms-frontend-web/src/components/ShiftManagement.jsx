@@ -51,6 +51,10 @@ function ShiftManagement() {
   }).replace(/(\d+)\/(\d+)\/(\d+)/, '$1-$2-$3'); // Format to DD-MM-YYYY
 
 
+const [showUpcomingShiftsModal, setShowUpcomingShiftsModal] = useState(false);
+const [upcomingShiftsData, setUpcomingShiftsData] = useState([]);
+const [selectedEmployeeForUpcoming, setSelectedEmployeeForUpcoming] = useState(null);
+
   
   const getCalendarDates = () => {
     const dates = [];
@@ -114,6 +118,42 @@ function ShiftManagement() {
     return "";
   };
 
+  const fetchUpcomingShifts = async (employeeId) => {
+  try {
+    const res = await api.get(`/employees/${employeeId}/upcoming-shifts`);
+    return res.data || [];
+  } catch (err) {
+    console.error('Error fetching upcoming shifts:', err);
+    return [];
+  }
+};
+
+const handleViewUpcomingShifts = async (employee) => {
+  setSelectedEmployeeForUpcoming(employee);
+  const upcoming = await fetchUpcomingShifts(employee._id);
+  setUpcomingShiftsData(upcoming);
+  setShowUpcomingShiftsModal(true);
+};
+
+const handleDeleteUpcomingShift = async (employeeId, shiftId) => {
+  if (!window.confirm('Are you sure you want to delete this upcoming shift?')) return;
+  
+  try {
+    await api.delete(`/employees/${employeeId}/upcoming-shifts/${shiftId}`);
+    alert('Upcoming shift deleted successfully');
+    
+    // Refresh upcoming shifts
+    const upcoming = await fetchUpcomingShifts(employeeId);
+    setUpcomingShiftsData(upcoming);
+    
+    // Refresh allocations
+    const allAllocations = await fetchAllShiftAllocations();
+    setViewAllocations(allAllocations);
+  } catch (err) {
+    console.error('Error deleting upcoming shift:', err);
+    alert('Error deleting upcoming shift: ' + (err.response?.data?.message || err.message));
+  }
+};
 
 
   // Function to format dates to DD/MM/YYYY
@@ -191,88 +231,94 @@ const getMinDate = () => {
     setTodayShifts(shiftsToday);
   };
 
-  const fetchShiftDetails = async (employeeList) => {
-    const updatedAllocations = await Promise.all(
-      employeeList.map(async (emp) => {
+const fetchShiftDetails = async (employeeList) => {
+  const updatedAllocations = await Promise.all(
+    employeeList.map(async (emp) => {
+      try {
+        const shiftData = await api.get(`/employees/${emp._id}/shift`);
+        const upcomingShifts = await fetchUpcomingShifts(emp._id); // ✅ Add this
+        
+        return {
+          ...emp,
+          shift: shiftData.data.shift || '',
+          shiftEffectiveFrom: shiftData.data.effectiveFrom || new Date().toISOString().split('T')[0],
+          shiftValidUpto: shiftData.data.validUpto || null,
+          upcomingShiftsCount: upcomingShifts.length // ✅ Add this
+        };
+      } catch (err) {
+        console.error(`Error fetching shift for employee ${emp._id}:`, err);
+        return {
+          ...emp,
+          shift: '',
+          shiftEffectiveFrom: new Date().toISOString().split('T')[0],
+          shiftValidUpto: null,
+          upcomingShiftsCount: 0 // ✅ Add this
+        };
+      }
+    })
+  );
+  setAllocations(updatedAllocations);
+  return updatedAllocations;
+};
+const fetchAllShiftAllocations = async () => {
+  try {
+    let allEmployees = [];
+    if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
+      for (const dep of user.department) {
+        const depId = typeof dep === 'object' ? dep._id : dep;
+        if (depId) {
+          const res = await api.get(`/employees/by-department/${depId}`);
+          if (Array.isArray(res.data)) {
+            allEmployees = [...allEmployees, ...res.data];
+          }
+        }
+      }
+      allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
+    } else {
+      const res = await api.get('/employees');
+      allEmployees = Array.isArray(res.data) ? res.data : [];
+    }
+    
+    const filteredEmployees = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
+    const allocations = await Promise.all(
+      filteredEmployees.map(async (emp) => {
         try {
-          const shiftData = await api.get(`/employees/${emp._id}/shift`);
+          const res = await api.get(`/employees/${emp._id}/shift`);
+          const upcomingShifts = await fetchUpcomingShifts(emp._id); // ✅ Fetch upcoming shifts
+          
           return {
-            ...emp,
-            shift: shiftData.data.shift || '',
-            shiftEffectiveFrom: shiftData.data.effectiveFrom || new Date().toISOString().split('T')[0],
-            shiftValidUpto: shiftData.data.validUpto || null,
+            employeeId: emp.employeeId,
+            name: emp.name,
+            assignedShift: res.data.shift || 'Not Assigned',
+            effectiveFrom: res.data.effectiveFrom
+              ? new Date(res.data.effectiveFrom).toISOString().split('T')[0]
+              : new Date().toISOString().split('T')[0],
+            validUpto: res.data.validUpto
+              ? new Date(res.data.validUpto).toISOString().split('T')[0]
+              : '-',
+            _id: emp._id,
+            upcomingShiftsCount: upcomingShifts.length // ✅ Add count
           };
         } catch (err) {
-          console.error(`Error fetching shift for employee ${emp._id}:`, err);
           return {
-            ...emp,
-            shift: '',
-            shiftEffectiveFrom: new Date().toISOString().split('T')[0],
-            shiftValidUpto: null,
+            employeeId: emp.employeeId,
+            name: emp.name,
+            assignedShift: 'Not Assigned',
+            effectiveFrom: new Date().toISOString().split('T')[0],
+            validUpto: '-',
+            _id: emp._id,
+            upcomingShiftsCount: 0
           };
         }
       })
     );
-    setAllocations(updatedAllocations);
-    return updatedAllocations;
-  };
-
-  const fetchAllShiftAllocations = async () => {
-    try {
-      let allEmployees = [];
-      if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
-        // Fetch employees from multiple departments
-        for (const dep of user.department) {
-          const depId = typeof dep === 'object' ? dep._id : dep;
-          if (depId) {
-            const res = await api.get(`/employees/by-department/${depId}`);
-            if (Array.isArray(res.data)) {
-              allEmployees = [...allEmployees, ...res.data];
-            }
-          }
-        }
-        // Remove duplicates
-        allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
-      } else {
-        const res = await api.get('/employees');
-        allEmployees = Array.isArray(res.data) ? res.data : [];
-      }
-      const filteredEmployees = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
-      const allocations = await Promise.all(
-        filteredEmployees.map(async (emp) => {
-          try {
-            const res = await api.get(`/employees/${emp._id}/shift`);
-            return {
-              employeeId: emp.employeeId,
-              name: emp.name,
-              assignedShift: res.data.shift || 'Not Assigned',
-              effectiveFrom: res.data.effectiveFrom
-                ? new Date(res.data.effectiveFrom).toISOString().split('T')[0]
-                : new Date().toISOString().split('T')[0],
-              validUpto: res.data.validUpto
-                ? new Date(res.data.validUpto).toISOString().split('T')[0]
-                : '-',
-              _id: emp._id,
-            };
-          } catch (err) {
-            return {
-              employeeId: emp.employeeId,
-              name: emp.name,
-              assignedShift: 'Not Assigned',
-              effectiveFrom: new Date().toISOString().split('T')[0],
-              validUpto: '-',
-              _id: emp._id,
-            };
-          }
-        })
-      );
-      return allocations;
-    } catch (err) {
-      console.error('❌ Error fetching allocations:', err.message);
-      alert('Failed to load shift allocations. See console for details.');
-      return [];
-    }
-  };
+    return allocations;
+  } catch (err) {
+    console.error('❌ Error fetching allocations:', err.message);
+    alert('Failed to load shift allocations. See console for details.');
+    return [];
+  }
+};
 
   const handleFormChange = (e) => {
     const { name, value } = e.target;
@@ -328,33 +374,33 @@ const getMinDate = () => {
     setShowCreateModal(true);
   };
 
- const handleAllocationSubmit = async (index) => {
+const handleAllocationSubmit = async (index) => {
   const allocation = allocations.find((a) => a._id === employees[index]._id);
   if (!allocation?.assignedShift || allocation.assignedShift === '') {
     alert('Please select a shift to assign');
     return;
   }
 
-    const effectiveFrom = allocation.effectiveFrom;
+  const effectiveFrom = allocation.effectiveFrom && allocation.effectiveFrom !== '-'
+    ? allocation.effectiveFrom.split('T')[0]
+    : new Date().toISOString().split('T')[0];
+
   const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const effectiveDate = new Date(effectiveFrom);
+  const effectiveDate = new Date(effectiveFrom + 'T00:00:00.000Z');
   effectiveDate.setHours(0, 0, 0, 0);
 
-  // Prevent past dates
   if (effectiveDate < today) {
     alert('Cannot allocate shifts for past dates');
     return;
   }
 
-  // Check if trying to modify active shift
   if (effectiveDate.getTime() === today.getTime()) {
-    const shiftTiming = allocation.assignedShift.match(/\((\d{2}:\d{2})-/);
+    const shiftTiming = allocation.assignedShift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/);
     if (shiftTiming) {
       const [hours, minutes] = shiftTiming[1].split(':').map(Number);
       const shiftStartTime = new Date();
       shiftStartTime.setHours(hours, minutes, 0, 0);
-      
       const now = new Date();
       
       if (now >= shiftStartTime) {
@@ -364,47 +410,56 @@ const getMinDate = () => {
     }
   }
 
-    let validUpto = allocation.validUpto;
-    if (!validUpto || validUpto === '-') {
-      const validUptoInput = new Date(effectiveFrom);
-      validUptoInput.setDate(validUptoInput.getDate() + (allocation.noOfDays || 0));
-      validUpto = validUptoInput.toISOString().split('T')[0];
-    }
+  let validUpto = allocation.validUpto;
+  if (!validUpto || validUpto === '-') {
+    const days = parseInt(allocation.noOfDays) || 0;
+    const validUptoDate = new Date(effectiveFrom + 'T00:00:00.000Z');
+    validUptoDate.setUTCDate(validUptoDate.getUTCDate() + days);
+    validUpto = validUptoDate.toISOString().split('T')[0];
+  } else {
+    validUpto = validUpto.split('T')[0];
+  }
 
-    if (new Date(validUpto) <= new Date(effectiveFrom)) {
-      alert('Valid Upto must be a future date after Effective From');
-      return;
-    }
+  console.log(`📅 Submitting shift allocation:`);
+  console.log(`   Effective From: ${effectiveFrom}`);
+  console.log(`   Valid Upto: ${validUpto}`);
 
-    setSubmitting(true);
-    try {
-      await api.patch(`/employees/${allocation._id}/shift`, {
-        shift: allocation.assignedShift,
-        effectiveFrom,
-        validUpto,
-      });
-      setAllocations(
-        allocations.map((alloc) =>
-          alloc._id === allocation._id ? { ...alloc, validUpto } : alloc
-        )
-      );
-      alert('Allocation saved successfully');
-      const enriched = await fetchShiftDetails(employees);
-      fetchTodayShifts(enriched);
-      const allAllocations = await fetchAllShiftAllocations();
-      setViewAllocations(allAllocations);
-      setAllocations(
-        allocations.map((a) =>
-          a._id === allocation._id ? { ...a, isSaved: true } : a
-        )
-      );
-    } catch (err) {
-      console.error('Error updating shift:', err.response?.data || err.message);
-      alert('Error updating shift: ' + (err.response?.data?.message || err.message));
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  // ✅ FIXED: Allow same date for single-day shifts (>= instead of >)
+  if (new Date(validUpto + 'T00:00:00.000Z') < new Date(effectiveFrom + 'T00:00:00.000Z')) {
+    alert('Valid Upto must be on or after Effective From date');
+    return;
+  }
+
+  setSubmitting(true);
+  try {
+    await api.patch(`/employees/${allocation._id}/shift`, {
+      shift: allocation.assignedShift,
+      effectiveFrom,
+      validUpto,
+      force: true,
+      managerId: user?.employeeId
+    });
+    
+    alert('Shift schedule allocated successfully');
+    
+    const enriched = await fetchShiftDetails(employees);
+    fetchTodayShifts(enriched);
+    const allAllocations = await fetchAllShiftAllocations();
+    setViewAllocations(allAllocations);
+    
+    setAllocations(
+      allocations.map((a) =>
+        a._id === allocation._id ? { ...a, isSaved: true } : a
+      )
+    );
+  } catch (err) {
+    console.error('Error updating shift:', err.response?.data || err.message);
+    alert('Error updating shift: ' + (err.response?.data?.message || err.message));
+  } finally {
+    setSubmitting(false);
+  }
+};
+
 
   const handleDownload = () => {
     const data = filteredTodayShifts.map((shift, index) => ({
@@ -424,28 +479,27 @@ const getMinDate = () => {
     setEditMode(allocation._id);
   };
 
-  const handleSaveEdit = async (allocation) => {
-    const effectiveFrom = allocation.effectiveFrom;
+const handleSaveEdit = async (allocation) => {
+  const effectiveFrom = allocation.effectiveFrom && allocation.effectiveFrom !== '-'
+    ? allocation.effectiveFrom.split('T')[0]
+    : new Date().toISOString().split('T')[0];
 
-const today = new Date();
+  const today = new Date();
   today.setHours(0, 0, 0, 0);
-  const effectiveDate = new Date(effectiveFrom);
+  const effectiveDate = new Date(effectiveFrom + 'T00:00:00.000Z');
   effectiveDate.setHours(0, 0, 0, 0);
 
-  // Prevent past dates
   if (effectiveDate < today) {
     alert('Cannot allocate shifts for past dates');
     return;
   }
 
-  // Check if trying to modify active shift
   if (effectiveDate.getTime() === today.getTime()) {
-    const shiftTiming = allocation.assignedShift.match(/\((\d{2}:\d{2})-/);
+    const shiftTiming = allocation.assignedShift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/);
     if (shiftTiming) {
       const [hours, minutes] = shiftTiming[1].split(':').map(Number);
       const shiftStartTime = new Date();
       shiftStartTime.setHours(hours, minutes, 0, 0);
-      
       const now = new Date();
       
       if (now >= shiftStartTime) {
@@ -455,39 +509,51 @@ const today = new Date();
     }
   }
 
+  let validUpto = allocation.validUpto;
+  if (!validUpto || validUpto === '-') {
+    const days = parseInt(allocation.noOfDays) || 0;
+    const validUptoDate = new Date(effectiveFrom + 'T00:00:00.000Z');
+    validUptoDate.setUTCDate(validUptoDate.getUTCDate() + days);
+    validUpto = validUptoDate.toISOString().split('T')[0];
+  } else {
+    validUpto = validUpto.split('T')[0];
+  }
 
+  console.log(`📅 Saving edited allocation:`);
+  console.log(`   Effective From: ${effectiveFrom}`);
+  console.log(`   Valid Upto: ${validUpto}`);
 
+  // ✅ FIXED: Allow same date for single-day shifts (>= instead of >)
+  if (new Date(validUpto + 'T00:00:00.000Z') < new Date(effectiveFrom + 'T00:00:00.000Z')) {
+    alert('Valid Upto must be on or after Effective From date');
+    return;
+  }
 
-    let validUpto = allocation.validUpto;
-    if (!validUpto || validUpto === '-') {
-      const validUptoInput = new Date(effectiveFrom);
-      validUptoInput.setDate(validUptoInput.getDate() + (allocation.noOfDays || 0));
-      validUpto = validUptoInput.toISOString().split('T')[0];
-    }
-
-    if (new Date(validUpto) <= new Date(effectiveFrom)) {
-      alert('Valid Upto must be a future date after Effective From');
-      return;
-    }
-
-    try {
-      await api.patch(`/employees/${allocation._id}/shift`, {
-        shift: allocation.assignedShift,
-        effectiveFrom,
-        validUpto,
-      });
-      setViewAllocations(
-        viewAllocations.map((a) =>
-          a._id === allocation._id ? { ...a, validUpto } : a
-        )
-      );
-      alert('Allocation updated successfully');
-      setEditMode(null);
-    } catch (err) {
-      console.error('Error updating shift:', err.response?.data || err.message);
-      alert('Error updating shift: ' + (err.response?.data?.message || err.message));
-    }
-  };
+  try {
+    await api.patch(`/employees/${allocation._id}/shift`, {
+      shift: allocation.assignedShift,
+      effectiveFrom,
+      validUpto,
+      force: true,
+      managerId: user?.employeeId
+    });
+    
+    setViewAllocations(
+      viewAllocations.map((a) =>
+        a._id === allocation._id ? { ...a, validUpto } : a
+      )
+    );
+    
+    alert('Shift schedule updated successfully');
+    setEditMode(null);
+    
+    const allAllocations = await fetchAllShiftAllocations();
+    setViewAllocations(allAllocations);
+  } catch (err) {
+    console.error('Error updating shift:', err.response?.data || err.message);
+    alert('Error updating shift: ' + (err.response?.data?.message || err.message));
+  }
+};
 
   const handleChangeViewAllocation = (e, allocation) => {
     const { name, value } = e.target;
@@ -617,6 +683,7 @@ const today = new Date();
                   <th className="px-4 py-2">Effective From</th>
                   <th className="px-4 py-2">No. of Days</th>
                   <th className="px-4 py-2">Valid Upto</th>
+                  <th className="px-4 py-2 min-w-[120px]">Upcoming Shifts</th>
                   <th className="px-4 py-2">Action</th>
                 </tr>
               </thead>
@@ -708,6 +775,15 @@ const today = new Date();
                       <td className="px-4 py-2">
                         {allocation.validUpto ? formatDate(allocation.validUpto) : '-'}
                       </td>
+                      <td className="px-4 py-2 min-w-[120px]">
+  <Button
+    onClick={() => handleViewUpcomingShifts(allocation)}
+    className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs"
+    size="sm"
+  >
+    View ({allocation.upcomingShiftsCount || 0})
+  </Button>
+</td>
                       <td className="px-4 py-2">
                         <Button
                           onClick={() => handleAllocationSubmit(index)}
@@ -736,7 +812,8 @@ const today = new Date();
         </DialogContent>
       </Dialog>
 
-  <Dialog open={showViewAllocationModal} onOpenChange={setShowViewAllocationModal}>
+
+ <Dialog open={showViewAllocationModal} onOpenChange={setShowViewAllocationModal}>
   <DialogContent className="w-[100vw] max-w-[1700px] h-[102vh] p-0 overflow-hidden flex flex-col">
     <DialogHeader className="p-6 pb-4">
       <div className="flex justify-between items-center">
@@ -750,7 +827,6 @@ const today = new Date();
       </div>
     </DialogHeader>
     <div className="flex-1 flex overflow-hidden">
-      {/* Main Content with Scrollable Table */}
       <div className="flex-1 flex flex-col overflow-hidden">
         <div className="px-6 mb-4">
           <Input
@@ -762,165 +838,176 @@ const today = new Date();
           />
         </div>
         <div className="flex-1 overflow-y-auto px-6">
-          <div className="min-w-[900px] overflow-x-auto"> {/* Increased min-width and added overflow-x-auto */}
- <table className="w-full text-sm text-left text-black table-auto">
-  <thead className="sticky top-0 bg-blue-50 text-blue-900 z-10">
-    <tr>
-      <th className="px-4 py-2 min-w-[100px]">Employee ID</th>
-      <th className="px-4 py-2 min-w-[150px]">Name</th>
-      <th className="px-4 py-2 min-w-[200px]">Assigned Shift</th>
-      <th className="px-4 py-2 min-w-[120px]">Effective From</th>
-      {editMode !== null && <th className="px-4 py-2 min-w-[100px]">No. of Days</th>}
-      <th className="px-4 py-2 min-w-[120px]">Valid Upto</th>
-      <th className="px-4 py-2 min-w-[100px]">Action</th>
-    </tr>
-  </thead>
-  <tbody>
-    {filteredViewAllocations.map((allocation, index) => (
-      <tr key={index} className="border-b">
-        <td className="px-4 py-2">{allocation.employeeId}</td>
-        <td className="px-4 py-2">{allocation.name}</td>
-        <td className="px-4 py-2 min-w-[200px] max-w-[200px] overflow-hidden">
-          {editMode === allocation._id ? (
-            <Select
-              value={allocation.assignedShift}
-              onValueChange={(value) =>
-                setViewAllocations(
-                  viewAllocations.map((a) =>
-                    a._id === allocation._id ? { ...a, assignedShift: value } : a
-                  )
-                )
-              }
-            >
-              <SelectTrigger className="w-full truncate">
-                <SelectValue placeholder="Select Shift">
-                  {allocation.assignedShift
-                    ? getShiftDetails(allocation.assignedShift)
-                    : 'Select Shift'}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                {shifts.map((shift) => (
-                  <SelectItem key={shift.id} value={shift.id}>
-                    {shift.name} ({shift.startTime} - {shift.endTime})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          ) : (
-            <span className="truncate">{getShiftDetails(allocation.assignedShift)}</span>
-          )}
-        </td>
-        <td className="px-4 py-2 min-w-[120px]">
-          {editMode === allocation._id ? (
-            <Input
-              type="date"
-              value={
-                allocation.effectiveFrom && allocation.effectiveFrom !== '-'
-                  ? allocation.effectiveFrom
-                  : new Date().toISOString().split('T')[0]
-              }
-              onChange={(e) => handleChangeViewAllocation(e, allocation)}
-              name="effectiveFrom"
-              min={getMinDate()}
-              className="w-full"
-            />
-          ) : (
-            formatDate(allocation.effectiveFrom)
-          )}
-        </td>
-        {editMode !== null && (
-          <td className="px-4 py-2 min-w-[100px]">
-            {editMode === allocation._id ? (
-              <Input
-                type="number"
-                min="0"
-                value={allocation.noOfDays || ''}
-                placeholder="Specify days for schedule"
-                onChange={(e) => {
-                  const days = parseInt(e.target.value) || 0;
-                  const effectiveFrom = new Date(
-                    allocation.effectiveFrom && allocation.effectiveFrom !== '-'
-                      ? allocation.effectiveFrom
-                      : new Date().toISOString().split('T')[0]
-                  );
-                  const validUpto = new Date(effectiveFrom);
-                  validUpto.setDate(effectiveFrom.getDate() + days);
-                  setViewAllocations(
-                    viewAllocations.map((a) =>
-                      a._id === allocation._id
-                        ? {
-                            ...a,
-                            noOfDays: days,
-                            validUpto: validUpto.toISOString().split('T')[0],
+          <div className="min-w-[900px] overflow-x-auto">
+            <table className="w-full text-sm text-left text-black table-auto">
+              <thead className="sticky top-0 bg-blue-50 text-blue-900 z-10">
+                <tr>
+                  <th className="px-4 py-2 min-w-[100px]">Employee ID</th>
+                  <th className="px-4 py-2 min-w-[150px]">Name</th>
+                  <th className="px-4 py-2 min-w-[200px]">Assigned Shift</th>
+                  <th className="px-4 py-2 min-w-[120px]">Effective From</th>
+                  {editMode !== null && <th className="px-4 py-2 min-w-[100px]">No. of Days</th>}
+                  <th className="px-4 py-2 min-w-[120px]">Valid Upto</th>
+                  <th className="px-4 py-2 min-w-[140px]">Upcoming Shifts</th> {/* ✅ Add this */}
+                  <th className="px-4 py-2 min-w-[100px]">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredViewAllocations.map((allocation, index) => (
+                  <tr key={index} className="border-b">
+                    <td className="px-4 py-2">{allocation.employeeId}</td>
+                    <td className="px-4 py-2">{allocation.name}</td>
+                    <td className="px-4 py-2 min-w-[200px] max-w-[200px] overflow-hidden">
+                      {editMode === allocation._id ? (
+                        <Select
+                          value={allocation.assignedShift}
+                          onValueChange={(value) =>
+                            setViewAllocations(
+                              viewAllocations.map((a) =>
+                                a._id === allocation._id ? { ...a, assignedShift: value } : a
+                              )
+                            )
                           }
-                        : a
-                    )
-                  );
-                }}
-                className="w-full pl-2"
-              />
-            ) : (
-              '-' // Placeholder for non-edited rows
-            )}
-          </td>
-        )}
-        <td className="px-4 py-2 min-w-[120px]">
-          {editMode === allocation._id ? (
-            <Input
-              type="date"
-              value={
-                allocation.validUpto && allocation.validUpto !== '-'
-                  ? allocation.validUpto
-                  : new Date().toISOString().split('T')[0]
-              }
-              onChange={(e) => handleChangeViewAllocation(e, allocation)}
-              name="validUpto"
-              className="w-full"
-            />
-          ) : (
-            formatDate(allocation.validUpto)
-          )}
-        </td>
-        <td className="px-4 py-2 min-w-[100px]">
-          {editMode === allocation._id ? (
-            <div className="flex space-x-2">
-              <Button
-                onClick={() => handleSaveEdit(allocation)}
-                className="bg-green-600 hover:bg-green-700 text-white mr-2"
-                size="sm"
-              >
-                Save
-              </Button>
-              <Button
-                onClick={() => {
-                  setEditMode(null);
-                  setViewAllocations(prev =>
-                    prev.map(a =>
-                      a._id === allocation._id ? { ...a, noOfDays: a.noOfDays || '' } : a
-                    )
-                  );
-                }}
-                className="bg-red-600 hover:bg-red-700 text-white"
-                size="sm"
-              >
-                Cancel
-              </Button>
-            </div>
-          ) : (
-            <Button
-              onClick={() => handleEditAllocation(allocation)}
-              className="bg-blue-700 hover:bg-blue-600 text-white"
-              size="sm"
-            >
-              Edit
-            </Button>
-          )}
-        </td>
-      </tr>
-    ))}
-  </tbody>
-</table>
+                        >
+                          <SelectTrigger className="w-full truncate">
+                            <SelectValue placeholder="Select Shift">
+                              {allocation.assignedShift
+                                ? getShiftDetails(allocation.assignedShift)
+                                : 'Select Shift'}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {shifts.map((shift) => (
+                              <SelectItem key={shift.id} value={shift.id}>
+                                {shift.name} ({shift.startTime} - {shift.endTime})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <span className="truncate">{getShiftDetails(allocation.assignedShift)}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2 min-w-[120px]">
+                      {editMode === allocation._id ? (
+                        <Input
+                          type="date"
+                          value={
+                            allocation.effectiveFrom && allocation.effectiveFrom !== '-'
+                              ? allocation.effectiveFrom
+                              : new Date().toISOString().split('T')[0]
+                          }
+                          onChange={(e) => handleChangeViewAllocation(e, allocation)}
+                          name="effectiveFrom"
+                          min={getMinDate()}
+                          className="w-full"
+                        />
+                      ) : (
+                        formatDate(allocation.effectiveFrom)
+                      )}
+                    </td>
+                    {editMode !== null && (
+                      <td className="px-4 py-2 min-w-[100px]">
+                        {editMode === allocation._id ? (
+                          <Input
+                            type="number"
+                            min="0"
+                            value={allocation.noOfDays || ''}
+                            placeholder="Specify days for schedule"
+                            onChange={(e) => {
+                              const days = parseInt(e.target.value) || 0;
+                              const effectiveFrom = new Date(
+                                allocation.effectiveFrom && allocation.effectiveFrom !== '-'
+                                  ? allocation.effectiveFrom
+                                  : new Date().toISOString().split('T')[0]
+                              );
+                              const validUpto = new Date(effectiveFrom);
+                              validUpto.setDate(effectiveFrom.getDate() + days);
+                              setViewAllocations(
+                                viewAllocations.map((a) =>
+                                  a._id === allocation._id
+                                    ? {
+                                        ...a,
+                                        noOfDays: days,
+                                        validUpto: validUpto.toISOString().split('T')[0],
+                                      }
+                                    : a
+                                )
+                              );
+                            }}
+                            className="w-full pl-2"
+                          />
+                        ) : (
+                          '-'
+                        )}
+                      </td>
+                    )}
+                    <td className="px-4 py-2 min-w-[120px]">
+                      {editMode === allocation._id ? (
+                        <Input
+                          type="date"
+                          value={
+                            allocation.validUpto && allocation.validUpto !== '-'
+                              ? allocation.validUpto
+                              : new Date().toISOString().split('T')[0]
+                          }
+                          onChange={(e) => handleChangeViewAllocation(e, allocation)}
+                          name="validUpto"
+                          className="w-full"
+                        />
+                      ) : (
+                        formatDate(allocation.validUpto)
+                      )}
+                    </td>
+                    {/* ✅ Add this cell */}
+                    <td className="px-4 py-2 min-w-[140px]">
+                      <Button
+                        onClick={() => handleViewUpcomingShifts(allocation)}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs w-full"
+                        size="sm"
+                      >
+                        View ({allocation.upcomingShiftsCount || 0})
+                      </Button>
+                    </td>
+                    <td className="px-4 py-2 min-w-[100px]">
+                      {editMode === allocation._id ? (
+                        <div className="flex space-x-2">
+                          <Button
+                            onClick={() => handleSaveEdit(allocation)}
+                            className="bg-green-600 hover:bg-green-700 text-white mr-2"
+                            size="sm"
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            onClick={() => {
+                              setEditMode(null);
+                              setViewAllocations(prev =>
+                                prev.map(a =>
+                                  a._id === allocation._id ? { ...a, noOfDays: a.noOfDays || '' } : a
+                                )
+                              );
+                            }}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                            size="sm"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          onClick={() => handleEditAllocation(allocation)}
+                          className="bg-blue-700 hover:bg-blue-600 text-white"
+                          size="sm"
+                        >
+                          Edit
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       </div>
@@ -1025,6 +1112,68 @@ const today = new Date();
           )}
         </DialogContent>
       </Dialog>
+
+{/* Upcoming Shifts Modal */}
+<Dialog open={showUpcomingShiftsModal} onOpenChange={setShowUpcomingShiftsModal}>
+  <DialogContent className="w-[90vw] max-w-[1200px] h-[80vh] flex flex-col">
+    <DialogHeader>
+      <DialogTitle className="text-xl text-blue-800">
+        Upcoming Shift Schedule - {selectedEmployeeForUpcoming?.name} ({selectedEmployeeForUpcoming?.employeeId})
+      </DialogTitle>
+    </DialogHeader>
+    <div className="flex-1 overflow-y-auto">
+      {upcomingShiftsData.length === 0 ? (
+        <div className="text-center py-8 text-gray-500">
+          No upcoming shifts scheduled
+        </div>
+      ) : (
+        <table className="w-full text-sm text-left border border-collapse">
+          <thead className="sticky top-0 bg-blue-50 text-blue-900">
+            <tr>
+              <th className="px-4 py-2 border">S.No</th>
+              <th className="px-4 py-2 border">Shift</th>
+              <th className="px-4 py-2 border">Effective From</th>
+              <th className="px-4 py-2 border">Valid Upto</th>
+              <th className="px-4 py-2 border">Created At</th>
+           
+              <th className="px-4 py-2 border">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {upcomingShiftsData.map((us, index) => (
+              <tr key={us._id} className="border-b hover:bg-gray-50">
+                <td className="px-4 py-2 border">{index + 1}</td>
+                <td className="px-4 py-2 border font-semibold">{getShiftDetails(us.shift)}</td>
+                <td className="px-4 py-2 border">{formatDate(us.effectiveFrom)}</td>
+                <td className="px-4 py-2 border">{us.validUpto ? formatDate(us.validUpto) : 'Ongoing'}</td>
+                <td className="px-4 py-2 border">{formatDate(us.createdAt)}</td>
+           
+                <td className="px-4 py-2 border">
+                  <Button
+                    onClick={() => handleDeleteUpcomingShift(selectedEmployeeForUpcoming._id, us._id)}
+                    className="bg-red-600 hover:bg-red-700 text-white"
+                    size="sm"
+                  >
+                    Delete
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+    <DialogFooter>
+      <Button
+        onClick={() => setShowUpcomingShiftsModal(false)}
+        className="bg-gray-600 hover:bg-gray-700 text-white"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+
     </ContentLayout>
   );
 }

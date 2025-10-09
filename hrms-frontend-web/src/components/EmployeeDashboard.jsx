@@ -306,12 +306,31 @@ function EmployeeDashboard() {
         : '';
 
       // Check eligibility for OT claims
-      const eligibleDepartments = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
-      const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
-      const isEligibleEmployee = shiftData.employee && 
-        eligibleDepartments.includes(shiftData.employee.department) && 
-        eligibleDesignations.includes(shiftData.employee.designation);
-      setIsEligible(isEligibleEmployee);
+      const specialEligibleIds = ['23001', '21003', '23010'];
+const sundayOnlyEligibleIds = ['16001'];
+const eligibleDepartments = ['Production', 'Mechanical', 'AMETL','Testing','Inspection'];
+const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
+let isEligibleEmployee = false;
+
+    // Check special employee IDs first
+if (specialEligibleIds.includes(user.employeeId)) {
+  isEligibleEmployee = true;
+  console.log('Employee eligible via special ID');
+} 
+// Check Sunday/Holiday only employees
+else if (sundayOnlyEligibleIds.includes(user.employeeId)) {
+  isEligibleEmployee = true;
+  console.log('Employee eligible (Sunday/Holiday only)');
+} 
+// Check department and designation eligibility
+else if (shiftData.employee) {
+  const hasDepartment = eligibleDepartments.includes(shiftData.employee.department);
+  const hasDesignation = eligibleDesignations.includes(shiftData.employee.designation);
+  isEligibleEmployee = hasDepartment && hasDesignation;
+  console.log('Department eligible:', hasDepartment, 'Designation eligible:', hasDesignation, 'Overall:', isEligibleEmployee);
+}
+
+setIsEligible(isEligibleEmployee);
 
       // Update state with real data
       setData({
@@ -682,28 +701,30 @@ function EmployeeDashboard() {
               </Card>
             )}
 
-            {isEligible && (data.unclaimedOTRecords.length > 0 || data.claimedOTRecords.length > 0) && (
-              <Card className="border-0 shadow-xl hover:shadow-2xl transition-all duration-300 bg-white/80 backdrop-blur-sm border border-gray-100">
-                <CardHeader>
-                  <CardTitle className="text-xl font-semibold text-gray-800 flex items-center gap-2">
-                    Overtime Records
-                    <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200">
-                      Eligible Employee
-                    </span>
-                  </CardTitle>
-                  <p className="text-sm text-gray-600 mt-2">
-                    You can claim overtime for hours worked beyond your shift. Claims must be submitted by 11:59 PM the next day.
-                  </p>
-                </CardHeader>
-                <CardContent>
-                  <OTTable
-                    unclaimedOTRecords={data.unclaimedOTRecords}
-                    claimedOTRecords={data.claimedOTRecords}
-                    onClaimSuccess={fetchData}
-                  />
-                </CardContent>
-              </Card>
-            )}
+        {(data.unclaimedOTRecords.length > 0 || data.claimedOTRecords.length > 0) && (
+  <Card className="border-0 shadow-xl hover:shadow-2xl transition-all duration-300 bg-white/80 backdrop-blur-sm border border-gray-100">
+    <CardHeader>
+      <CardTitle className="text-xl font-semibold text-gray-800 flex items-center gap-2">
+        Overtime Records
+        {isEligible && (
+          <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800 border border-green-200">
+            Eligible Employee
+          </span>
+        )}
+      </CardTitle>
+      <p className="text-sm text-gray-600 mt-2">
+        You can claim overtime for hours worked beyond your shift. Claims must be submitted by 11:59 PM the next day.
+      </p>
+    </CardHeader>
+    <CardContent>
+      <OTTable
+        unclaimedOTRecords={data.unclaimedOTRecords}
+        claimedOTRecords={data.claimedOTRecords}
+        onClaimSuccess={fetchData}
+      />
+    </CardContent>
+  </Card>
+)} 
           </div>
         </div>
       </div>

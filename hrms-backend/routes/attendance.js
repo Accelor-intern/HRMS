@@ -10,41 +10,38 @@ import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import XLSX from 'xlsx';
 import RawPunchlog from '../models/RawPunchlog.js';
+import ApologyCount from '../models/ApologyCount.js';
 const router = express.Router();
 
-// Shift configurations for backend validation
+// Updated SHIFT_CONFIG for routes
 const SHIFT_CONFIG = {
   'General (09:00-17:30)': {
-    graceStart: '08:00',
-    shiftStart: '09:00',
-    lateArrivalWindow: '09:15',
+    firstHalfStart: '09:00',
+    firstHalfLateWindow: '09:10',
     shiftEnd: '17:30',
-    afternoonStart: '13:30',
-    afternoonLateWindow: '13:45',
+    secondHalfStart: '13:30',
+    secondHalfLateWindow: '13:40',
   },
   'Shift A (06:00-14:30)': {
-    graceStart: '05:00',
-    shiftStart: '06:00',
-    lateArrivalWindow: '06:15',
+    firstHalfStart: '06:00',
+    firstHalfLateWindow: '06:10',
     shiftEnd: '14:30',
-    afternoonStart: '10:30',
-    afternoonLateWindow: '10:45',
+    secondHalfStart: '10:30',
+    secondHalfLateWindow: '10:40',
   },
   'Shift B (14:00-22:30)': {
-    graceStart: '13:00',
-    shiftStart: '14:00',
-    lateArrivalWindow: '14:15',
+    firstHalfStart: '14:00',
+    firstHalfLateWindow: '14:10',
     shiftEnd: '22:30',
-    afternoonStart: '18:00',
-    afternoonLateWindow: '18:15',
+    secondHalfStart: '18:00',
+    secondHalfLateWindow: '18:10',
   },
   'Shift C (22:00-06:30)': {
-    graceStart: '21:00',
-    shiftStart: '22:00',
-    lateArrivalWindow: '22:15',
+    firstHalfStart: '22:00',
+    firstHalfLateWindow: '22:10',
     shiftEnd: '06:30',
-    afternoonStart: '02:00',
-    afternoonLateWindow: '02:15',
+    secondHalfStart: '02:00',
+    secondHalfLateWindow: '02:10',
   },
 };
 
@@ -259,87 +256,119 @@ const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'
 // });
 
 
+// routes/attendance.js - REPLACE the GET '/' route
+
 router.get('/', auth, async (req, res) => {
   try {
+    console.log('\n=== 🚀 ATTENDANCE FETCH REQUEST DEBUG START ===');
+    console.log('👤 User LoginType:', req.user?.loginType);
+    console.log('🆔 User EmployeeID:', req.user?.employeeId);
+
     let filter = {};
 
-    // Apply role-based restrictions
+    // ============================================
+    // 🔥 NEW: MANAGER AUTHORIZATION
+    // ============================================
     if (req.user.loginType === 'Employee') {
-      filter = { employeeId: req.user.employeeId };
-    } else if (req.user.loginType === 'HOD') {
+      // Check if this employee is also a manager
+      const managedEmployees = await Employee.find({ 
+        managerId: req.user.employeeId 
+      }).select('employeeId');
+
+      if (managedEmployees.length > 0) {
+        console.log(`👔 User is a MANAGER managing ${managedEmployees.length} employees`);
+        
+        // Manager can see their own + subordinates' attendance
+        const employeeIds = [
+          req.user.employeeId,
+          ...managedEmployees.map(e => e.employeeId)
+        ];
+        
+        filter = { employeeId: { $in: employeeIds } };
+      } else {
+        // Regular employee - only their own
+        filter = { employeeId: req.user.employeeId };
+      }
+      
+      console.log('🎯 Filter for Employee/Manager:', filter);
+    } 
+    
+    // HOD logic (unchanged)
+    else if (req.user.loginType === 'HOD') {
       const user = await Employee.findById(req.user.id).populate('department');
-      if (!user.department?._id) {
+      
+      if (!user) {
+        return res.status(400).json({ message: 'HOD user record not found' });
+      }
+
+      let departmentIds = [];
+
+      if (Array.isArray(user.department)) {
+        departmentIds = user.department.map(d => d._id);
+      } else if (user.department?._id) {
+        departmentIds = [user.department._id];
+      }
+
+      if (departmentIds.length === 0) {
         return res.status(400).json({ message: 'HOD department not found' });
       }
-      const employees = await Employee.find({ department: user.department._id }).select('employeeId');
+
+      const employees = await Employee.find({ 
+        department: { $in: departmentIds } 
+      }).select('employeeId');
+      
       filter = { employeeId: { $in: employees.map(e => e.employeeId) } };
+      console.log('🎯 Final filter for HOD:', JSON.stringify(filter, null, 2));
     }
 
-    // Apply employeeId filter if provided
-    if (req.query.employeeId) {
+    // Apply other filters (employeeId, name, date, status)
+    if (req.query.employeeId && req.query.employeeId.trim() !== '') {
       const employee = await Employee.findOne({ employeeId: req.query.employeeId });
       if (!employee) {
         return res.status(404).json({ message: 'Employee ID not found' });
       }
-      if (req.query.departmentId) {
-        const department = await Department.findById(req.query.departmentId);
-        if (!department) {
-          return res.status(400).json({ message: 'Invalid department ID' });
-        }
-        if (!employee.department.equals(req.query.departmentId)) {
-          return res.status(400).json({ message: 'Employee does not belong to the selected department' });
-        }
-      }
       filter.employeeId = req.query.employeeId;
-    } else if (req.query.departmentId) {
-      const department = await Department.findById(req.query.departmentId);
-      if (!department) {
-        return res.status(400).json({ message: 'Invalid department ID' });
-      }
-      const deptEmployees = await Employee.find({ department: req.query.departmentId }).select('employeeId');
-      if (deptEmployees.length === 0) {
-        return res.status(404).json({ message: 'No employees found in the selected department' });
-      }
-      filter.employeeId = { $in: deptEmployees.map(e => e.employeeId) };
     }
 
-    // Apply name filter if provided
-    if (req.query.name) {
+    if (req.query.name && req.query.name.trim() !== '') {
       filter.name = { $regex: new RegExp(req.query.name, 'i') };
     }
 
-    // Apply custom date range filter from frontend
     if (req.query.fromDate) {
       const fromDate = new Date(req.query.fromDate);
-      if (isNaN(fromDate)) {
+      if (isNaN(fromDate.getTime())) {
         return res.status(400).json({ message: 'Invalid fromDate format' });
       }
       fromDate.setHours(0, 0, 0, 0);
       filter.logDate = { $gte: fromDate };
     }
+
     if (req.query.toDate) {
       const toDate = new Date(req.query.toDate);
-      if (isNaN(toDate)) {
+      if (isNaN(toDate.getTime())) {
         return res.status(400).json({ message: 'Invalid toDate format' });
       }
       toDate.setHours(23, 59, 59, 999);
-      filter.logDate = filter.logDate ? { ...filter.logDate, $lte: toDate } : { $lte: toDate };
+      filter.logDate = filter.logDate 
+        ? { ...filter.logDate, $lte: toDate } 
+        : { $lte: toDate };
     }
 
-    // Apply status filter
     if (req.query.status && req.query.status !== 'all') {
       filter.status = req.query.status;
     }
 
-    console.log('Final filter being used:', JSON.stringify(filter, null, 2));
+    console.log('\n✅ FINAL FILTER:', JSON.stringify(filter, null, 2));
 
     const attendance = await Attendance.find(filter).lean();
+    console.log(`📂 Fetched ${attendance.length} attendance records`);
 
-    // Fetch employee data to verify shifts
+    // Process attendance (shift validation, OT calculation)
     const employeeIds = [...new Set(attendance.map(record => record.employeeId))];
     const employees = await Employee.find({ employeeId: { $in: employeeIds } })
       .populate('department')
       .lean();
+
     const employeeMap = employees.reduce((map, emp) => {
       map[emp.employeeId] = {
         shift: emp.shift,
@@ -351,16 +380,13 @@ router.get('/', auth, async (req, res) => {
       return map;
     }, {});
 
-    // Process attendance records - use currentShift from DB or recalculate
     const processedAttendance = attendance.map(record => {
       const employee = employeeMap[record.employeeId] || {};
       const logDate = new Date(record.logDate);
       logDate.setHours(0, 0, 0, 0);
       
-      // Use currentShift from attendance record if available, otherwise recalculate
       let currentShift = record.currentShift || 'General (09:00-17:30)';
       
-      // Verify shift is still valid for this date
       if (employee.shift && employee.shiftEffectiveFrom) {
         const effectiveFrom = new Date(employee.shiftEffectiveFrom);
         effectiveFrom.setHours(0, 0, 0, 0);
@@ -373,7 +399,6 @@ router.get('/', auth, async (req, res) => {
         }
       }
 
-      // Determine OT eligibility
       const isOtEligible =
         ELIGIBLE_DEPARTMENTS.includes(employee.department) &&
         ELIGIBLE_DESIGNATIONS.includes(employee.designation);
@@ -386,13 +411,15 @@ router.get('/', auth, async (req, res) => {
       };
     });
 
-    console.log(`Fetched ${processedAttendance.length} attendance records`);
+    console.log(`✅ Returning ${processedAttendance.length} processed records`);
     res.json({ attendance: processedAttendance, total: processedAttendance.length });
+
   } catch (err) {
-    console.error('Error fetching attendance:', err);
+    console.error('🔥 ERROR in /attendance route:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
 router.get('/absence-alerts', auth, role(['Admin']), async (req, res) => {
   try {
     const today = new Date();
@@ -920,11 +947,25 @@ router.post('/test', auth, async (req, res) => {
 //   }
 // });
 
+// routes/attendance.js - UPDATE the PUT '/:id' route
+
 router.put('/:id', auth, async (req, res) => {
   try {
     const { status, laApproval, laReason, approvalReason, rejectionReason } = req.body;
+    
+    console.log('\n🔍 === PUT REQUEST DEBUG START ===');
+    console.log('Request User:', {
+      loginType: req.user.loginType,
+      employeeId: req.user.employeeId,
+      id: req.user.id
+    });
+    console.log('Request Body:', req.body);
+    console.log('Attendance ID:', req.params.id);
+    
     if (!status && !laApproval && !laReason && !approvalReason && !rejectionReason) {
-      return res.status(400).json({ message: 'At least one field (status, laApproval, laReason, approvalReason, or rejectionReason) is required' });
+      return res.status(400).json({ 
+        message: 'At least one field is required' 
+      });
     }
 
     const attendance = await Attendance.findById(req.params.id);
@@ -932,12 +973,46 @@ router.put('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Attendance record not found' });
     }
 
-    const employee = await Employee.findOne({ employeeId: attendance.employeeId });
+    console.log('Attendance Record:', {
+      employeeId: attendance.employeeId,
+      status: attendance.status,
+      laApproval: attendance.laApproval
+    });
+
+    // 🔥 CRITICAL: Populate department when fetching employee
+    const employee = await Employee.findOne({ employeeId: attendance.employeeId })
+      .populate('department');
+    
     if (!employee) {
       return res.status(404).json({ message: 'Employee record not found' });
     }
 
-    // Determine shift
+    console.log('Employee Department (raw):', employee.department);
+    console.log('Employee Manager ID:', employee.managerId);
+
+    // ============================================
+    // 🔥 FIX: EXTRACT EMPLOYEE DEPARTMENT ID
+    // ============================================
+    let employeeDeptId;
+
+    if (Array.isArray(employee.department)) {
+      if (employee.department.length > 0) {
+        const firstDept = employee.department[0];
+        if (typeof firstDept === 'object' && firstDept._id) {
+          employeeDeptId = firstDept._id.toString();
+        } else {
+          employeeDeptId = firstDept.toString();
+        }
+      }
+    } else if (employee.department && typeof employee.department === 'object' && employee.department._id) {
+      employeeDeptId = employee.department._id.toString();
+    } else if (employee.department) {
+      employeeDeptId = employee.department.toString();
+    }
+
+    console.log('✅ Extracted Employee Department ID:', employeeDeptId);
+
+    // Determine current shift
     const logDate = new Date(attendance.logDate);
     let currentShift = 'General (09:00-17:30)';
     if (
@@ -949,103 +1024,347 @@ router.put('/:id', auth, async (req, res) => {
       currentShift = employee.shift;
     }
 
-    // Authorization check
-    if (['Employee', 'Intern'].includes(req.user.loginType) && attendance.employeeId !== req.user.employeeId) {
-      return res.status(403).json({ message: 'Unauthorized: Employees and Interns can only update their own records' });
-    } else if (req.user.loginType === 'HOD') {
+    const config = SHIFT_CONFIG[currentShift];
+
+    // ============================================
+    // 🔥 FIXED: AUTHORIZATION CHECKS (CORRECT ORDER)
+    // ============================================
+    
+    let isAuthorized = false;
+    let authorizationReason = '';
+
+    // ✅ CASE 1: User updating their own record (Employee/Intern submitting apology)
+    if (attendance.employeeId === req.user.employeeId) {
+      console.log('✅ User updating their own record');
+      isAuthorized = true;
+      authorizationReason = 'Own record';
+      
+      // But CANNOT approve/reject their own late arrival
+      if (laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
+        console.log('❌ User trying to approve/reject their own late arrival');
+        return res.status(403).json({ 
+          message: 'You cannot approve or reject your own late arrival request' 
+        });
+      }
+    }
+    
+    // ✅ CASE 2: Manager approving/rejecting subordinate's late arrival
+    else if (req.user.loginType === 'Employee' && 
+             laApproval && 
+             ['Allowed', 'Denied'].includes(laApproval)) {
+      
+      console.log('🔍 Checking if user is manager of this employee...');
+      console.log(`  Employee's managerId: ${employee.managerId}`);
+      console.log(`  Current user ID: ${req.user.employeeId}`);
+      
+      // Check if the logged-in user is the direct manager
+      if (employee.managerId === req.user.employeeId) {
+        console.log('✅ User is the direct MANAGER of this employee');
+        isAuthorized = true;
+        authorizationReason = 'Manager approval';
+      } else {
+        console.log('❌ User is NOT the manager of this employee');
+        return res.status(403).json({ 
+          message: `Unauthorized: You are not the manager of this employee. Employee's manager: ${employee.managerId || 'None'}, Your ID: ${req.user.employeeId}` 
+        });
+      }
+    }
+    
+    // ✅ CASE 3: HOD updating records in their department
+    else if (req.user.loginType === 'HOD') {
       const user = await Employee.findById(req.user.id).populate('department');
-      if (!employee.department || !user.department?._id.equals(employee.department)) {
-        return res.status(403).json({ message: 'Unauthorized: HOD can only update records in their department' });
+      
+      console.log('HOD User Department Field (raw):', user.department);
+      
+      let hodDepartmentIds = [];
+      
+      if (Array.isArray(user.department)) {
+        hodDepartmentIds = user.department.map(dept => {
+          if (typeof dept === 'object' && dept._id) {
+            return dept._id.toString();
+          }
+          return dept.toString();
+        });
+        console.log('✅ HOD has MULTIPLE departments:', hodDepartmentIds);
+      } 
+      else if (user.department && typeof user.department === 'object' && user.department._id) {
+        hodDepartmentIds = [user.department._id.toString()];
+        console.log('✅ HOD has SINGLE department (object):', hodDepartmentIds);
       }
-      if (laApproval && ['Allowed', 'Denied'].includes(laApproval) && attendance.employeeId === req.user.employeeId) {
-        return res.status(403).json({ message: 'HOD cannot approve or reject their own late arrival request; please escalate to CEO' });
+      else if (user.department) {
+        hodDepartmentIds = [user.department.toString()];
+        console.log('✅ HOD has SINGLE department (string):', hodDepartmentIds);
       }
-    } else if (req.user.loginType === 'CEO') {
-      if (employee.loginType === 'HOD' && laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
-        // Allow CEO to approve/reject HOD late arrivals
-      } else if (laApproval && ['Allowed', 'Denied'].includes(laApproval)) {
-        return res.status(403).json({ message: 'Only the CEO can approve or reject late arrival requests for HODs' });
+      
+      console.log('🔍 Comparing:');
+      console.log('  Employee Department ID:', employeeDeptId);
+      console.log('  HOD Department IDs:', hodDepartmentIds);
+      
+      if (!employeeDeptId || hodDepartmentIds.length === 0) {
+        console.log('❌ Authorization failed: Missing department information');
+        return res.status(403).json({ 
+          message: 'Department information missing' 
+        });
       }
-    } else if (!['Admin', 'Employee', 'Intern', 'HOD', 'CEO'].includes(req.user.loginType)) {
-      return res.status(403).json({ message: 'Unauthorized access' });
+      
+      if (!hodDepartmentIds.includes(employeeDeptId)) {
+        console.log('❌ Authorization failed: Employee not in HOD\'s departments');
+        return res.status(403).json({ 
+          message: `Unauthorized: HOD can only update records in their department(s). Employee dept: ${employeeDeptId}, HOD depts: ${hodDepartmentIds.join(', ')}`
+        });
+      }
+      
+      console.log('✅ Authorization passed: Employee is in HOD\'s department');
+      isAuthorized = true;
+      authorizationReason = 'HOD department access';
+      
+      // HOD cannot approve/reject their own late arrival
+      if (laApproval && ['Allowed', 'Denied'].includes(laApproval) && 
+          attendance.employeeId === req.user.employeeId) {
+        console.log('❌ Authorization failed: HOD trying to approve own request');
+        return res.status(403).json({ 
+          message: 'HOD cannot approve/reject their own late arrival' 
+        });
+      }
+    }
+    
+    // ✅ CASE 4: CEO can approve anyone
+    else if (req.user.loginType === 'CEO') {
+      console.log('✅ CEO authorization passed (no restrictions)');
+      isAuthorized = true;
+      authorizationReason = 'CEO access';
+    }
+    
+    // ✅ CASE 5: Admin can update anything
+    else if (req.user.loginType === 'Admin') {
+      console.log('✅ Admin authorization passed');
+      isAuthorized = true;
+      authorizationReason = 'Admin access';
+    }
+    
+    // ❌ REJECT: None of the above cases matched
+    else {
+      console.log('❌ Authorization failed: No valid authorization path');
+      return res.status(403).json({ 
+        message: 'Unauthorized: You do not have permission to update this record' 
+      });
     }
 
-    // Validate status if provided
-    if (status && !mongoose.models.Attendance.schema.path('status').enumValues.includes(status)) {
-      return res.status(400).json({ message: `Invalid status value: ${status}` });
+    console.log(`✅ Authorization granted: ${authorizationReason}`);
+
+    // ============================================
+    // HANDLE APOLOGY SUBMISSION (Employee Action)
+    // ============================================
+    if (laApproval === 'Pending' && laReason) {
+      console.log('📝 Employee submitting apology...');
+      
+      // Check apology limit
+      const now = new Date();
+      const apologyCount = await ApologyCount.findOne({
+        employeeId: attendance.employeeId,
+        year: now.getFullYear(),
+        month: now.getMonth() + 1,
+      });
+
+      if (apologyCount && apologyCount.count >= 3) {
+        console.log('❌ Apology limit reached');
+        return res.status(400).json({ 
+          message: 'Apology limit (3 per month) reached. Automatic deduction will apply.' 
+        });
+      }
+
+      // 🔔 NOTIFICATION: Find direct manager OR HOD
+      let approver = null;
+      
+      console.log('🔍 Looking for approver...');
+      console.log(`  Employee's managerId: ${employee.managerId}`);
+      console.log(`  Employee's department: ${employeeDeptId}`);
+      
+      // First, check if employee has a direct manager
+      if (employee.managerId) {
+        approver = await Employee.findOne({ employeeId: employee.managerId });
+        if (approver) {
+          console.log(`✅ Found direct MANAGER: ${employee.managerId}`);
+        }
+      }
+      
+      // If no manager, find HOD of department
+      if (!approver && employeeDeptId) {
+        approver = await Employee.findOne({ 
+          loginType: 'HOD',
+          $or: [
+            { department: employeeDeptId },
+            { department: { $in: [employeeDeptId] } }
+          ]
+        });
+        if (approver) {
+          console.log(`✅ Found HOD: ${approver.employeeId}`);
+        }
+      }
+
+      if (approver) {
+        const notificationMessage = `Late Arrival Apology: ${employee.name} (${employee.employeeId}) submitted a late arrival apology for ${new Date(attendance.logDate).toLocaleDateString('en-GB')}. Reason: ${laReason}`;
+        
+        // Save to database
+        await Notification.create({
+          userId: approver.employeeId,
+          message: notificationMessage,
+          alertType: 'late_arrival_request',
+          relatedId: attendance._id,
+        });
+
+        // Real-time notification via Socket.IO
+        if (global._io) {
+          global._io.to(approver.employeeId).emit('notification', {
+            message: notificationMessage,
+            type: 'late_arrival_request',
+            timestamp: new Date(),
+          });
+        }
+
+        console.log(`✅ Notification sent to ${approver.employeeId}`);
+      } else {
+        console.warn(`⚠️ No approver found for employee ${employee.employeeId}`);
+      }
     }
 
-    // Validate laApproval if provided
-    if (laApproval && !['Pending', 'Allowed', 'Denied', null].includes(laApproval)) {
-      return res.status(400).json({ message: `Invalid laApproval value: ${laApproval}` });
-    }
-
-    // Handle LA status updates
+    // ============================================
+    // HANDLE STATUS UPDATES (Approval/Rejection)
+    // ============================================
     if (laApproval) {
-      const config = SHIFT_CONFIG[currentShift];
-      const [inHours, inMins] = attendance.timeIn ? attendance.timeIn.split(':').map(Number) : [0, 0];
-      const totalMins = inHours * 60 + inMins;
-      const afternoonStartMins = parseInt(config.afternoonStart.split(':')[0]) * 60 + parseInt(config.afternoonStart.split(':')[1]);
+      const [inHours, inMins] = attendance.timeIn ? 
+        attendance.timeIn.split(':').map(Number) : [0, 0];
+      let totalMins = inHours * 60 + inMins;
+
+      // Handle Shift C overnight logic
+      if (currentShift === 'Shift C (22:00-06:30)' && inHours < 12) {
+        totalMins += 24 * 60;
+      }
+
+      const toMinutes = (time) => {
+        const [h, m] = time.split(':').map(Number);
+        let mins = h * 60 + m;
+        if (currentShift === 'Shift C (22:00-06:30)' && h < 12) {
+          mins += 24 * 60;
+        }
+        return mins;
+      };
+
+      const secondHalfStartMins = toMinutes(config.secondHalfStart);
       let newStatus = status || attendance.status;
-      const statusParts = newStatus.split(' & ');
-      let fnStatus = statusParts[0] || newStatus;
-      let anStatus = statusParts[1] || '';
+
+      // Determine if this is First Half or Second Half
+      const isFirstHalf = totalMins < secondHalfStartMins;
 
       if (laApproval === 'Pending') {
-        if (totalMins < afternoonStartMins) {
-          fnStatus = fnStatus.replace(/FN: Late Arrival/, 'FN: Late Arrival (Approval Pending)');
-          newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
+        console.log('📝 Setting status to Approval Pending...');
+        if (isFirstHalf) {
+          newStatus = newStatus.replace(
+            /First Half: Present KATEX_INLINE_OPENLAKATEX_INLINE_CLOSE/, 
+            'First Half: Present (LA: Approval Pending)'
+          );
         } else {
-          anStatus = anStatus.replace(/AN: Late Arrival/, 'AN: Late Arrival (Approval Pending)');
-          newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
+          newStatus = newStatus.replace(
+            /Second Half: Present KATEX_INLINE_OPENLAKATEX_INLINE_CLOSE/, 
+            'Second Half: Present (LA: Approval Pending)'
+          );
         }
-      } else if (laApproval === 'Allowed') {
-        if (totalMins < afternoonStartMins) {
-          fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Allowed)');
-          newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
+      } 
+      // 🔔 APPROVAL
+      else if (laApproval === 'Allowed') {
+        console.log('✅ Approving late arrival...');
+        if (isFirstHalf) {
+          newStatus = newStatus.replace(
+            /First Half: Present KATEX_INLINE_OPENLA: Approval PendingKATEX_INLINE_CLOSE/, 
+            'First Half: Present (LA: Allowed)'
+          );
         } else {
-          anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Allowed)');
-          newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
+          newStatus = newStatus.replace(
+            /Second Half: Present KATEX_INLINE_OPENLA: Approval PendingKATEX_INLINE_CLOSE/, 
+            'Second Half: Present (LA: Allowed)'
+          );
         }
-      } else if (laApproval === 'Denied') {
+
+        // 🔔 Notify employee
+        const approvalMessage = `Late Arrival Approved: Your late arrival request for ${new Date(attendance.logDate).toLocaleDateString('en-GB')} has been APPROVED. Reason: ${approvalReason || 'No reason provided'}`;
+        
+        await Notification.create({
+          userId: employee.employeeId,
+          message: approvalMessage,
+          alertType: 'late_arrival_approved',
+          relatedId: attendance._id,
+        });
+
+        if (global._io) {
+          global._io.to(employee.employeeId).emit('notification', {
+            message: approvalMessage,
+            type: 'late_arrival_approved',
+            timestamp: new Date(),
+          });
+        }
+
+        console.log(`✅ Approval notification sent to ${employee.employeeId}`);
+      } 
+      // 🔔 REJECTION
+      else if (laApproval === 'Denied') {
+        console.log('❌ Rejecting late arrival...');
+        
+        // Deduct leave
         if (employee.paidLeaves >= 0.5) {
           employee.paidLeaves -= 0.5;
-          if (totalMins < afternoonStartMins) {
-            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
-            newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
-          } else {
-            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
-            newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
-          }
           await employee.save();
-        } else if (employee.compensatoryAvailable.some(entry => entry.status === 'Available' && entry.hours >= 5)) {
-          const entry = employee.compensatoryAvailable.find(entry => entry.status === 'Available' && entry.hours >= 5);
+          console.log(`💰 Deducted 0.5 days from ${employee.employeeId}'s paid leaves`);
+        } else if (employee.compensatoryAvailable.some(
+          entry => entry.status === 'Available' && entry.hours >= 5
+        )) {
+          const entry = employee.compensatoryAvailable.find(
+            entry => entry.status === 'Available' && entry.hours >= 5
+          );
           entry.status = 'Claimed';
           employee.compensatoryLeaves -= 5;
-          if (totalMins < afternoonStartMins) {
-            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
-            newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
-          } else {
-            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
-            newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
-          }
           await employee.save();
-        } else {
-          if (totalMins < afternoonStartMins) {
-            fnStatus = fnStatus.replace(/FN: Late Arrival \(Approval Pending\)/, 'FN: Late Arrival (Denied)');
-            newStatus = anStatus ? `${fnStatus} & ${anStatus}` : fnStatus;
-          } else {
-            anStatus = anStatus.replace(/AN: Late Arrival \(Approval Pending\)/, 'AN: Late Arrival (Denied)');
-            newStatus = fnStatus ? `${fnStatus} & ${anStatus}` : anStatus;
-          }
+          console.log(`💰 Deducted 5 hours from ${employee.employeeId}'s compensatory leaves`);
         }
+        
+        if (isFirstHalf) {
+          newStatus = newStatus.replace(
+            /First Half: Present KATEX_INLINE_OPENLA: Approval PendingKATEX_INLINE_CLOSE/, 
+            'First Half: Present (LA: Denied)'
+          );
+        } else {
+          newStatus = newStatus.replace(
+            /Second Half: Present KATEX_INLINE_OPENLA: Approval PendingKATEX_INLINE_CLOSE/, 
+            'Second Half: Present (LA: Denied)'
+          );
+        }
+
+        // 🔔 Notify employee
+        const rejectionMessage = `Late Arrival Denied: Your late arrival request for ${new Date(attendance.logDate).toLocaleDateString('en-GB')} has been REJECTED. Half-day leave deducted. Reason: ${rejectionReason || 'No reason provided'}`;
+        
+        await Notification.create({
+          userId: employee.employeeId,
+          message: rejectionMessage,
+          alertType: 'late_arrival_rejected',
+          relatedId: attendance._id,
+        });
+
+        if (global._io) {
+          global._io.to(employee.employeeId).emit('notification', {
+            message: rejectionMessage,
+            type: 'late_arrival_rejected',
+            timestamp: new Date(),
+          });
+        }
+
+        console.log(`✅ Rejection notification sent to ${employee.employeeId}`);
       }
+      
       attendance.status = newStatus;
     } else if (status) {
       attendance.status = status;
     }
 
-    // Update other fields
+    // Update fields
     attendance.currentShift = currentShift;
     if (laApproval) attendance.laApproval = laApproval;
     if (laReason) attendance.laReason = laReason;
@@ -1054,10 +1373,121 @@ router.put('/:id', auth, async (req, res) => {
 
     const updatedAttendance = await attendance.save();
 
-    res.json({ message: 'Attendance updated successfully', data: updatedAttendance });
+    console.log('✅ Attendance updated successfully');
+    console.log('=== PUT REQUEST DEBUG END ===\n');
+
+    res.json({ 
+      message: 'Attendance updated successfully', 
+      data: updatedAttendance 
+    });
   } catch (err) {
-    console.error('Error updating attendance:', err);
-    res.status(500).json({ message: 'Server error', error: err.message, stack: err.stack });
+    console.error('🔥 ERROR in PUT /attendance/:id:', err);
+    console.error('Stack:', err.stack);
+    res.status(500).json({ 
+      message: 'Server error', 
+      error: err.message,
+      stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
+    });
+  }
+});
+
+// 🔔 ENHANCED: Apology submission with immediate notification
+router.post('/apology', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    if (!employeeId) {
+      return res.status(400).json({ message: 'employeeId is required' });
+    }
+
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+
+    // Find or create record
+    let record = await ApologyCount.findOne({ employeeId, year, month });
+    if (!record) {
+      record = new ApologyCount({ employeeId, year, month, count: 0 });
+    }
+
+    // Check limit
+    if (record.count >= 3) {
+      return res.status(400).json({ message: 'Apology limit (3 per month) reached' });
+    }
+
+    // Increment
+    record.count += 1;
+    await record.save();
+
+    console.log(`✅ Apology count updated for ${employeeId}: ${record.count}/3 for ${year}-${month}`);
+
+    res.json({ success: true, count: record.count });
+  } catch (err) {
+    console.error('Error recording apology:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+
+// GET /api/attendance/apology-counts?month=YYYY-MM
+router.get('/apology-counts', auth, async (req, res) => {
+  try {
+    const { month } = req.query;
+    if (!month || !/^\d{4}-\d{2}$/.test(month)) {
+      return res.status(400).json({ message: 'Invalid month format. Use YYYY-MM' });
+    }
+
+    const [yearStr, monthStr] = month.split('-');
+    const year = parseInt(yearStr, 10);
+    const monthNum = parseInt(monthStr, 10);
+
+    const counts = await ApologyCount.find({ year, month: monthNum }).lean();
+    
+    // Convert to map for frontend
+    const countMap = {};
+    counts.forEach(c => {
+      countMap[c.employeeId] = { count: c.count };
+    });
+
+    res.json(countMap);
+  } catch (err) {
+    console.error('Error fetching apology counts:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// 🔔 ENHANCED: Apology submission with immediate notification
+router.post('/apology', auth, async (req, res) => {
+  try {
+    const { employeeId } = req.body;
+    if (!employeeId) {
+      return res.status(400).json({ message: 'employeeId is required' });
+    }
+
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = now.getMonth() + 1;
+
+    // Find or create record
+    let record = await ApologyCount.findOne({ employeeId, year, month });
+    if (!record) {
+      record = new ApologyCount({ employeeId, year, month, count: 0 });
+    }
+
+    // Check limit
+    if (record.count >= 3) {
+      return res.status(400).json({ message: 'Apology limit (3 per month) reached' });
+    }
+
+    // Increment
+    record.count += 1;
+    await record.save();
+
+    console.log(`✅ Apology count updated for ${employeeId}: ${record.count}/3 for ${year}-${month}`);
+
+    res.json({ success: true, count: record.count });
+  } catch (err) {
+    console.error('Error recording apology:', err);
+    res.status(500).json({ message: 'Server error' });
   }
 });
 

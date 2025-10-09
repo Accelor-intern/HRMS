@@ -18,6 +18,7 @@ import { updateAttendanceWithLeaves } from './utils/processAttendance.js';
 import { processUnclaimedOT } from './utils/processUnclaimedOT.js'
 import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensatory.js';
 import { processPunchLogOD } from './utils/processAttendance.js'
+import { startShiftActivationCron, triggerShiftActivationNow } from './utils/shiftActivationCronJob.js';
 
 
 
@@ -328,7 +329,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 15 11 * * *', async () => {
+        cron.schedule('0 23 09 * * *', async () => {
           console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance();
@@ -344,6 +345,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.error('GridFS failed to initialize within 10 seconds');
       }
     }, 10000);
+    startShiftActivationCron();
   })
   .catch(err => {
     console.error('MongoDB connection error:', err);
@@ -352,14 +354,14 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('16 11 * * *', async () => {
+  cron.schedule('24 09 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('17 11 * * *', async () => {
+        cron.schedule('24 11 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
@@ -382,11 +384,11 @@ mongoose.connect(process.env.MONGO_URI)
 
        
 
-        //  cron.schedule('49 08 * * *', async () => {
-        //   console.log('Running   processUnclaimedOT at 11:52 AM...');
-        //   await   processUnclaimedOT();
-        //   console.log('  processUnclaimedOT at 11:52 AM completed.');
-        // }, { timezone: 'Asia/Kolkata' });
+         cron.schedule('59 10 * * *', async () => {
+          console.log('Running   processUnclaimedOT at 11:52 AM...');
+          await   processUnclaimedOT();
+          console.log('  processUnclaimedOT at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
 
         
         //  cron.schedule('19 08 * * *', async () => {

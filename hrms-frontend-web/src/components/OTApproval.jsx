@@ -111,6 +111,7 @@ function OTApproval() {
   const fetchDepartments = useCallback(async () => {
     try {
       const res = await api.get("/departments");
+      console.log('Fetched departments:', res.data); // 👈 ADD THIS
       setDepartments(res.data);
     } catch (err) {
       console.error("Error fetching departments:", err);
@@ -118,25 +119,38 @@ function OTApproval() {
     }
   }, []);
 
-  useEffect(() => {
-    if (user?.loginType === "HOD" && user?.department) {
-      setDepartments([
-        { _id: user.department._id, name: user.department.name },
-      ]);
+useEffect(() => {
+  if (!user) return;
+
+  const loadForHOD = async () => {
+    try {
+      // Always fetch departments from backend — it's patched to handle array/single
+      const res = await api.get("/departments");
+      setDepartments(res.data);
+
+      // Set filter to "all" initially to show all their depts
       fetchOtClaims({
         ...initialFilters,
-        departmentId: user.department._id,
+        departmentId: "all",
       });
-    } else if (user?.loginType === "Employee") {
-      fetchOtClaims({
-        ...initialFilters,
-        employeeId: user?.employeeId || "",
-      });
-    } else if (user) {
-      fetchDepartments();
-      fetchOtClaims(initialFilters);
+    } catch (err) {
+      console.error("Error loading for HOD:", err);
+      setError("Failed to load your departments");
     }
-  }, [user, fetchDepartments, fetchOtClaims, initialFilters]);
+  };
+
+  if (user.loginType === "HOD") {
+    loadForHOD();
+  } else if (user.loginType === "Employee") {
+    fetchOtClaims({
+      ...initialFilters,
+      employeeId: user.employeeId || "",
+    });
+  } else if (user) {
+    fetchDepartments();
+    fetchOtClaims(initialFilters);
+  }
+}, [user, fetchDepartments, fetchOtClaims, initialFilters]);
 
   const handleChange = (name, value) => {
     setFilters({ ...filters, [name]: value });
@@ -219,12 +233,6 @@ function OTApproval() {
     setPendingRejection(null);
   };
 
-  const hodDepartmentName =
-    user?.loginType === "HOD" && user?.department
-      ? departments.find((dep) => dep._id === user.department._id)?.name ||
-        "Unknown"
-      : "";
-
   return (
     <ContentLayout title="OT Claims Approval">
       <Card className="w-full mx-auto shadow-lg border">
@@ -254,44 +262,69 @@ function OTApproval() {
             </div>
             <div className="flex-1 min-w-[200px]">
               <Label htmlFor="departmentId">Department</Label>
-              {user?.loginType === "HOD" ? (
-                <Input
-                  id="departmentId"
-                  value={hodDepartmentName}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Department"
-                />
-              ) : user?.loginType === "Employee" ? (
-                <Input
-                  id="departmentId"
-                  value={user?.department?.name || "Unknown"}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Department"
-                />
-              ) : (
-                <Select
-                  onValueChange={(value) => handleChange("departmentId", value)}
-                  value={filters.departmentId}
-                  disabled={loading}
-                >
-                  <SelectTrigger
-                    id="departmentId"
-                    className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <SelectValue placeholder="All Departments" />
-                  </SelectTrigger>
-                  <SelectContent className="z-50">
-                    <SelectItem value="all">All Departments</SelectItem>
-                    {departments.map((dep) => (
-                      <SelectItem key={dep._id} value={dep._id}>
-                        {dep.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
+           {user?.loginType === "HOD" ? (
+  Array.isArray(departments) && departments.length === 1 ? (
+    <Input
+      id="departmentId"
+      value={departments[0].name}
+      readOnly
+      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+      placeholder="Your Department"
+    />
+  ) : Array.isArray(departments) && departments.length > 1 ? (
+    <Select
+      onValueChange={(value) => handleChange("departmentId", value)}
+      value={filters.departmentId}
+      disabled={loading}
+    >
+      <SelectTrigger className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500">
+        <SelectValue placeholder="Select Department" />
+      </SelectTrigger>
+      <SelectContent className="z-50">
+        <SelectItem value="all">All My Departments</SelectItem>
+        {departments.map((dep) => (
+          <SelectItem key={dep._id} value={dep._id}>
+            {dep.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  ) : (
+    <Input
+      id="departmentId"
+      value="Loading..."
+      readOnly
+      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+      placeholder="Loading departments..."
+    />
+  )
+) : user?.loginType === "Employee" ? (
+  <Input
+    id="departmentId"
+    value={user?.department?.name || "Unknown"}
+    readOnly
+    className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+    placeholder="Your Department"
+  />
+) : (
+  <Select
+    onValueChange={(value) => handleChange("departmentId", value)}
+    value={filters.departmentId}
+    disabled={loading}
+  >
+    <SelectTrigger className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500">
+      <SelectValue placeholder="All Departments" />
+    </SelectTrigger>
+    <SelectContent className="z-50">
+      <SelectItem value="all">All Departments</SelectItem>
+      {departments.map((dep) => (
+        <SelectItem key={dep._id} value={dep._id}>
+          {dep.name}
+        </SelectItem>
+      ))}
+    </SelectContent>
+  </Select>
+)}
             </div>
             <div className="flex-1 min-w-[200px]">
               <Label htmlFor="status">Approval Status (Any Stage)</Label>

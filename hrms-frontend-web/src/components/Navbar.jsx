@@ -87,9 +87,10 @@ function Navbar() {
               //  { text: "Applied Leave", path: "/hod/hod-my-leave-list" },
                 { text: "Applied Leave", path: "/hod/leave-list" },
                { text: "Applied OD", path: "/hod/approve-od" },
+             
                
                 ...(user?.department?.name &&
-                ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) &&
+                ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) ||
                 user?.designation &&
                 ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
                   ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
@@ -100,35 +101,42 @@ function Navbar() {
            
           ]),
     ],
-    Employee: [
-      { text: "My Workspace", path: "/employee/employee-dashboard" },
-     
-      {
-        text: "Submit Request",
-        subItems: [
-          { text: "Apply Leave", path: "/employee/leave" },
-          { text: "Apply OD", path: "/employee/od" },
-         // { text: "Apply Punch Missed", path: "/employee/punch-missed" },
-        ],
-      },
-      {
-        text: "My Requests",
-        subItems: [
-          { text: "Applied Leave", path: "/employee/leave-list" },
-          { text: "Applied OD", path: "/employee/od-list" },
-          ...(user?.department?.name &&
-          ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) &&
-          user?.designation &&
-          ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
-            ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
-            : []),
-        //  { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
-        ],
-      },
-       { text: "Approve Leave", path: "/employee/approval-page" },
-      { text: "Attendance", path: "/employee/attendance" },
-      { text: "OD Approval", path: "/employee/od-approval-page" },
+  Employee: [
+  { text: "My Workspace", path: "/employee/employee-dashboard" },
+ 
+  {
+    text: "Submit Request",
+    subItems: [
+      { text: "Apply Leave", path: "/employee/leave" },
+      { text: "Apply OD", path: "/employee/od" },
     ],
+  },
+  {
+    text: "My Requests",
+    subItems: [
+      { text: "Applied Leave", path: "/employee/leave-list" },
+      { text: "Applied OD", path: "/employee/od-list" },
+      ...(user?.department?.name &&
+      ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) ||
+      user?.designation &&
+      ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
+        ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
+        : []),
+    ],
+  },
+
+  // 👇 Conditionally show approval modules only for specific employee IDs
+  ...(
+    [25012, 24004, 23004, 24024, 17001].includes(Number(user?.employeeId)) 
+      ? [
+          { text: "Approve Leave", path: "/employee/approval-page" },
+          { text: "OD Approval", path: "/employee/od-approval-page" },
+        ]
+      : []
+  ),
+
+  { text: "Attendance", path: "/employee/attendance" },
+],
   };
 
   const handleLogoClick = () => {

@@ -4,6 +4,7 @@ import RawPunchlog from '../models/RawPunchlog.js';
 import Leave from '../models/Leave.js';
 import OD from '../models/OD.js';
 import Employee from '../models/Employee.js';
+import ApologyCount from '../models/ApologyCount.js';
 
 async function processShiftCAttendance(employee, todayStart, yesterdayStart, allLogs, isOTEligible) {
   const currentShift = 'Shift C (22:00-06:30)';
@@ -93,7 +94,7 @@ async function processShiftCAttendance(employee, todayStart, yesterdayStart, all
 
             // Late if after 22:30 (1350 mins)
             const lateWindowMins = 22 * 60 + 30;
-            let status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+            let status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
 
             // If they worked full shift (timeOut >= 06:30), upgrade to "Present"
             if (outTotalMins >= shiftEndMins) {
@@ -171,7 +172,7 @@ for (let log of todayLogs) {
       const inTotalMins = inHours * 60 + inMinutes;
       const lateWindowMins = 22 * 60 + 30; // 22:30
 
-      status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+      status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
       console.log(`  Status: ${status} (arrived at ${timeIn})`);
     } else {
       console.log(`  ⊘ No IN punches found in evening logs — will create AWI or wait for future logs`);
@@ -248,7 +249,7 @@ for (let log of todayLogs) {
       const [inHours, inMinutes] = timeIn.split(':').map(Number);
       const inTotalMins = inHours * 60 + inMinutes;
       const lateWindowMins = 22 * 60 + 30;
-      const status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+      const status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
 
       // Calculate tomorrow's date
       const tomorrowStart = new Date(todayStart);
@@ -360,7 +361,7 @@ if (todayRemainingLogs.length > 0) {
     const [inHours, inMinutes] = timeIn.split(':').map(Number);
     const inTotalMins = inHours * 60 + inMinutes;
     const lateWindowMins = 22 * 60 + 30; // 22:30
-    const status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+    const status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
 
     if (todayAttendance) {
       // Update timeIn if not set or if new time is earlier
@@ -566,7 +567,7 @@ async function processPunchLogAttendance() {
         if (timeIn) {
           const [inHours, inMinutes] = timeIn.split(':').map(Number);
           const inTotalMins = inHours * 60 + inMinutes;
-          status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+          status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
           console.log(`  Status calculated: ${status}`);
         }
 
@@ -613,7 +614,7 @@ async function processPunchLogAttendance() {
         if (attendance.timeIn) {
           const [inHours, inMinutes] = attendance.timeIn.split(':').map(Number);
           const inTotalMins = inHours * 60 + inMinutes;
-          status = inTotalMins <= lateWindowMins ? 'Present' : 'FN: Late Arrival';
+          status = inTotalMins <= lateWindowMins ? 'Present' : 'First Half: Late Arrival';
         }
 
         attendance.status = status;
@@ -654,7 +655,7 @@ async function processLateArrivalStatus() {
     const now = new Date();
     const todayIST = new Date(now.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
     const startOfDayUTC = new Date(Date.UTC(todayIST.getUTCFullYear(), todayIST.getUTCMonth(), todayIST.getUTCDate()));
-    startOfDayUTC.setUTCHours(18, 30, 0, 0); // 6:30 PM UTC
+    startOfDayUTC.setUTCHours(18, 30, 0, 0);
     if (startOfDayUTC > now) {
       startOfDayUTC.setUTCDate(startOfDayUTC.getUTCDate() - 1);
     }
@@ -663,29 +664,19 @@ async function processLateArrivalStatus() {
 
     console.log(`Processing records from ${startOfDayUTC.toISOString()} to ${endOfDayUTC.toISOString()}`);
 
-    // Fetch today's attendance records in UTC
+    // Fetch today's attendance records
     const existingAttendances = await Attendance.find({
       logDate: { $gte: startOfDayUTC, $lt: endOfDayUTC }
-    });
+    }).lean();
 
     if (!existingAttendances.length) {
-      console.log('No attendance records found for today in UTC range.');
+      console.log('No attendance records found for today.');
       return;
     }
 
-    // Fetch punches where LogTime > 9:00 AM
-    const todayPunches = await RawPunchlog.find({
-      LogDate: { $gte: startOfDayUTC, $lt: endOfDayUTC },
-      LogTime: { $gt: '09:00:00' }
-    });
-
-    // Group punches by UserID
-    const logsByUser = {};
-    todayPunches.forEach(log => {
-      const key = log.UserID;
-      if (!logsByUser[key]) logsByUser[key] = [];
-      logsByUser[key].push(log);
-    });
+    // Get current month for apology count check
+    const currentMonth = now.getMonth() + 1;
+    const currentYear = now.getFullYear();
 
     for (const attendance of existingAttendances) {
       const employee = await Employee.findOne({ employeeId: attendance.employeeId });
@@ -694,97 +685,172 @@ async function processLateArrivalStatus() {
         continue;
       }
 
-      const userId = employee.userId;
-      const logs = logsByUser[userId] || [];
-      if (!logs.length) {
-        console.log(`No punches found for ${attendance.employeeId}, skipping update.`);
+      // Skip if already processed
+      if (attendance.laApproval === 'Allowed' || attendance.laApproval === 'Denied') {
+        console.log(`Approval already processed for ${attendance.employeeId}, skipping.`);
         continue;
       }
 
-      // Skip if approval already processed
-      if (attendance.approvalStatus === 'Approved' || attendance.approvalStatus === 'Rejected') {
-        console.log(`Approval already processed for ${attendance.employeeId}, skipping update.`);
+      // Determine current shift
+      const logDate = new Date(attendance.logDate);
+      let currentShift = 'General (09:00-17:30)';
+      if (
+        employee.shift &&
+        employee.shiftEffectiveFrom &&
+        (!employee.shiftValidUpto || new Date(employee.shiftValidUpto) >= logDate) &&
+        new Date(employee.shiftEffectiveFrom) <= logDate
+      ) {
+        currentShift = employee.shift;
+      }
+
+      // Define shift configurations with 10-minute late arrival windows
+      const SHIFT_CONFIGS = {
+        'General (09:00-17:30)': {
+          firstHalfStart: '09:01',
+          firstHalfLateWindow: '09:10',
+          secondHalfStart: '13:30',
+          secondHalfLateWindow: '13:40',
+        },
+        'Shift A (06:00-14:30)': {
+          firstHalfStart: '06:01',
+          firstHalfLateWindow: '06:10',
+          secondHalfStart: '10:30',
+          secondHalfLateWindow: '10:40',
+        },
+        'Shift B (14:00-22:30)': {
+          firstHalfStart: '14:01',
+          firstHalfLateWindow: '14:10',
+          secondHalfStart: '18:00',
+          secondHalfLateWindow: '18:10',
+        },
+        'Shift C (22:00-06:30)': {
+          firstHalfStart: '22:01',
+          firstHalfLateWindow: '22:10',
+          secondHalfStart: '02:00',
+          secondHalfLateWindow: '02:10',
+        },
+      };
+
+      const config = SHIFT_CONFIGS[currentShift];
+      if (!config) {
+        console.log(`Invalid shift config for ${attendance.employeeId}, skipping.`);
         continue;
       }
 
-      // Parse timeIn from attendance
       const timeIn = attendance.timeIn;
       if (!timeIn) {
-        console.log(`No timeIn for ${attendance.employeeId}, skipping update.`);
+        console.log(`No timeIn for ${attendance.employeeId}, skipping.`);
         continue;
       }
+
       const [hours, minutes] = timeIn.split(':').map(Number);
-      const totalMinutes = hours * 60 + minutes;
+      let totalMinutes = hours * 60 + minutes;
 
-      // Skip if timeIn is before or at 9:00 AM
-      if (totalMinutes <= 540) {
-        console.log(`Not a late arrival for ${attendance.employeeId} (timeIn: ${timeIn}), skipping update.`);
-        continue;
+      // Handle Shift C overnight logic
+      if (currentShift === 'Shift C (22:00-06:30)' && hours < 12) {
+        totalMinutes += 24 * 60;
       }
 
-      // Determine FN status for late arrivals
-      let fnStatus = null;
-      let approvalStatus = attendance.approvalStatus;
-      if (totalMinutes > 540) {
-        if (totalMinutes >= 540 && totalMinutes <= 555) { // 9:00 to 9:15
-          fnStatus = 'Present (LA)';
-          approvalStatus = 'Pending';
-        } else if (totalMinutes > 555) { // After 9:15
-          fnStatus = 'Present (LA)';
-          approvalStatus = 'NotRequired';
+      // Convert config times to minutes
+      const toMinutes = (time) => {
+        const [h, m] = time.split(':').map(Number);
+        let mins = h * 60 + m;
+        // Adjust for Shift C second half (02:00)
+        if (currentShift === 'Shift C (22:00-06:30)' && h < 12) {
+          mins += 24 * 60;
+        }
+        return mins;
+      };
+
+      const firstHalfStartMins = toMinutes(config.firstHalfStart);
+      const firstHalfLateMins = toMinutes(config.firstHalfLateWindow);
+      const secondHalfStartMins = toMinutes(config.secondHalfStart);
+      const secondHalfLateMins = toMinutes(config.secondHalfLateWindow);
+
+      // Check apology count for current month
+      const apologyCount = await ApologyCount.findOne({
+        employeeId: attendance.employeeId,
+        year: currentYear,
+        month: currentMonth,
+      });
+
+      const currentApologies = apologyCount ? apologyCount.count : 0;
+      const exceededLimit = currentApologies >= 3;
+
+      let newStatus = attendance.status;
+      let laApproval = attendance.laApproval;
+
+      // First Half Late Arrival Check (10-minute window)
+      if (totalMinutes >= firstHalfStartMins && totalMinutes <= firstHalfLateMins) {
+        if (exceededLimit) {
+          // Exceeded 3 apologies - automatic deduction
+          newStatus = 'First Half: Present [LA: Auto-Deducted]';
+          laApproval = 'Denied';
+          
+          // Deduct leave
+          if (employee.paidLeaves >= 0.5) {
+            employee.paidLeaves -= 0.5;
+            await employee.save();
+          }
+        } else {
+          // Within limit - allow apology window
+          newStatus = 'First Half: Present (LA)';
+          laApproval = null; // No approval status yet
+        }
+      }
+      // First Half - Beyond window (>10 minutes late)
+      else if (totalMinutes > firstHalfLateMins && totalMinutes < secondHalfStartMins) {
+        newStatus = 'First Half: Late Arrival [HD Deducted]';
+        laApproval = 'NotRequired';
+        
+        // Automatic half-day deduction
+        if (employee.paidLeaves >= 0.5) {
+          employee.paidLeaves -= 0.5;
+          await employee.save();
+        }
+      }
+      // Second Half Late Arrival Check (10-minute window)
+      else if (totalMinutes >= secondHalfStartMins && totalMinutes <= secondHalfLateMins) {
+        if (exceededLimit) {
+          // Exceeded 3 apologies - automatic deduction
+          newStatus = 'Second Half: Present [LA: Auto-Deducted]';
+          laApproval = 'Denied';
+          
+          // Deduct leave
+          if (employee.paidLeaves >= 0.5) {
+            employee.paidLeaves -= 0.5;
+            await employee.save();
+          }
+        } else {
+          // Within limit - allow apology window
+          newStatus = 'Second Half: Present (LA)';
+          laApproval = null;
+        }
+      }
+      // Second Half - Beyond window
+      else if (totalMinutes > secondHalfLateMins) {
+        newStatus = 'Second Half: Late Arrival [HD Deducted]';
+        laApproval = 'NotRequired';
+        
+        // Automatic half-day deduction
+        if (employee.paidLeaves >= 0.5) {
+          employee.paidLeaves -= 0.5;
+          await employee.save();
         }
       }
 
-      // Parse existing status to preserve AN status
-      let anStatus = null;
-      const statusParts = attendance.status ? attendance.status.split(' & ') : [];
-      if (statusParts.length === 2 && statusParts[1].startsWith('AN: ')) {
-        anStatus = statusParts[1].replace('AN: ', '');
+      // Update attendance if status changed
+      if (attendance.status !== newStatus || attendance.laApproval !== laApproval) {
+        await Attendance.updateOne(
+          { _id: attendance._id },
+          { 
+            status: newStatus, 
+            laApproval: laApproval,
+            currentShift: currentShift 
+          }
+        );
+        console.log(`Updated late arrival for ${attendance.employeeId}: ${newStatus}, approval: ${laApproval}`);
       }
-
-      // Combine statuses, only updating FN portion
-      const newFnStatus = fnStatus || (statusParts[0]?.startsWith('FN: ') ? statusParts[0].replace('FN: ', '') : 'Present');
-      const newStatus = anStatus
-        ? `FN: ${newFnStatus} & AN: ${anStatus}`
-        : `FN: ${newFnStatus}`;
-
-      // Update only if fnStatus or approvalStatus changed
-      if (attendance.status !== newStatus || attendance.approvalStatus !== approvalStatus) {
-        attendance.status = newStatus;
-        attendance.approvalStatus = approvalStatus;
-        // Preserve original logDate or align with startOfDayUTC
-        attendance.logDate = attendance.logDate || startOfDayUTC;
-        await attendance.save();
-        console.log(`Updated late arrival for ${attendance.employeeId} to: ${newStatus}, approval: ${approvalStatus}`);
-      } else {
-        console.log(`No late arrival changes needed for ${attendance.employeeId}`);
-      }
-    }
-
-    // Process HOD approvals for previous day's pending cases
-    const previousDayUTC = new Date(startOfDayUTC);
-    previousDayUTC.setUTCDate(startOfDayUTC.getUTCDate() - 1);
-    const pendingAttendances = await Attendance.find({
-      logDate: previousDayUTC,
-      approvalStatus: 'Pending'
-    });
-
-    for (const attendance of pendingAttendances) {
-      const approval = await Approval.findOne({
-        attendanceId: attendance._id,
-        approved: { $exists: true },
-        approvalDate: { $gte: previousDayUTC, $lt: startOfDayUTC }
-      });
-
-      if (approval && approval.approved) {
-        attendance.status = attendance.status.replace('Present (LA)', 'Present [LA (Allowed)]');
-        attendance.approvalStatus = 'Approved';
-      } else {
-        attendance.status = attendance.status.replace('Present (LA)', 'Present [LA (Denied)]');
-        attendance.approvalStatus = 'Rejected';
-      }
-      await attendance.save();
-      console.log(`Processed approval for ${attendance.employeeId}: ${attendance.status}`);
     }
 
     console.log('Late arrival processing completed successfully.');
