@@ -890,17 +890,24 @@ router.get('/attendance', auth, async (req, res) => {
       employeeId: { $in: attendanceRecords.map(record => record.employeeId) },
     }).select('employeeId name department').populate('department', 'name');
 
-    const attendanceData = attendanceRecords.map(record => {
-      const employee = employeeDetails.find(emp => emp.employeeId === record.employeeId);
-      return {
-        employeeId: record.employeeId,
-        name: employee ? employee.name : 'Unknown',
-        department: employee?.department?.name || 'N/A',
-        logInTime: record.timeIn,
-        status: record.status,
-        logDate: record.logDate,
-      };
-    });
+ const attendanceData = attendanceRecords.map(record => {
+  const employee = employeeDetails.find(emp => emp.employeeId === record.employeeId);
+
+  // 👇 Extract department name from FIRST item in department array
+  let departmentName = 'N/A';
+  if (Array.isArray(employee?.department) && employee.department.length > 0) {
+    departmentName = employee.department[0]?.name || 'N/A';
+  }
+
+  return {
+    employeeId: record.employeeId,
+    name: employee ? employee.name : 'Unknown',
+    department: departmentName, // 👈 Now always a string
+    logInTime: record.timeIn,
+    status: record.status,
+    logDate: record.logDate,
+  };
+});
 
     console.log('Fetched attendance data:', attendanceData);
     res.json(attendanceData);

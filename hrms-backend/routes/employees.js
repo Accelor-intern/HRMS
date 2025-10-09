@@ -743,187 +743,7 @@ router.get('/shift-allocations', auth, role(['Admin', 'HOD']), async (req, res) 
   }
 });
 
-router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
-  try {
-    const { id } = req.params;
-    const { shift, effectiveFrom, validUpto } = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid employee ID format' });
-    }
-
-    if (!shift) {
-      return res.status(400).json({ message: 'Shift is required' });
-    }
-    if (!effectiveFrom) {
-      return res.status(400).json({ message: 'Effective from date is required' });
-    }
-
-    const parsedEffectiveFrom = new Date(effectiveFrom);
-    let parsedValidUpto = validUpto ? new Date(validUpto) : null;
-
-    if (isNaN(parsedEffectiveFrom.getTime())) {
-      return res.status(400).json({ message: 'Invalid effective from date' });
-    }
-    if (parsedValidUpto && isNaN(parsedValidUpto.getTime())) {
-      return res.status(400).json({ message: 'Invalid valid upto date' });
-    }
-    if (parsedValidUpto && parsedValidUpto <= parsedEffectiveFrom) {
-      return res.status(400).json({ message: 'Valid upto must be after effective from' });
-    }
-
-    const employee = await Employee.findById(id);
-    if (!employee) {
-      return res.status(404).json({ message: 'Employee not found' });
-    }
-
-    // Authorization for HOD
-    if (req.user.loginType === 'HOD') {
-      const user = await Employee.findById(req.user.id).select('department').lean();
-      if (!user || !user.department) {
-        return res.status(400).json({ message: 'HOD department not found' });
-      }
-      const userDepts = Array.isArray(user.department) ? user.department.map(d => d.toString()) : [user.department.toString()];
-      const empDept = employee.department ? employee.department.toString() : null;
-      if (!empDept || !userDepts.includes(empDept)) {
-        return res.status(403).json({ message: 'Not authorized to update shift for this employee' });
-      }
-    }
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const effectiveDate = new Date(parsedEffectiveFrom);
-    effectiveDate.setHours(0, 0, 0, 0);
-
- // Check if trying to modify a shift that's already started or passed — ONLY IF effective date is TODAY
-if (effectiveDate.getTime() === today.getTime()) { // 👈 Only run this if effective date is TODAY
-  if (employee.shiftEffectiveFrom && employee.shiftValidUpto) {
-    const currentShiftStart = new Date(employee.shiftEffectiveFrom);
-    const currentShiftEnd = new Date(employee.shiftValidUpto);
-    currentShiftStart.setHours(0, 0, 0, 0);
-    currentShiftEnd.setHours(0, 0, 0, 0);
-
-    // If current shift is active today
-    if (today >= currentShiftStart && today <= currentShiftEnd) {
-      // Check timing of the NEW shift being assigned
-      const shiftTiming = shift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/);
-      if (shiftTiming) {
-        const [hours, minutes] = shiftTiming[1].split(':').map(Number);
-        const shiftStartTime = new Date(today);
-        shiftStartTime.setHours(hours, minutes, 0, 0);
-        
-        const now = new Date();
-        
-        // If new shift's start time has already passed today
-        if (now >= shiftStartTime) {
-          return res.status(400).json({ 
-            message: 'Cannot modify shift that has already started today. Please schedule for tomorrow or later.'
-          });
-        }
-      }
-    }
-  }
-}
-
-    // If effective date is in future (not today), add to upcoming shifts
-    if (effectiveDate > today) {
-      employee.upcomingShifts = employee.upcomingShifts || [];
-      
-      // Check for conflicts in upcoming shifts
-      const hasConflict = employee.upcomingShifts.some(upcomingShift => {
-        const upcomingStart = new Date(upcomingShift.effectiveFrom);
-        const upcomingEnd = upcomingShift.validUpto ? new Date(upcomingShift.validUpto) : null;
-        upcomingStart.setHours(0, 0, 0, 0);
-        if (upcomingEnd) upcomingEnd.setHours(0, 0, 0, 0);
-
-        return (effectiveDate >= upcomingStart && (!upcomingEnd || effectiveDate <= upcomingEnd)) ||
-               (parsedValidUpto && upcomingEnd && parsedValidUpto >= upcomingStart && parsedValidUpto <= upcomingEnd);
-      });
-
-      if (hasConflict) {
-        return res.status(400).json({ 
-          message: 'Shift schedule conflicts with an existing upcoming shift' 
-        });
-      }
-
-      employee.upcomingShifts.push({
-        shift,
-        effectiveFrom: parsedEffectiveFrom,
-        validUpto: parsedValidUpto
-      });
-      
-      const updatedEmployee = await employee.save();
-      
-     try {
-  await Notification.create({
-    userId: employee.employeeId, // 👈 Use employeeId as userId (string)
-    message: `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`,
-    read: false,
-    alertType: null // optional, can omit
-  });
-} catch (notifyErr) {
-  console.warn('Failed to create upcoming shift notification:', notifyErr.message);
-}
-
-      try {
-        await Audit.create({
-          action: 'schedule_future_shift',
-          user: req.user.id,
-          details: `Scheduled future shift ${shift} for employee ${employee.employeeId} from ${parsedEffectiveFrom}`,
-        });
-      } catch (auditErr) {
-        console.warn('Audit logging failed:', auditErr.message);
-      }
-
-      return res.json({
-        message: 'Shift scheduled successfully',
-        shift: updatedEmployee.shift,
-        effectiveFrom: updatedEmployee.shiftEffectiveFrom,
-        validUpto: updatedEmployee.shiftValidUpto,
-        upcomingShifts: updatedEmployee.upcomingShifts
-      });
-    }
-
-    // For today or immediate changes
-    employee.shift = shift;
-    employee.shiftEffectiveFrom = parsedEffectiveFrom;
-    employee.shiftValidUpto = parsedValidUpto;
-
-    const updatedEmployee = await employee.save();
-
-    try {
-  await Notification.create({
-    userId: employee.employeeId, // 👈 Use employeeId as userId (string)
-    message: `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`,
-    read: false,
-    alertType: null
-  });
-} catch (notifyErr) {
-  console.warn('Failed to create shift update notification:', notifyErr.message);
-}
-
-    try {
-      await Audit.create({
-        action: 'update_shift',
-        user: req.user.id,
-        details: `Updated shift for employee ${employee.employeeId} to ${shift}`,
-      });
-    } catch (auditErr) {
-      console.warn('Audit logging failed:', auditErr.message);
-    }
-
-    res.json({
-      shift: updatedEmployee.shift,
-      effectiveFrom: updatedEmployee.shiftEffectiveFrom,
-      validUpto: updatedEmployee.shiftValidUpto
-    });
-  } catch (err) {
-    console.error('Error updating shift:', err);
-    res.status(500).json({ message: 'Server error', error: err.message });
-  }
-});
-
-// Updated GET route to fetch shift information
+// ✅ UPDATED: GET route with intelligent date normalization
 router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -956,10 +776,42 @@ router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, r
       return res.status(403).json({ message: 'Not authorized to view another employee\'s shift' });
     }
 
+    // ✅ FIX: Normalize dates based on time component
+    const normalizeDateForDisplay = (dateObj) => {
+      if (!dateObj) return null;
+      
+      const date = new Date(dateObj);
+      const hours = date.getUTCHours();
+      const minutes = date.getUTCMinutes();
+      
+      console.log(`📅 Normalizing date: ${date.toISOString()}`);
+      console.log(`   UTC Hours: ${hours}, Minutes: ${minutes}`);
+      
+      // If time is NOT midnight (00:00), it's a legacy date with timezone offset
+      // Add 1 day to compensate
+      if (hours !== 0 || minutes !== 0) {
+        console.log(`   ⚠️ Non-midnight time detected - adding 1 day`);
+        date.setUTCDate(date.getUTCDate() + 1);
+      }
+      
+      // Return as YYYY-MM-DD format (date only)
+      const normalized = date.toISOString().split('T')[0];
+      console.log(`   ✅ Normalized to: ${normalized}`);
+      return normalized;
+    };
+
+    const effectiveFrom = employee.shiftEffectiveFrom 
+      ? normalizeDateForDisplay(employee.shiftEffectiveFrom)
+      : null;
+    
+    const validUpto = employee.shiftValidUpto
+      ? normalizeDateForDisplay(employee.shiftValidUpto)
+      : null;
+
     res.json({
       shift: employee.shift || 'Not Assigned',
-      effectiveFrom: employee.shiftEffectiveFrom,
-      validUpto: employee.shiftValidUpto
+      effectiveFrom,
+      validUpto
     });
   } catch (err) {
     console.error('Error fetching employee shift:', err);
@@ -971,6 +823,29 @@ router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, r
 // Ensure this comes after /shift-allocations
 router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
   // ... existing code ...
+});
+
+// routes/employees.js - ADD this route
+
+router.get('/managed-by/:managerId', auth, async (req, res) => {
+  try {
+    const { managerId } = req.params;
+    
+    // Verify the requester is the manager or admin
+    if (req.user.loginType !== 'Admin' && req.user.employeeId !== managerId) {
+      return res.status(403).json({ message: 'Unauthorized' });
+    }
+
+    const managedEmployees = await Employee.find({ managerId })
+      .select('employeeId name designation department')
+      .populate('department', 'name')
+      .lean();
+
+    res.json(managedEmployees);
+  } catch (err) {
+    console.error('Error fetching managed employees:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
 });
 
 
@@ -1035,6 +910,356 @@ router.delete('/:id', auth, role(['Admin']), ensureGfs, async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
+// UPDATE specific upcoming shift
+router.patch('/:id/upcoming-shifts/:shiftId', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+  try {
+    const { shift, effectiveFrom, validUpto } = req.body;
+    const employee = await Employee.findById(req.params.id);
+
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    const shiftIndex = employee.upcomingShifts.findIndex(
+      us => us._id.toString() === req.params.shiftId
+    );
+
+    if (shiftIndex === -1) {
+      return res.status(404).json({ message: 'Upcoming shift not found' });
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const effectiveDate = new Date(effectiveFrom);
+    effectiveDate.setHours(0, 0, 0, 0);
+
+    // Prevent past dates
+    if (effectiveDate < today) {
+      return res.status(400).json({ message: 'Cannot schedule shifts for past dates' });
+    }
+
+    // Update the specific upcoming shift
+    employee.upcomingShifts[shiftIndex] = {
+      ...employee.upcomingShifts[shiftIndex].toObject(),
+      shift,
+      effectiveFrom: new Date(effectiveFrom),
+      validUpto: validUpto ? new Date(validUpto) : null
+    };
+
+    // Sort by effectiveFrom
+    employee.upcomingShifts.sort((a, b) => 
+      new Date(a.effectiveFrom) - new Date(b.effectiveFrom)
+    );
+
+    await employee.save();
+    
+    res.json({
+      message: 'Upcoming shift updated successfully',
+      upcomingShifts: employee.upcomingShifts
+    });
+  } catch (error) {
+    res.status(400).json({ message: error.message });
+  }
+});
+
+
+
+// GET upcoming shifts for an employee
+router.get('/:id/upcoming-shifts', auth, async (req, res) => {
+  try {
+    const employee = await Employee.findById(req.params.id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+    res.json(employee.upcomingShifts || []);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// ✅ FIXED: Allow validUpto >= effectiveFrom (for single-day shifts)
+router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { shift, effectiveFrom, validUpto, force = true, managerId } = req.body;
+
+    // Validation
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+    if (!shift) {
+      return res.status(400).json({ message: 'Shift is required' });
+    }
+    if (!effectiveFrom) {
+      return res.status(400).json({ message: 'Effective from date is required' });
+    }
+
+    // ✅ FIX: Proper date parsing with UTC normalization
+    const parseUTCDate = (dateStr) => {
+      if (!dateStr) return null;
+      const date = new Date(dateStr + 'T00:00:00.000Z');
+      return date;
+    };
+
+    const parsedEffectiveFrom = parseUTCDate(effectiveFrom);
+    const parsedValidUpto = validUpto ? parseUTCDate(validUpto) : null;
+
+    if (!parsedEffectiveFrom || isNaN(parsedEffectiveFrom.getTime())) {
+      return res.status(400).json({ message: 'Invalid effective from date' });
+    }
+    if (parsedValidUpto && isNaN(parsedValidUpto.getTime())) {
+      return res.status(400).json({ message: 'Invalid valid upto date' });
+    }
+    
+    // ✅ FIXED: Allow same date for single-day shifts (>= instead of >)
+    if (parsedValidUpto && parsedValidUpto < parsedEffectiveFrom) {
+      return res.status(400).json({ message: 'Valid upto must be on or after effective from date' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Authorization for HOD
+    if (req.user.loginType === 'HOD') {
+      const user = await Employee.findById(req.user.id).select('department').lean();
+      if (!user || !user.department) {
+        return res.status(400).json({ message: 'HOD department not found' });
+      }
+      const userDepts = Array.isArray(user.department) ? user.department.map(d => d.toString()) : [user.department.toString()];
+      const empDept = employee.department ? employee.department.toString() : null;
+      if (!empDept || !userDepts.includes(empDept)) {
+        return res.status(403).json({ message: 'Not authorized to update shift for this employee' });
+      }
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const effectiveDate = new Date(parsedEffectiveFrom);
+    effectiveDate.setHours(0, 0, 0, 0);
+
+    console.log(`📅 Date comparison:`);
+    console.log(`   Today: ${today.toISOString()}`);
+    console.log(`   Effective From: ${parsedEffectiveFrom.toISOString()}`);
+    console.log(`   Valid Upto: ${parsedValidUpto ? parsedValidUpto.toISOString() : 'null'}`);
+
+    // ❌ CONSTRAINT 1: Prevent past dates
+    if (effectiveDate < today) {
+      return res.status(400).json({ message: 'Cannot allocate shifts for past dates' });
+    }
+
+    // ✅ CONSTRAINT 2: For TODAY's date, check if NEW shift has already started
+    if (effectiveDate.getTime() === today.getTime()) {
+      const shiftTiming = shift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/); // ✅ FIXED REGEX
+      if (shiftTiming) {
+        const [hours, minutes] = shiftTiming[1].split(':').map(Number);
+        const shiftStartTime = new Date();
+        shiftStartTime.setHours(hours, minutes, 0, 0);
+        const now = new Date();
+        
+        console.log(`🕐 Checking shift start constraint:`);
+        console.log(`   Current time: ${now.toLocaleTimeString()}`);
+        console.log(`   New shift "${shift}" starts at: ${shiftStartTime.toLocaleTimeString()}`);
+        
+        if (now >= shiftStartTime) {
+          console.log(`❌ Blocked: Shift has already started`);
+          return res.status(400).json({ 
+            message: 'Cannot modify shift that has already started today. Please schedule for tomorrow or later.' 
+          });
+        }
+        
+        console.log(`✅ Allowed: Shift has not yet started`);
+      }
+      
+      // Update current shift immediately
+      employee.shift = shift;
+      employee.shiftEffectiveFrom = parsedEffectiveFrom;
+      employee.shiftValidUpto = parsedValidUpto;
+
+      const updatedEmployee = await employee.save();
+
+      // Notification
+      try {
+        await Notification.create({
+          userId: employee.employeeId,
+          message: `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`,
+          read: false,
+        });
+      } catch (notifyErr) {
+        console.warn('Failed to create shift update notification:', notifyErr.message);
+      }
+
+      // Audit
+      try {
+        await Audit.create({
+          action: 'update_shift',
+          user: req.user.id,
+          details: `Updated shift for employee ${employee.employeeId} to ${shift}`,
+        });
+      } catch (auditErr) {
+        console.warn('Audit logging failed:', auditErr.message);
+      }
+
+      return res.json({
+        message: 'Shift updated successfully',
+        shift: updatedEmployee.shift,
+        effectiveFrom: updatedEmployee.shiftEffectiveFrom,
+        validUpto: updatedEmployee.shiftValidUpto
+      });
+    }
+
+    // ✅ FUTURE DATE HANDLING WITH FORCE MODE
+    employee.upcomingShifts = employee.upcomingShifts || [];
+    const newEffectiveDate = new Date(parsedEffectiveFrom);
+    newEffectiveDate.setHours(0, 0, 0, 0);
+    const newValidUptoDate = parsedValidUpto ? new Date(parsedValidUpto) : null;
+    if (newValidUptoDate) {
+      newValidUptoDate.setHours(0, 0, 0, 0);
+    }
+
+    if (force) {
+      console.log(`🔄 Force mode enabled - checking for conflicts`);
+      const initialCount = employee.upcomingShifts.length;
+      
+      employee.upcomingShifts = employee.upcomingShifts.filter(us => {
+        const usEffective = new Date(us.effectiveFrom);
+        usEffective.setHours(0, 0, 0, 0);
+        const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
+        usValidUpto.setHours(0, 0, 0, 0);
+
+        const newEffective = new Date(newEffectiveDate);
+        newEffective.setHours(0, 0, 0, 0);
+        const newValidUpto = newValidUptoDate ? new Date(newValidUptoDate) : new Date('9999-12-31');
+        newValidUpto.setHours(0, 0, 0, 0);
+
+        const isCompletelyBefore = usValidUpto < newEffective;
+        const isCompletelyAfter = usEffective > newValidUpto;
+
+        if (!isCompletelyBefore && !isCompletelyAfter) {
+          console.log(`🗑️ Removing conflicting shift: ${us.shift} (${us.effectiveFrom} to ${us.validUpto})`);
+        }
+
+        return isCompletelyBefore || isCompletelyAfter;
+      });
+
+      console.log(`✅ Removed ${initialCount - employee.upcomingShifts.length} conflicting shifts`);
+
+      if (employee.shiftValidUpto) {
+        const currentValidUpto = new Date(employee.shiftValidUpto);
+        currentValidUpto.setHours(0, 0, 0, 0);
+        const newEffective = new Date(newEffectiveDate);
+        newEffective.setHours(0, 0, 0, 0);
+        
+        if (currentValidUpto >= newEffective) {
+          const adjustedValidUpto = new Date(newEffective);
+          adjustedValidUpto.setDate(adjustedValidUpto.getDate() - 1);
+          adjustedValidUpto.setHours(0, 0, 0, 0);
+          employee.shiftValidUpto = adjustedValidUpto;
+          console.log(`✂️ Adjusted current shift validUpto to ${adjustedValidUpto.toISOString()}`);
+        }
+      }
+    } else {
+      const hasConflict = employee.upcomingShifts.some(us => {
+        const usEffective = new Date(us.effectiveFrom);
+        usEffective.setHours(0, 0, 0, 0);
+        const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
+        usValidUpto.setHours(0, 0, 0, 0);
+
+        const newEffective = new Date(newEffectiveDate);
+        newEffective.setHours(0, 0, 0, 0);
+        const newValidUpto = newValidUptoDate ? new Date(newValidUptoDate) : new Date('9999-12-31');
+        newValidUpto.setHours(0, 0, 0, 0);
+
+        const overlaps = !(newValidUpto < usEffective || newEffective > usValidUpto);
+        return overlaps;
+      });
+
+      if (hasConflict) {
+        return res.status(400).json({ 
+          message: 'Shift schedule conflicts with an existing upcoming shift. Use force mode to override.' 
+        });
+      }
+    }
+
+    // Add new upcoming shift
+    employee.upcomingShifts.push({
+      shift,
+      effectiveFrom: parsedEffectiveFrom,
+      validUpto: parsedValidUpto,
+      managerId: managerId || req.user?.employeeId || null,
+      createdAt: new Date()
+    });
+
+    employee.upcomingShifts.sort((a, b) => 
+      new Date(a.effectiveFrom) - new Date(b.effectiveFrom)
+    );
+
+    console.log(`✅ Added new upcoming shift. Total upcoming: ${employee.upcomingShifts.length}`);
+
+    const updatedEmployee = await employee.save();
+
+    // Notification
+    try {
+      await Notification.create({
+        userId: employee.employeeId,
+        message: `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`,
+        read: false,
+      });
+    } catch (notifyErr) {
+      console.warn('Failed to create upcoming shift notification:', notifyErr.message);
+    }
+
+    // Audit
+    try {
+      await Audit.create({
+        action: 'schedule_future_shift',
+        user: req.user.id,
+        details: `Scheduled future shift ${shift} for employee ${employee.employeeId} from ${parsedEffectiveFrom}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    res.json({
+      message: 'Shift scheduled successfully',
+      shift: updatedEmployee.shift,
+      effectiveFrom: updatedEmployee.shiftEffectiveFrom,
+      validUpto: updatedEmployee.shiftValidUpto,
+      upcomingShifts: updatedEmployee.upcomingShifts
+    });
+  } catch (error) {
+    console.error('❌ Shift allocation error:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
+  }
+});
+
+// DELETE specific upcoming shift
+router.delete('/:id/upcoming-shifts/:shiftId', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+  try {
+    const employee = await Employee.findById(req.params.id);
+    
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    const initialLength = employee.upcomingShifts.length;
+    employee.upcomingShifts = employee.upcomingShifts.filter(
+      us => us._id.toString() !== req.params.shiftId
+    );
+
+    if (employee.upcomingShifts.length === initialLength) {
+      return res.status(404).json({ message: 'Upcoming shift not found' });
+    }
+
+    await employee.save();
+    res.json({ message: 'Upcoming shift deleted successfully', upcomingShifts: employee.upcomingShifts });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 
 // Get file by ID (e.g., profile picture or document)
 router.get('/files/:fileId', auth, ensureGfs, async (req, res) => {

@@ -144,7 +144,7 @@ useEffect(() => {
     const istOffsetMs = 5.5 * 60 * 60 * 1000;
     const today = new Date(now.getTime() + istOffsetMs);
     const hour = today.getHours();
-    setGreeting(hour < 12 ? 'Good Evening' : hour < 17 ? 'Good Morning' : 'Good Afternoon');
+    setGreeting(hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Afternoon');
 
     const quotes = [
       'Fall in love with the process ❤️‍🔥✨',
@@ -341,40 +341,29 @@ useEffect(() => {
           </Card>
           <Card className="w-full h-40 bg-gradient-to-br from-yellow-100 to-yellow-200 shadow-md hover:shadow-lg transition-shadow cursor-pointer" 
             onClick={() => {
-              if (user.loginType === 'HOD') navigate('/hod/approve-leave');
-              else if (user.loginType === 'CEO') navigate('/ceo/approve-leaves');
-              else if (user.loginType === 'Admin') navigate('/admin/approve-leave');
+              if (user.loginType === 'HOD') navigate('/hod/approval-page');
+              else if (user.loginType === 'CEO') navigate('/ceo/approval-page');
+              else if (user.loginType === 'Admin') navigate('/admin/approval-page');
             }}>
             <CardHeader className="p-4"></CardHeader>
             <CardContent className="p-4 text-center">
               <p className="text-xl font-bold text-yellow-700">Approve Leave</p>
-              <p className="text-md text-yellow-600">Pending: {data.pendingLeaves}</p>
+            {/* <p className="text-md text-yellow-600">Pending: {data.pendingLeaves}</p> */}
             </CardContent>
           </Card>
           <Card className="w-full h-40 bg-gradient-to-br from-purple-100 to-purple-200 shadow-md hover:shadow-lg transition-shadow cursor-pointer" 
             onClick={() => {
-              if (user.loginType === 'HOD') navigate('/hod/approve-od');
-              else if (user.loginType === 'CEO') navigate('/ceo/approve-od');
-              else if (user.loginType === 'Admin') navigate('/admin/approve-od');
+              if (user.loginType === 'HOD') navigate('/hod/od-approval-page');
+              else if (user.loginType === 'CEO') navigate('/ceo/od-approval-page');
+              else if (user.loginType === 'Admin') navigate('/admin/od-approval-page');
             }}>
             <CardHeader className="p-4"></CardHeader>
             <CardContent className="p-4 text-center">
               <p className="text-xl font-bold text-purple-700">Approve Office Duty (OD)</p>
-              <p className="text-md text-purple-600">Pending: {data.pendingOD}</p>
+              {/* <p className="text-md text-purple-600">Pending: {data.pendingOD}</p> */}
             </CardContent>
           </Card>
-          <Card className="w-full h-40 bg-gradient-to-br from-teal-100 to-teal-200 shadow-md hover:shadow-lg transition-shadow cursor-pointer" 
-            onClick={() => {
-              if (user.loginType === 'HOD') navigate('/hod/approve-punch-missed');
-              else if (user.loginType === 'CEO') navigate('/ceo/approve-punch-missed');
-              else if (user.loginType === 'Admin') navigate('/admin/approve-punch-missed');
-            }}>
-            <CardHeader className="p-4"></CardHeader>
-            <CardContent className="p-4 text-center">
-              <p className="text-xl font-bold text-teal-700">Approve Punch Missed</p>
-              <p className="text-md text-teal-600">Pending: {data.pendingPunchMissed}</p>
-            </CardContent>
-          </Card>
+        
         </div>
 
         {/* Attendance Records */}
@@ -407,7 +396,9 @@ useEffect(() => {
                       <TableRow key={emp.employeeId} className="border-b hover:bg-gray-50">
                         <TableCell className="py-2 px-4">{emp.employeeId}</TableCell>
                         <TableCell className="py-2 px-4">{emp.name}</TableCell>
-                        <TableCell className="py-2 px-4">{emp.department || 'N/A'}</TableCell>
+                   <TableCell className="py-2 px-4">
+  {emp.department || 'N/A'}
+</TableCell>
                         <TableCell className="py-2 px-4">{emp.logInTime ? emp.logInTime : '-'}</TableCell>
                         <TableCell>
                           {highlightStatus(emp.status)}

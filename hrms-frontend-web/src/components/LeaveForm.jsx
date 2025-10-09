@@ -26,12 +26,13 @@ import { toast } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
 import "../App.css";
 import dayjs from "dayjs";
+import {useNavigate} from 'react-router-dom'
 
 function LeaveForm() {
   const { user } = useContext(AuthContext);
   const [employeeData, setEmployeeData] = useState(null);
   const [canApplyShortLeave, setCanApplyShortLeave] = useState(false);
-  
+  const navigate = useNavigate();
   const getToday = () => dayjs().startOf("day");
   const getTomorrow = () => getToday().add(1, "day");
   const getSevenDaysAgo = () => getToday().subtract(7, "day");
@@ -319,37 +320,41 @@ useEffect(() => {
 }, [leaveSegments, commonFields, leaveGenre]);
 
 
-// Replace calculateTotalWorkingDays with this corrected version
+// REPLACE your existing calculateTotalWorkingDays function with this corrected version
 const calculateTotalWorkingDays = (segments) => {
   let totalDays = 0;
   
   segments.forEach((segment) => {
     const fromDate = dayjs(segment.fullDay.from);
     const toDate = segment.fullDay.to ? dayjs(segment.fullDay.to) : fromDate;
+    
     let current = fromDate.clone();
+    
+    // Track if we've processed the from date and to date
+    let processedDays = new Set();
     
     while (current.isBefore(toDate, "day") || current.isSame(toDate, "day")) {
       if (!isHoliday(current.toDate())) {
+        const currentDateStr = current.format('YYYY-MM-DD');
+        const isFirstDay = current.isSame(fromDate, "day");
+        const isLastDay = current.isSame(toDate, "day") && segment.fullDay.to;
+        
         // First day
-        if (current.isSame(fromDate, "day")) {
-          if (segment.fullDay.to && !current.isSame(toDate, "day")) {
-            // Multi-day leave: first day
-            totalDays += segment.fullDay.fromDuration === "full" ? 1 : 
-                        segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
-          } else {
-            // Single day leave OR same from/to
-            totalDays += segment.fullDay.fromDuration === "full" ? 1 : 
-                        segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
-          }
+        if (isFirstDay) {
+          totalDays += segment.fullDay.fromDuration === "full" ? 1 : 
+                      segment.fullDay.fromDuration === "half" ? 0.5 : 0.25;
+          processedDays.add(currentDateStr);
         }
-        // Last day (different from first)
-        else if (current.isSame(toDate, "day") && segment.fullDay.to) {
+        // Last day (and different from first)
+        else if (isLastDay && !processedDays.has(currentDateStr)) {
           totalDays += segment.fullDay.toDuration === "full" ? 1 : 
                       segment.fullDay.toDuration === "half" ? 0.5 : 0.25;
+          processedDays.add(currentDateStr);
         }
-        // Middle days
-        else {
+        // Middle days (only if there are actual middle days between from and to)
+        else if (!isFirstDay && !isLastDay && !processedDays.has(currentDateStr)) {
           totalDays += 1;
+          processedDays.add(currentDateStr);
         }
       }
       current = current.add(1, "day");
@@ -432,12 +437,28 @@ const validateLeaveDates = (segments) => {
   const errors = [];
   let totalWorkingDays = calculateTotalWorkingDays(segments);
 
-  // NEW: Validate minimum 1 day for multiple-day leaves
-  if (leaveGenre === "multiple" && totalWorkingDays < 1) {
+  // FIXED: Validate minimum 0.5 days for multiple-day leaves (allows 0.25+0.25, etc.)
+  if (leaveGenre === "multiple" && totalWorkingDays < 0.5) {
     errors.push({
-      message: "Multiple day leaves require at least 1 full working day. Current total is " + totalWorkingDays.toFixed(2) + " days."
+      message: "Multiple day leaves require at least 0.5 working days total. Current total is " + totalWorkingDays.toFixed(2) + " days."
     });
-    return errors; // Return early to prevent further processing
+    return errors;
+  }
+  
+  // FIXED: Ensure multiple-day leaves span at least 2 different dates
+  if (leaveGenre === "multiple") {
+    const uniqueDates = new Set();
+    segments.forEach(seg => {
+      uniqueDates.add(seg.fullDay.from);
+      if (seg.fullDay.to) uniqueDates.add(seg.fullDay.to);
+    });
+    
+    if (uniqueDates.size < 2) {
+      errors.push({
+        message: "Multiple day leaves must span at least 2 different calendar dates."
+      });
+      return errors;
+    }
   }
 
   // Check if we have a valid 4-day scenario
@@ -634,78 +655,52 @@ const validateLeaveDates = (segments) => {
         errors.push({ segmentIndex: index, message: "Medical leave cannot be combined with other leave types." });
       }
     } else if (segment.leaveType !== "Emergency" && !segment.isEmergency) {
-      // Only enforce 3-day limit if not a valid 4-day scenario
+      // Calculate actual calendar days span (including weekends/holidays)
       const calendarDaysSpan = segment.fullDay.to ? 
         Math.ceil((toDate.valueOf() - fromDate.valueOf()) / (24 * 60 * 60 * 1000)) + 1 : 1;
       
-      // Check if this segment is part of a valid 4-day scenario
-      let isPartOfValidFourDay = false;
-      if (calendarDaysSpan === 4) {
-        const fromDuration = segment.fullDay.fromDuration;
-        const fromSession = segment.fullDay.fromSession;
-        const toDuration = segment.fullDay.toDuration;
-        const toSession = segment.fullDay.toSession;
-        
-        const isValidFrom = (fromDuration === "half" && fromSession === "afternoon") || 
-                           (fromDuration === "short" && fromSession === "evening");
-        const isValidTo = (toDuration === "half" && toSession === "forenoon") || 
-                         (toDuration === "short" && toSession === "morning");
-        
-        if (isValidFrom && isValidTo) {
-          // Calculate working days for first 3 days
-          let first3DaysWorking = 0;
-          let currentDate = fromDate.clone();
-          
-          // Day 1
-          if (!isHoliday(currentDate.toDate())) {
-            first3DaysWorking += fromDuration === "full" ? 1 : 
-                               fromDuration === "half" ? 0.5 : 0.25;
-          }
-          currentDate = currentDate.add(1, "day");
-          
-          // Day 2
-          if (!isHoliday(currentDate.toDate())) {
-            first3DaysWorking += 1;
-          }
-          currentDate = currentDate.add(1, "day");
-          
-          // Day 3
-          if (!isHoliday(currentDate.toDate())) {
-            first3DaysWorking += 1;
-          }
-          
-          // Allow 4-day scenario even if first 3 days don't equal exactly 3 working days
-          isPartOfValidFourDay = true;
-        }
+      // Check if this is a valid 4-day scenario
+      // Valid 4-day scenario: First day ends in afternoon/evening AND Last day starts in forenoon/morning
+      const isValidFourDayScenario = calendarDaysSpan === 4 && 
+        ((segment.fullDay.fromDuration === "half" && segment.fullDay.fromSession === "afternoon") || 
+         (segment.fullDay.fromDuration === "short" && segment.fullDay.fromSession === "evening")) &&
+        segment.fullDay.to && // Must have to date
+        ((segment.fullDay.toDuration === "half" && segment.fullDay.toSession === "forenoon") || 
+         (segment.fullDay.toDuration === "short" && segment.fullDay.toSession === "morning"));
+      
+      // Validate days limit
+      if (calendarDaysSpan > 4) {
+        errors.push({ segmentIndex: index, message: "Maximum 4 consecutive calendar days allowed, including Sundays and holidays" });
       }
       
       // Only throw error if it's more than 3 days AND not a valid 4-day scenario
-      if (calendarDaysSpan > 3 && !isPartOfValidFourDay) {
-        errors.push({ 
-          segmentIndex: index, 
-          message: "Maximum 3 consecutive days allowed, including Sundays and yearly holidays." 
-        });
+      if (calendarDaysSpan > 3 && !isValidFourDayScenario) {
+        errors.push({ segmentIndex: index, message: "Maximum 3 consecutive calendar days allowed, unless: (1) First day is half-afternoon or short-evening, (2) Last day is half-forenoon or short-morning" });
       }
-
+      
+      // Still enforce maximum 3 working days (actual leave deduction)
+      if (workingDays > 3) {
+        errors.push({ segmentIndex: index, message: "Maximum 3 working days allowed for leave deduction" });
+      }
+      
       // Check forbidden consecutive patterns (only if not a valid 4-day scenario)
-      if (calendarDaysSpan === 3 && !isPartOfValidFourDay) {
+      if (calendarDaysSpan === 3 && !isValidFourDayScenario && !isHoliday(fromDate.toDate()) && !isHoliday(toDate.toDate())) {
         const startDay = fromDate.day();
-        const endDay = toDate.day();
-        
-        // Check for Monday-Tuesday-Wednesday (1-2-3)
-        if (startDay === 1 && endDay === 3) {
-          errors.push({
-            segmentIndex: index,
-            message: "Cannot take Monday-Tuesday-Wednesday in a stretch."
-          });
+        if (
+          (startDay === 1 && toDate.toISOString().split("T")[0] === new Date(fromDate.valueOf() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]) ||
+          (startDay === 4 && toDate.toISOString().split("T")[0] === new Date(fromDate.valueOf() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
+        ) {
+          errors.push({ segmentIndex: index, message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch" });
         }
-        
-        // Check for forbidden October stretch
+      }
+      
+      // Special check for October forbidden dates
+      if (calendarDaysSpan >= 3) {
         const forbiddenDates = [];
         let current = fromDate.clone();
-        while (current.isBefore(toDate, "day") || current.isSame(toDate, "day")) {
+        while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
           const dateStr = current.format("YYYY-MM-DD");
-          if (FORBIDDEN_OCTOBER_DATES.includes(dateStr)) {
+          if (["2025-10-22", "2025-10-23", "2025-10-24"].includes(dateStr)) {
             forbiddenDates.push(dateStr);
           }
           current = current.add(1, "day");
@@ -715,14 +710,6 @@ const validateLeaveDates = (segments) => {
           errors.push({
             segmentIndex: index,
             message: "Cannot take 22, 23, and 24 October in a stretch. These dates are restricted."
-          });
-        }
-
-        // Check for Thursday-Friday-Saturday (4-5-6)
-        if (startDay === 4 && endDay === 6) {
-          errors.push({
-            segmentIndex: index,
-            message: "Cannot take Thursday-Friday-Saturday in a stretch."
           });
         }
       }
@@ -748,7 +735,6 @@ const validateLeaveDates = (segments) => {
 
   return errors;
 };
-
   const handleGenreChange = (genre) => {
     // Check emergency leave eligibility
     if (genre === "emergency") {
@@ -1156,13 +1142,50 @@ const handleSubmit = async (e) => {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 15000);
 
-    const res = await api.post("/leaves", formData, {
+   const res = await api.post("/leaves", formData, {
       headers: { "Content-Type": "multipart/form-data" },
       signal: controller.signal,
     });
+clearTimeout(timeoutId);
 
-    clearTimeout(timeoutId);
-    toast.success(res.data.message);
+// ENHANCED SUCCESS MESSAGE with navigation
+const summary = res.data.summary || {};
+const breakdown = calculateLeaveBreakdown(leaveSegments);
+
+// Create custom success toast with navigation button
+const successMessage = (
+  <div className="space-y-3">
+    <div className="font-semibold text-lg">✅ Leave Applied Successfully!</div>
+    <div className="text-sm space-y-1">
+      <div>📅 Duration: {summary.fromDate || 'N/A'}{summary.toDate && summary.toDate !== summary.fromDate ? ` to ${summary.toDate}` : ''}</div>
+      <div>📊 Total Days: <span className="font-bold">{summary.totalDays?.toFixed(2) || '0'}</span> working days</div>
+      {breakdown.clDays > 0 && <div>✓ CL Deducted: <span className="text-green-600 font-semibold">{breakdown.clDays.toFixed(2)}</span> days</div>}
+      {breakdown.lwpDays > 0 && <div>⚠ LWP Deducted: <span className="text-orange-600 font-semibold">{breakdown.lwpDays.toFixed(2)}</span> days</div>}
+      <div>📝 Leave Type: {summary.leaveType || 'N/A'}</div>
+    </div>
+    <button
+     onClick={() => {
+    navigate('/dashboard');
+  }}
+      className="mt-2 w-full px-4 py-2 bg-white text-green-600 border border-green-600 rounded-md hover:bg-green-50 transition-colors font-medium"
+    >
+      Go to Dashboard
+    </button>
+  </div>
+);
+
+toast.success(successMessage, {
+  autoClose: 8000,
+  closeButton: true,
+  style: {
+    background: '#10b981',
+    color: '#ffffff',
+    fontWeight: '500',
+    fontSize: '14px',
+    minWidth: '400px'
+  }
+});
+
 
     // Reset emergency leave toggle if emergency leave was applied
     if (leaveGenre === "emergency") {
@@ -1829,7 +1852,7 @@ const handleSubmit = async (e) => {
                           </Select>
                         </div>
                         <div className="space-y-2">
-                          <Label className="text-sm font-medium">Emergency Contact</Label>
+                          <Label className="text-sm font-medium">Emergency Contact and Address</Label>
                           <Input
                             name="emergencyContact"
                             value={commonFields.emergencyContact}
