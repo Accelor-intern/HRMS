@@ -15,6 +15,7 @@ import { processPunchLogAttendance } from './utils/processAttendance.js';
 import { processLateArrivalStatus } from './utils/processAttendance.js';
 import { updateAttendanceWithShift } from './utils/processAttendance.js';
 import { updateAttendanceWithLeaves } from './utils/processAttendance.js';
+import { updateAttendanceWithOD } from './utils/processAttendance.js';
 import { processUnclaimedOT } from './utils/processUnclaimedOT.js'
 import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensatory.js';
 import { processPunchLogOD } from './utils/processAttendance.js'
@@ -32,9 +33,13 @@ const allowedOrigins = [
   'http://localhost:5174',
   'http://localhost:5173',
   'http://localhost:3000',
+  'http://localhost',
+  'capacitor://localhost',       // Add this for Capacitor iOS
+  'ionic://localhost', 
   'http://192.168.59.225:5001',
   'https://hrms-rho-brown.vercel.app',
   'https://hrms-0fcn.onrender.com',
+  'http://hrms-frontend-static.s3-website.ap-south-1.amazonaws.com',
   'https://hrms-git-deep-interns-projects-743d24eb.vercel.app',
   'https://hrms-1gsb2bj02-interns-projects-743d24eb.vercel.app',
   'https://hrms-git-main-interns-projects-743d24eb.vercel.app',
@@ -329,10 +334,10 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 23 09 * * *', async () => {
-          console.log('Running ESSL attendance sync at', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+        cron.schedule('0 * * * *', async () => {
+          console.log('Running ESSL attendance sync at every 1 hour', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
-            await syncESSLAttendance();
+            await syncESSLAttendance(); 
           } catch (error) {
             console.error('ESSL attendance sync failed:', error.message, error.response ? error.response.data : '');
           }
@@ -354,25 +359,25 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('24 09 * * *', async () => {
+  cron.schedule('0 * * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('24 11 * * *', async () => {
+        cron.schedule('30 09 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
        
-        // cron.schedule('14 08 * * *', async () => {
-        //   console.log('Running  updateAttendanceWithShift at 11:52 AM...');
-        //   await  updateAttendanceWithShift();
-        //   console.log(' updateAttendanceWithShift at 11:52 AM completed.');
-        // }, { timezone: 'Asia/Kolkata' });
+        cron.schedule('32 09 * * *', async () => {
+          console.log('Running  updateAttendanceWithShift at 11:52 AM...');
+          await  updateAttendanceWithShift();
+          console.log(' updateAttendanceWithShift at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
 
         
 
@@ -384,7 +389,7 @@ mongoose.connect(process.env.MONGO_URI)
 
        
 
-         cron.schedule('59 10 * * *', async () => {
+         cron.schedule('05 08 * * *', async () => {
           console.log('Running   processUnclaimedOT at 11:52 AM...');
           await   processUnclaimedOT();
           console.log('  processUnclaimedOT at 11:52 AM completed.');
@@ -399,11 +404,18 @@ mongoose.connect(process.env.MONGO_URI)
 
 
         
-        //  cron.schedule('21 15 * * *', async () => {
-        //   console.log('Running   processPunchLogOD at 11:52 AM...');
-        //   await  processPunchLogOD();
-        //   console.log('  processPunchLogOD at 11:52 AM completed.');
-        // }, { timezone: 'Asia/Kolkata' });
+         cron.schedule('15 09 * * *', async () => {
+          console.log('Running   processPunchLogOD at 11:52 AM...');
+          await  processPunchLogOD();
+          console.log('  processPunchLogOD at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
+
+        
+         cron.schedule('34 09 * * *', async () => {
+          console.log('Running   updateAttendanceWithOD at 11:52 AM...');
+          await  updateAttendanceWithOD();
+          console.log('  updateAttendanceWithOD at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
 
 
         // Example endpoint to fetch employees with birthdays today
