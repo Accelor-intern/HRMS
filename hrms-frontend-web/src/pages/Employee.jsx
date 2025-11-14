@@ -4,6 +4,7 @@ import Navbar from '../components/Navbar';
 import Profile from '../components/Profile';
 import LeaveForm from '../components/LeaveForm';
 import ODForm from '../components/ODForm';
+import EmployeeList from '../components/EmployeeList';
 import ODList from '../components/ODList';
 import MyDashboard from '../components/EmployeeDashboard';
 import LeaveList from '../components/LeaveList';
@@ -13,7 +14,9 @@ import PunchMissedForm from '../components/PunchMissedForm';
 import PunchMissedList from '../components/PunchMissedList';
 import ApprovalPage from '../components/ApprovalPage';
 import ODApprovals from '../components/ODApprovals';
-
+import ShiftManagement from '../components/ShiftManagement';
+import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
+import DepartmentLeaderboard from '../components/DepartmentLeaderboard';
 function Employee() {
   return (
     <div className="flex flex-col min-h-screen">
@@ -23,6 +26,7 @@ function Employee() {
           <Route path="profile" element={<Profile />} />
           <Route path="employee-dashboard" element={<MyDashboard />} />
           <Route path="leave" element={<LeaveForm />} />
+          <Route path="employees" element={<EmployeeList />} />
           <Route path="od" element={<ODForm />} />
           <Route path="od-list" element={<ODList />} />
           <Route path="leave-list" element={<LeaveList />} />
@@ -32,6 +36,9 @@ function Employee() {
           <Route path="punch-missed-list" element={<PunchMissedList />} />
           <Route path="approval-page" element={<ApprovalPage />} />
           <Route path="od-approval-page" element={<ODApprovals />} />
+          <Route path="shift-management" element={<ShiftManagement />} />
+          <Route path="compensatory-list" element={<CompensatoryClaimsList />} />
+          <Route path="department-leaderboard" element={<DepartmentLeaderboard />} />
         </Routes>
       </div>
     </div>

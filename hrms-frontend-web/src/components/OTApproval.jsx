@@ -6,7 +6,7 @@ import React, {
   useMemo,
 } from "react";
 import { motion } from "framer-motion";
-import { Card, CardContent } from "../components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Table,
   TableHeader,
@@ -14,17 +14,17 @@ import {
   TableHead,
   TableBody,
   TableCell,
-} from "../components/ui/table";
-import { Button } from "../components/ui/button";
-import { Label } from "../components/ui/label";
-import { Input } from "../components/ui/input";
+} from "@/components/ui/table";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectTrigger,
   SelectContent,
   SelectItem,
   SelectValue,
-} from "../components/ui/select";
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -32,7 +32,7 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "../components/ui/dialog";
+} from "@/components/ui/dialog";
 import Pagination from "./Pagination";
 import api from "../services/api";
 import ContentLayout from "./ContentLayout";
@@ -66,7 +66,7 @@ function OTApproval() {
   const [showRejectionDialog, setShowRejectionDialog] = useState(false);
   const [pendingRejection, setPendingRejection] = useState(null);
 
-  const fetchOtClaims = useCallback(async (filterParams) => {
+  const fetchOtClaims = useCallback(async (filterParams, page = 1, limit = 10) => {
     setLoading(true);
     setError(null);
     try {
@@ -87,7 +87,15 @@ function OTApproval() {
       if (normalizedFilters.departmentId === "all") {
         delete normalizedFilters.departmentId;
       }
-      const res = await api.get("/ot", { params: normalizedFilters });
+      
+      // Add pagination parameters
+      const params = {
+        ...normalizedFilters,
+        page,
+        limit
+      };
+      
+      const res = await api.get("/ot", { params });
       setClaims(res.data.otClaims || []);
       setTotal(res.data.total || 0);
       if (res.data.otClaims.length === 0) {
@@ -111,7 +119,7 @@ function OTApproval() {
   const fetchDepartments = useCallback(async () => {
     try {
       const res = await api.get("/departments");
-      console.log('Fetched departments:', res.data); // 👈 ADD THIS
+      console.log('Fetched departments:', res.data);
       setDepartments(res.data);
     } catch (err) {
       console.error("Error fetching departments:", err);
@@ -124,15 +132,28 @@ useEffect(() => {
 
   const loadForHOD = async () => {
     try {
-      // Always fetch departments from backend — it's patched to handle array/single
-      const res = await api.get("/departments");
-      setDepartments(res.data);
+      // Set departments from user object directly
+      const userDepartments = Array.isArray(user.department) 
+        ? user.department 
+        : user.department 
+        ? [user.department] 
+        : [];
+      
+      setDepartments(userDepartments);
 
-      // Set filter to "all" initially to show all their depts
-      fetchOtClaims({
-        ...initialFilters,
-        departmentId: "all",
-      });
+      // Set initial filter based on department count
+      const initialDeptId = userDepartments.length === 1 
+        ? userDepartments[0]._id 
+        : "all";
+
+      fetchOtClaims(
+        {
+          ...initialFilters,
+          departmentId: initialDeptId,
+        },
+        currentPage,
+        itemsPerPage
+      );
     } catch (err) {
       console.error("Error loading for HOD:", err);
       setError("Failed to load your departments");
@@ -142,15 +163,20 @@ useEffect(() => {
   if (user.loginType === "HOD") {
     loadForHOD();
   } else if (user.loginType === "Employee") {
-    fetchOtClaims({
-      ...initialFilters,
-      employeeId: user.employeeId || "",
-    });
+    fetchOtClaims(
+      {
+        ...initialFilters,
+        employeeId: user.employeeId || "",
+      },
+      currentPage,
+      itemsPerPage
+    );
   } else if (user) {
     fetchDepartments();
-    fetchOtClaims(initialFilters);
+    fetchOtClaims(initialFilters, currentPage, itemsPerPage);
   }
-}, [user, fetchDepartments, fetchOtClaims, initialFilters]);
+}, [user, fetchDepartments, fetchOtClaims, initialFilters, currentPage, itemsPerPage]);// Fix the Department Filter Section in OTApproval.jsx
+
 
   const handleChange = (name, value) => {
     setFilters({ ...filters, [name]: value });
@@ -162,12 +188,23 @@ useEffect(() => {
       return;
     }
     setCurrentPage(1);
-    fetchOtClaims(filters);
+    fetchOtClaims(filters, 1, itemsPerPage);
+  };
+
+  const handlePageChange = (newPage) => {
+    setCurrentPage(newPage);
+    fetchOtClaims(filters, newPage, itemsPerPage);
+  };
+
+  const handlePageSizeChange = (newSize) => {
+    setItemsPerPage(newSize);
+    setCurrentPage(1);
+    fetchOtClaims(filters, 1, newSize);
   };
 
   const handleApproval = async (id, status, currentStage, remarks = "") => {
     try {
-      const otData = { status, remarks }; // Include remarks in the request
+      const otData = { status, remarks };
       if (status === "Rejected" && ["hod", "ceo"].includes(currentStage)) {
         if (!remarks.trim()) {
           alert("Remarks are required for rejection.");
@@ -260,28 +297,81 @@ useEffect(() => {
                 className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
               />
             </div>
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="departmentId">Department</Label>
-           {user?.loginType === "HOD" ? (
-  Array.isArray(departments) && departments.length === 1 ? (
+        <div className="flex-1 min-w-[200px]">
+  <Label htmlFor="departmentId">Department</Label>
+  {user?.loginType === "HOD" ? (
+    Array.isArray(user.department) && user.department.length === 1 ? (
+      // Single department - show as read-only input
+      <Input
+        id="departmentId"
+        value={user.department[0]?.name || "Unknown"}
+        readOnly
+        className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+        placeholder="Your Department"
+      />
+    ) : Array.isArray(user.department) && user.department.length > 1 ? (
+      // Multiple departments - show dropdown
+      <Select
+        onValueChange={(value) => handleChange("departmentId", value)}
+        value={filters.departmentId}
+        disabled={loading}
+      >
+        <SelectTrigger className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500">
+          <SelectValue placeholder="Select Department" />
+        </SelectTrigger>
+        <SelectContent className="z-50">
+          <SelectItem value="all">All My Departments</SelectItem>
+          {user.department.map((dep) => (
+            <SelectItem key={dep._id} value={dep._id}>
+              {dep.name}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    ) : !Array.isArray(user.department) && user.department ? (
+      // Single department object (not array) - show as read-only
+      <Input
+        id="departmentId"
+        value={user.department.name || "Unknown"}
+        readOnly
+        className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+        placeholder="Your Department"
+      />
+    ) : (
+      // Loading or no department
+      <Input
+        id="departmentId"
+        value="Loading..."
+        readOnly
+        className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
+        placeholder="Loading departments..."
+      />
+    )
+  ) : user?.loginType === "Employee" ? (
+    // Employee - show their department
     <Input
       id="departmentId"
-      value={departments[0].name}
+      value={
+        Array.isArray(user.department) 
+          ? user.department[0]?.name || "Unknown"
+          : user.department?.name || "Unknown"
+      }
       readOnly
       className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
       placeholder="Your Department"
     />
-  ) : Array.isArray(departments) && departments.length > 1 ? (
+  ) : (
+    // Admin/CEO - show all departments dropdown
     <Select
       onValueChange={(value) => handleChange("departmentId", value)}
       value={filters.departmentId}
       disabled={loading}
     >
       <SelectTrigger className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500">
-        <SelectValue placeholder="Select Department" />
+        <SelectValue placeholder="All Departments" />
       </SelectTrigger>
       <SelectContent className="z-50">
-        <SelectItem value="all">All My Departments</SelectItem>
+        <SelectItem value="all">All Departments</SelectItem>
         {departments.map((dep) => (
           <SelectItem key={dep._id} value={dep._id}>
             {dep.name}
@@ -289,43 +379,8 @@ useEffect(() => {
         ))}
       </SelectContent>
     </Select>
-  ) : (
-    <Input
-      id="departmentId"
-      value="Loading..."
-      readOnly
-      className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-      placeholder="Loading departments..."
-    />
-  )
-) : user?.loginType === "Employee" ? (
-  <Input
-    id="departmentId"
-    value={user?.department?.name || "Unknown"}
-    readOnly
-    className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-    placeholder="Your Department"
-  />
-) : (
-  <Select
-    onValueChange={(value) => handleChange("departmentId", value)}
-    value={filters.departmentId}
-    disabled={loading}
-  >
-    <SelectTrigger className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500">
-      <SelectValue placeholder="All Departments" />
-    </SelectTrigger>
-    <SelectContent className="z-50">
-      <SelectItem value="all">All Departments</SelectItem>
-      {departments.map((dep) => (
-        <SelectItem key={dep._id} value={dep._id}>
-          {dep.name}
-        </SelectItem>
-      ))}
-    </SelectContent>
-  </Select>
-)}
-            </div>
+  )}
+</div>
             <div className="flex-1 min-w-[200px]">
               <Label htmlFor="status">Approval Status (Any Stage)</Label>
               <Select
@@ -525,11 +580,8 @@ useEffect(() => {
               currentPage={currentPage}
               itemsPerPage={itemsPerPage}
               totalItems={total}
-              onPageChange={setCurrentPage}
-              onPageSizeChange={(size) => {
-                setItemsPerPage(size);
-                setCurrentPage(1);
-              }}
+              onPageChange={handlePageChange}
+              onPageSizeChange={handlePageSizeChange}
             />
             <Dialog
               open={!!selectedClaim}
@@ -558,7 +610,6 @@ useEffect(() => {
                       <strong>Project Details:</strong>{" "}
                       {selectedClaim.projectDetails}
                     </p>
-                
                     <p>
                       <strong>Remarks:</strong> {selectedClaim.remarks || "N/A"}
                     </p>

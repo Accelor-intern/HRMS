@@ -19,31 +19,53 @@ function Navbar() {
   const menuItems = {
     Admin: [
       { text: "Admin Panel", path: "/admin/dashboard" },
-      { text: "Employees", path: "/admin/employees" },
-      { text: "Add Employee", path: "/admin/add-employee" },
+      { text: "Daily Attendance Update", path: "/admin/daily-attendance" },
+
+      {
+        text: "New Joiner SetUp",
+        subItems: [
+           { text: "Add Employee", path: "/admin/add-employee" },
+           { text: "Leave Flow Module", path: "/admin/set-approval-chain" },
+      { text: "OD Flow Set Up", path: "/admin/od-flow-setup" },
+      { text: "General Approval Module", path: "/admin/general-approval" },
+        ],
+      },
+
+      {
+        text: "Employee Operations",
+        subItems:[
+ { text: "Employees", path: "/admin/employees" },
       { text: "Attendance", path: "/admin/attendance" },
+      { text: "Shift Viewer", path: "/admin/shift-viewer" },
+      { text: "Leave Management", path: "/admin/hr-leave-entry" },
+         
+        ],
+
+      },
       {
         text: "Acknowledge",
         subItems: [
           { text: "Acknowledge Leave", path: "/admin/approval-page" },
-          { text: "Acknowledge OD", path: "/admin/approve-od" },
+          { text: "Acknowledge OD", path: "/admin/od-approval-page" },
           { text: "Acknowledge OT", path: "/admin/approve-ot" },
+          { text: "Acknowledge Compensatory", path: "/admin/compensatory-list" },
        //   { text: "Acknowledge Punch Missed", path: "/admin/approve-punch-missed" },
         ],
       },
-      { text: "Payroll Download", path: "/admin/payroll-download" },
-      { text: "Generate Letters", path: "/admin/generate-letters" },
-      { text: "Leave Flow Module", path: "/admin/set-approval-chain" },
-      { text: "OD Flow Set Up", path: "/admin/od-flow-setup" },
-      { text: "OD Approval", path: "/admin/od-approval-page" },
-      { text: "General Approval Module", path: "/admin/general-approval" },
+     // { text: "Payroll Download", path: "/admin/payroll-download" },
+     // { text: "Generate Letters", path: "/admin/generate-letters" },
+    
+     
+      
+     
     ],
     CEO: [
       { text: "Dashboard", path: "/ceo/dashboard" },
       { text: "Employees", path: "/ceo/employees" },
       { text: "Attendance", path: "/ceo/attendance" },
-      { text: "Approve Leaves", path: "/ceo/approve-leaves" },
+    
       { text: "Approve OT", path: "/ceo/approve-ot" },
+      { text: "Approve Compensatory", path: "/ceo/compensatory-list" },
     //  { text: "Approve Punch Missed", path: "/ceo/approve-punch-missed" },
       { text: "Leave Approval Page", path: "/ceo/approval-page" },
       { text: "OD Approval", path: "/ceo/od-approval-page" },
@@ -53,7 +75,17 @@ function Navbar() {
         ? [
             { text: "HoD Panel", path: "/hod/dashboard" },
             { text: "Employees", path: "/hod/employees" },
-            { text: "Shift Manager", path: "/hod/shift-management" },
+
+        {
+  text: "Shift Management",
+  subItems: [
+    ...(![23006].includes(Number(user?.employeeId)) ? [
+      { text: "Shift Manager", path: "/hod/shift-management" },
+    ] : []),
+    { text: "Shift Viewer", path: "/hod/shift-viewer" },
+  ]
+},
+          
             { text: "Attendance", path: "/hod/attendance" },
            
             {
@@ -63,11 +95,15 @@ function Navbar() {
               
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL","Inspection","Testing"].includes(user.department.name)
-                  ? [{ text: "Approve OT", path: "/hod/approve-ot" }]
+                  ? [{ text: "Approve OT", path: "/hod/approve-ot" },
+                   { text: "Approve Compensatory", path: "/hod/compensatory-list" }
+
+                  ]
                   : []),
               //  { text: "Approve Punch Missed", path: "/hod/approve-punch-missed" },
                 { text: "OD Approvals", path: "/hod/od-approval-page" },
                 { text: "Approve OT", path: "/hod/approve-ot" },
+                { text: "Approve Compensatory", path: "/hod/compensatory-list" },
               ],
             },
           ]
@@ -88,12 +124,15 @@ function Navbar() {
                 { text: "Applied Leave", path: "/hod/leave-list" },
                { text: "Applied OD", path: "/hod/approve-od" },
              
+             
                
                 ...(user?.department?.name &&
                 ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) ||
                 user?.designation &&
                 ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
-                  ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
+                  ? [{ text: "Applied OT", path: "/employee/approve-ot" },
+                    
+                  ]
                   : []),
                // { text: "Applied Punch Missed", path: "/employee/punch-missed-list" },
               ],
@@ -101,7 +140,7 @@ function Navbar() {
            
           ]),
     ],
-  Employee: [
+Employee: [
   { text: "My Workspace", path: "/employee/employee-dashboard" },
  
   {
@@ -116,26 +155,47 @@ function Navbar() {
     subItems: [
       { text: "Applied Leave", path: "/employee/leave-list" },
       { text: "Applied OD", path: "/employee/od-list" },
+        { text: "Applied Compensatory", path: "/employee/compensatory-list" },
       ...(user?.department?.name &&
       ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) ||
       user?.designation &&
       ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
-        ? [{ text: "Applied OT", path: "/employee/approve-ot" }]
+        ? [{ text: "Applied OT", path: "/employee/approve-ot" },
+       
+
+        ]
         : []),
     ],
   },
 
   // 👇 Conditionally show approval modules only for specific employee IDs
   ...(
-    [25012, 24004, 23004, 24024, 17001].includes(Number(user?.employeeId)) 
+    [25012, 24004, 23004, 24024, 17001,23001,23008, 24001].includes(Number(user?.employeeId)) 
       ? [
           { text: "Approve Leave", path: "/employee/approval-page" },
-          { text: "OD Approval", path: "/employee/od-approval-page" },
+          // ✅ CONDITIONALLY SHOW OD APPROVAL — exclude for 24001, 23008, 23001
+          ...(![24001, 23008, 23001, 23004].includes(Number(user?.employeeId)) ? [
+            { text: "OD Approval", path: "/employee/od-approval-page" }
+          ] : []),
+
+          //conditionally show the employees page also
+        ...(![23004].includes(Number(user?.employeeId)) ? [
+            { text: "Employees", path: "/employee/employees" },
+          ] : []),
+  
+          ...(![23004, 25012, 24004, 24024, 17001].includes(Number(user?.employeeId)) ? [
+    { text: "Shift Management", path: "/employee/shift-management" },
+  ] : []),
+
         ]
       : []
   ),
 
+  // ✅ CONDITIONALLY SHOW Shift Management — exclude for 23004, 25012, 24004, 24024, 17001
+ 
+
   { text: "Attendance", path: "/employee/attendance" },
+  //{ text: "Leader Board", path: "/employee/department-leaderboard" },
 ],
   };
 
@@ -168,9 +228,13 @@ function Navbar() {
 
   useEffect(() => {
     if (!socketRef.current) {
-      socketRef.current = io("http://localhost:5000", {
-        withCredentials: true,
-      });
+     socketRef.current = io("http://52.66.243.94", { //hey android
+       withCredentials: true,
+    //  });
+    // socketRef.current = io("http://10.42.242.131:5000", {
+  // withCredentials: true,
+  transports: ['websocket', 'polling'],
+});
     }
 
     const socket = socketRef.current;

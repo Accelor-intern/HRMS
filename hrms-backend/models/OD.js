@@ -6,7 +6,11 @@ const odSchema = new mongoose.Schema({
   employee: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
   name: { type: String, required: true },
   designation: { type: String, required: true },
-  department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true },
+department: [{
+  type: mongoose.Schema.Types.ObjectId,
+  ref: 'Department',
+  required: true
+}],
   dateOut: { type: Date, required: true },
   timeOut: { type: String, required: true },
   dateIn: { type: Date, required: true },
@@ -17,7 +21,7 @@ const odSchema = new mongoose.Schema({
   subtype: { type: String, enum: ['local', 'outstation'] },
   numberOfDays: { type: Number },
   estimatedTime: { type: Number },
-  initialStatus: { type: String, enum: ['Pending', 'Allowed', 'Denied','Approved', 'Rejected','Cancelled'], default: 'Pending' },
+initialStatus: { type: String, enum: ['Pending', 'Allowed', 'Denied','Approved', 'Rejected','Acknowledged','Cancelled','acknowledge'], default: 'Pending' },
 status: { 
   type: Map, 
   of: { 

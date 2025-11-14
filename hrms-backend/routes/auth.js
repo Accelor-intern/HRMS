@@ -18,9 +18,12 @@ const loginLimiter = rateLimit({
 });
 
 // Middleware to verify JWT token
-const authenticateToken = (req, res, next) => {
+export const authenticateToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1]; // Expect "Bearer <token>"
+
+ console.log('🔑 Auth Header:', authHeader);
+  console.log('🔑 Token:', token ? token.substring(0, 20) + '...' : 'NO TOKEN');
 
   if (!token) {
     return res.status(401).json({ message: 'No token provided' });
@@ -28,10 +31,12 @@ const authenticateToken = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
-    req.user = decoded; // Attach decoded token (contains id, loginType, employeeId)
+    console.log('✅ Token decoded successfully:', { id: decoded.id, employeeId: decoded.employeeId });
+    req.user = decoded; // Contains: id, loginType, employeeId
     next();
   } catch (err) {
-    return res.status(403).json({ message: 'Invalid or expired token' });
+    console.error('❌ Token verification failed:', err.message);
+    return res.status(403).json({ message: `Invalid token: ${err.message}` });
   }
 };
 
@@ -64,6 +69,7 @@ router.post('/login', loginLimiter, async (req, res) => {
       { expiresIn: '100h' }
     );
 
+    console.log('✅ Login successful, token generated for:', user.employeeId);
     res.json({
       token,
       user: {
@@ -88,7 +94,7 @@ router.get('/me', authenticateToken, async (req, res) => {
   try {
     const user = await Employee.findById(req.user.id)
       .select('_id loginType name email employeeId gender department designation employeeType profilePicture')
-      .populate('department');
+     .populate('department', 'name _id'); // populate with name and _id
     if (!user) {
       return res.status(404).json({ message: 'Employee not found' });
     }
@@ -99,7 +105,7 @@ router.get('/me', authenticateToken, async (req, res) => {
       email: user.email,
       employeeId: user.employeeId,
       gender: user.gender,
-      department: user.department ? { _id: user.department._id, name: user.department.name } : null,
+     department: user.department, // Just pass the populated value
       designation: user.designation,
       employeeType: user.employeeType,
       loginType: user.loginType, // Added role

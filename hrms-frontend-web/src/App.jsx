@@ -6,6 +6,7 @@ import Admin from './pages/Admin';
 import CEO from './pages/CEO';
 import HOD from './pages/HOD';
 import Employee from './pages/Employee';
+import notificationService from './services/NotificationService';
 
 function App() {
   const { user, loading } = useContext(AuthContext);
@@ -15,6 +16,30 @@ function App() {
     console.log('App.jsx: loading state:', loading);
     console.log('App.jsx: user state:', user);
   }, [loading, user]);
+
+  // Initialize Push Notifications
+  useEffect(() => {
+    const initNotifications = async () => {
+      console.log('🔔 Initializing push notifications...');
+      const result = await notificationService.initPushNotifications();
+      
+      if (result.success) {
+        console.log('✅ Push notifications initialized successfully');
+      } else {
+        console.log('⚠️ Push notifications not initialized:', result.message);
+      }
+    };
+
+    // Initialize notifications when app starts
+    initNotifications();
+
+    // Cleanup listeners when component unmounts
+    return () => {
+      console.log('🧹 Cleaning up notification listeners');
+      notificationService.removeAllListeners();
+    };
+  }, []); // Empty dependency array - runs once on mount
+
 
   if (loading) {
     return <div>Loading authentication state...</div>;

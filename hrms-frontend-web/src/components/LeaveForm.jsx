@@ -238,46 +238,80 @@ const canApplyEmergencyLeaveNow = (durationType, session, shiftType = shift) => 
   const [showRHList, setShowRHList] = useState({});
   const [isFormFilled, setIsFormFilled] = useState(false);
   const [shift, setShift] = useState("General (09:00-17:30)");
+  const [isCompensatoryModal, setIsCompensatoryModal] = useState(false);
+const [compensatoryDurationType, setCompensatoryDurationType] = useState(null);
 
-  useEffect(() => {
-    const fetchEmployeeData = async () => {
-      try {
-        const response = await api.get("/dashboard/employee-info");
-        const empData = response.data || {};
-        const { 
-          shift, 
-          shiftEffectiveFrom, 
-          shiftValidUpto, 
-          paidLeaves, 
-          compensatoryLeaves, 
-          restrictedHolidays, 
-          unpaidLeavesTaken, 
-          medicalLeaves,
-          canApplyEmergencyLeave
-        } = empData;
-        
-        setShift(shift || "General (09:00-17:30)");
-        setEmployeeData(empData);
-        setCanApplyEmergencyLeave(canApplyEmergencyLeave || false);
-        setLeaveBalances({
-          compensatoryAvailable: compensatoryLeaves || 0,
-          paidLeaves: paidLeaves || 0,
-          unpaidLeavesTaken: unpaidLeavesTaken || 0,
-          medicalLeaves: medicalLeaves || 0,
-          restrictedHolidays: restrictedHolidays || 0,
-        });
-        
-        // Set current short leave eligibility based on today's date
-        const todayCanApplyShort = canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD'));
-        setCanApplyShortLeave(todayCanApplyShort);
+useEffect(() => {
+  const fetchEmployeeData = async () => {
+    try {
+      const response = await api.get("/dashboard/employee-info");
+      const empData = response.data || {};
+      
+      console.log("📥 Raw API Response:", empData); // Debug log
+      console.log("📥 Compensatory Available:", empData.compensatoryAvailable); // Debug log
+      
+      const { 
+        shift, 
+        shiftEffectiveFrom, 
+        shiftValidUpto, 
+        paidLeaves, 
+        compensatoryLeaves, 
+        restrictedHolidays, 
+        unpaidLeavesTaken, 
+        medicalLeaves,
+        canApplyEmergencyLeave,
+        compensatoryAvailable = [], // ✅ ADD DEFAULT EMPTY ARRAY
+        employeeType
+      } = empData;
+      
+      setShift(shift || "General (09:00-17:30)");
+      setEmployeeData(empData);
+      setCanApplyEmergencyLeave(canApplyEmergencyLeave || false);
+      
+      // ✅ FIXED: Add safety check for compensatoryAvailable
+      const availableEntries = Array.isArray(compensatoryAvailable) 
+        ? compensatoryAvailable.filter(entry => 
+            entry && // ✅ Check entry exists
+            entry.status === "Used" &&
+            entry.hours > 0 &&
+            entry.date
+          ).sort((a, b) => new Date(b.date) - new Date(a.date))
+        : [];
+      
+      console.log("📊 Compensatory Debug:", {
+        total: compensatoryAvailable?.length || 0,
+        approved: availableEntries.length,
+        allStatuses: Array.isArray(compensatoryAvailable) 
+          ? compensatoryAvailable.map(e => ({ 
+              date: e?.date, 
+              hours: e?.hours, 
+              status: e?.status 
+            }))
+          : "compensatoryAvailable is not an array" // ✅ Better error message
+      });
+      
+      setCompensatoryEntries(availableEntries);
+      
+      setLeaveBalances({
+        compensatoryAvailable: availableEntries.length,
+        paidLeaves: paidLeaves || 0,
+        unpaidLeavesTaken: unpaidLeavesTaken || 0,
+        medicalLeaves: medicalLeaves || 0,
+        restrictedHolidays: restrictedHolidays || 0,
+      });
+      
+      const todayCanApplyShort = canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD'));
+      setCanApplyShortLeave(todayCanApplyShort);
 
-      } catch (err) {
-        toast.error("Failed to fetch employee data");
-      }
-    };
+    } catch (err) {
+      console.error("Failed to fetch employee data:", err);
+      console.error("Error response:", err.response?.data); // ✅ Log error details
+      toast.error("Failed to fetch employee data");
+    }
+  };
 
-    fetchEmployeeData();
-  }, []);
+  fetchEmployeeData();
+}, []);
 
   useEffect(() => {
     const fetchEmployees = async () => {
@@ -820,22 +854,122 @@ const validateLeaveDates = (segments) => {
     setIsModalOpen(false);
   };
 
-  const getAvailableLeaveTypes = (genre) => {
-    const types = [];
-    if (genre === "emergency") {
-      types.push("Emergency");
-    } else if (genre === "short" || genre === "half" || genre === "multiple") {
-      if (compensatoryEntries.length > 0) types.push("Compensatory");
-      if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
-    } else if (genre === "full") {
-      if (compensatoryEntries.length > 0) types.push("Compensatory");
-      if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
-      if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
-    } else if (genre === "medical") {
+  // ADD this function after handleEmergencyLeaveType
+const handleCompensatorySelection = () => {
+  // Check if compensatory entries exist
+  const availableEntries = compensatoryEntries.filter(e => e.status === "Used");
+  
+  if (availableEntries.length === 0) {
+    toast.error("No approved compensatory entries available");
+    return;
+  }
+  
+  setIsCompensatoryModal(true);
+};
+
+// ADD this function to handle compensatory type selection
+const handleCompensatoryType = (type) => {
+  const todayStr = getToday().format('YYYY-MM-DD');
+  
+  let duration = "full";
+  let session = "";
+  
+  if (type === "half") {
+    duration = "half";
+    session = "forenoon"; // Default, will be changeable
+  }
+  
+  setLeaveGenre("compensatory");
+  setCompensatoryDurationType(type);
+  setLeaveSegments([
+    {
+      leaveType: "Compensatory",
+      isEmergency: false,
+      genre: "compensatory",
+      fullDay: {
+        from: todayStr,
+        to: "",
+        fromDuration: duration,
+        fromSession: session,
+        toDuration: duration,
+        toSession: session,
+      },
+      compensatoryEntryId: "",
+      restrictedHoliday: "",
+      projectDetails: "",
+      medicalCertificate: null,
+    },
+  ]);
+  setIsCompensatoryModal(false);
+  setIsModalOpen(false);
+};
+
+// 1. First, fix the getAvailableLeaveTypes function to properly handle compensatory leaves
+const getAvailableLeaveTypes = (genre) => {
+  const types = [];
+  
+  if (genre === "emergency") {
+    types.push("Emergency");
+  } else if (genre === "short") {
+    // ❌ Short leave: No compensatory allowed
+    if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
+  } else if (genre === "half") {
+    // ✅ Half day: Allow compensatory ONLY if 5-7 hours entries exist (not 8+)
+    if (compensatoryEntries.length > 0) {
+      const validHalfEntries = compensatoryEntries.filter(entry => 
+        entry.status === "Used" && 
+        entry.hours >= 5 && 
+        entry.hours < 8 // Only allow half day for 5-7 hours
+      );
+      if (validHalfEntries.length > 0) types.push("Compensatory");
+    }
+    if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
+  } else if (genre === "multiple") {
+    // ✅ Multiple days: Allow compensatory based on hours
+    // Check if we have any entries that match the selected duration type
+    if (compensatoryDurationType === "half") {
+      const validHalfEntries = compensatoryEntries.filter(entry => 
+        entry.status === "Used" && 
+        entry.hours >= 5 && 
+        entry.hours < 8
+      );
+      if (validHalfEntries.length > 0) types.push("Compensatory");
+    } else if (compensatoryDurationType === "full") {
+      const validFullEntries = compensatoryEntries.filter(entry => 
+        entry.status === "Used" && 
+        entry.hours >= 8
+      );
+      if (validFullEntries.length > 0) types.push("Compensatory");
+    } else {
+      // If no duration type selected yet, show if any entries available
+      if (compensatoryEntries.some(e => e.status === "Used" && e.hours >= 5)) {
+        types.push("Compensatory");
+      }
+    }
+    if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
+  } else if (genre === "full") {
+    // ✅ Full day: Allow compensatory ONLY if 8+ hours (not 5-7)
+    if (compensatoryEntries.length > 0) {
+      const validFullEntries = compensatoryEntries.filter(entry => 
+        entry.status === "Used" && 
+        entry.hours >= 8
+      );
+      if (validFullEntries.length > 0) types.push("Compensatory");
+    }
+    if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
+    if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
+  } else if (genre === "medical") {
+    // ✅ Medical leave only for confirmed employees
+    if (employeeData?.employeeType === "Confirmed") {
       types.push("Medical");
     }
-    return types;
-  };
+  } else if (genre === "compensatory") {
+    // ✅ Explicitly add Compensatory for compensatory genre
+    types.push("Compensatory");
+  }
+  
+  return types;
+};
 
 // Update the handleSegmentChange function to enforce required fields
 const handleSegmentChange = (index, e) => {
@@ -1152,39 +1286,24 @@ clearTimeout(timeoutId);
 const summary = res.data.summary || {};
 const breakdown = calculateLeaveBreakdown(leaveSegments);
 
-// Create custom success toast with navigation button
-const successMessage = (
-  <div className="space-y-3">
-    <div className="font-semibold text-lg">✅ Leave Applied Successfully!</div>
-    <div className="text-sm space-y-1">
-      <div>📅 Duration: {summary.fromDate || 'N/A'}{summary.toDate && summary.toDate !== summary.fromDate ? ` to ${summary.toDate}` : ''}</div>
-      <div>📊 Total Days: <span className="font-bold">{summary.totalDays?.toFixed(2) || '0'}</span> working days</div>
-      {breakdown.clDays > 0 && <div>✓ CL Deducted: <span className="text-green-600 font-semibold">{breakdown.clDays.toFixed(2)}</span> days</div>}
-      {breakdown.lwpDays > 0 && <div>⚠ LWP Deducted: <span className="text-orange-600 font-semibold">{breakdown.lwpDays.toFixed(2)}</span> days</div>}
-      <div>📝 Leave Type: {summary.leaveType || 'N/A'}</div>
-    </div>
-    <button
-     onClick={() => {
-    navigate('/dashboard');
-  }}
-      className="mt-2 w-full px-4 py-2 bg-white text-green-600 border border-green-600 rounded-md hover:bg-green-50 transition-colors font-medium"
-    >
-      Go to Dashboard
-    </button>
-  </div>
-);
+let successMessage = `✅ Leave Applied Successfully!\n\n`;
+successMessage += `📅 Duration: ${summary.fromDate || 'N/A'}${summary.toDate && summary.toDate !== summary.fromDate ? ` to ${summary.toDate}` : ''}\n`;
+successMessage += `📊 Total Days: ${summary.totalDays?.toFixed(2) || '0'} working days\n`;
 
-toast.success(successMessage, {
-  autoClose: 8000,
-  closeButton: true,
-  style: {
-    background: '#10b981',
-    color: '#ffffff',
-    fontWeight: '500',
-    fontSize: '14px',
-    minWidth: '400px'
-  }
-});
+if (breakdown.clDays > 0) {
+  successMessage += `✓ CL Deducted: ${breakdown.clDays.toFixed(2)} days\n`;
+}
+if (breakdown.lwpDays > 0) {
+  successMessage += `⚠ LWP Deducted: ${breakdown.lwpDays.toFixed(2)} days\n`;
+}
+
+successMessage += `📝 Leave Type: ${summary.leaveType || 'N/A'}\n\n`;
+successMessage += `Click OK to go to Dashboard`;
+
+// Show alert
+if (window.confirm(successMessage)) {
+  navigate('/employee/employee-dashboard');
+}
 
 
     // Reset emergency leave toggle if emergency leave was applied
@@ -1267,7 +1386,23 @@ toast.success(successMessage, {
               <Button onClick={() => handleGenreChange("half")}>Half Day (0.5 Day)</Button>
               <Button onClick={() => handleGenreChange("full")}>Single Day</Button>
               <Button onClick={() => handleGenreChange("multiple")}>Multiple Days</Button>
-              <Button onClick={() => handleGenreChange("medical")}>Medical Leave</Button>
+              {/* ✅ UPDATED: Only show Medical for Confirmed employees */}
+      {employeeData?.employeeType === "Confirmed" && (
+        <Button onClick={() => handleGenreChange("medical")}>Medical Leave</Button>
+      )}
+{/* NEW COMPENSATORY BUTTON */}
+      <Button 
+        onClick={handleCompensatorySelection}
+        disabled={compensatoryEntries.filter(e => e.status === "Used").length === 0}
+        className="bg-purple-500 hover:bg-purple-600 text-white"
+        title={compensatoryEntries.filter(e => e.status === "Used").length === 0 
+          ? "No approved compensatory leaves available" 
+          : "Use your approved compensatory leave"
+        }
+      >
+        Compensatory Leave ({compensatoryEntries.filter(e => e.status === "Used").length})
+      </Button>
+
               <Button 
                 onClick={() => handleGenreChange("emergency")}
                 disabled={!canApplyEmergencyLeave}
@@ -1279,6 +1414,77 @@ toast.success(successMessage, {
             </div>
           </DialogContent>
         </Dialog>
+
+        {/* NEW COMPENSATORY TYPE MODAL */}
+<Dialog open={isCompensatoryModal} onOpenChange={setIsCompensatoryModal}>
+  <DialogContent>
+    <DialogHeader>
+      <DialogTitle>Select Compensatory Leave Duration</DialogTitle>
+    </DialogHeader>
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Select the duration based on your approved compensatory hours. You can only claim what you've earned.
+      </p>
+      <div className="grid grid-cols-1 gap-3">
+        {/* Half Day Option - only if 5-7 hours available (not 8+) */}
+        {compensatoryEntries.some(e => e.status === "Used" && e.hours >= 5 && e.hours < 8) && (
+          <Button 
+            onClick={() => handleCompensatoryType("half")}
+            className="justify-start text-left"
+          >
+            <div>
+              <div className="font-medium">Half Day (5 hours)</div>
+              <div className="text-xs text-muted-foreground">
+                Available entries: {compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 5 && e.hours < 8).length}
+              </div>
+            </div>
+          </Button>
+        )}
+        
+        {/* Full Day Option - only if 8+ hours available */}
+        {compensatoryEntries.some(e => e.status === "Used" && e.hours >= 8) && (
+          <Button 
+            onClick={() => handleCompensatoryType("full")}
+            className="justify-start text-left"
+          >
+            <div>
+              <div className="font-medium">Full Day (8 hours)</div>
+              <div className="text-xs text-muted-foreground">
+                Available entries: {compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 8).length}
+              </div>
+            </div>
+          </Button>
+        )}
+        
+        {/* Show message if no valid entries */}
+        {!compensatoryEntries.some(e => e.status === "Used" && e.hours >= 5) && (
+          <div className="text-center text-sm text-muted-foreground py-4">
+            No compensatory entries with sufficient hours available
+          </div>
+        )}
+        
+        {/* Show specific guidance if only full day entries exist but user might expect half day */}
+        {compensatoryEntries.some(e => e.status === "Used" && e.hours >= 8) && 
+         !compensatoryEntries.some(e => e.status === "Used" && e.hours >= 5 && e.hours < 8) && (
+          <div className="text-center text-xs text-blue-600 bg-blue-50 p-2 rounded">
+            Note: You have {compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 8).length} full day entry. 
+            These cannot be split into half days. You must take a full day for each 8-hour entry.
+          </div>
+        )}
+        
+        {/* Show specific guidance if only half day entries exist */}
+        {compensatoryEntries.some(e => e.status === "Used" && e.hours >= 5 && e.hours < 8) && 
+         !compensatoryEntries.some(e => e.status === "Used" && e.hours >= 8) && (
+          <div className="text-center text-xs text-blue-600 bg-blue-50 p-2 rounded">
+            Note: You have {compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 5 && e.hours < 8).length} half day entries. 
+            You can only take half days for these entry.
+          </div>
+        )}
+      </div>
+    </div>
+  </DialogContent>
+</Dialog>
+
 
         <Dialog open={isEmergencyModal} onOpenChange={setIsEmergencyModal}>
           <DialogContent>
@@ -1721,39 +1927,126 @@ toast.success(successMessage, {
     </Select>
   </div>
 )}
-                          {/* Rest of the existing fields for Compensatory, RH, Medical */}
-                          {segment.leaveType === "Compensatory" && (
-                            <div className="md:col-span-2 lg:col-span-3 space-y-4">
-                              <div className="space-y-2">
-                                <Label className="text-sm font-medium">Compensatory Entry</Label>
-                                <Select
-                                  value={segment.compensatoryEntryId}
-                                  onValueChange={(value) => handleSegmentChange(index, { target: { name: "compensatoryEntryId", value } })}
-                                >
-                                  <SelectTrigger>
-                                    <SelectValue placeholder="Select compensatory entry" />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {compensatoryEntries.map((entry) => (
-                                      <SelectItem key={entry._id} value={entry._id}>
-                                        {new Date(entry.date).toLocaleDateString()} - {entry.hours} hours
-                                      </SelectItem>
-                                    ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                              <div className="space-y-2">
-                                <Label className="text-sm font-medium">Project Details</Label>
-                                <Textarea
-                                  value={segment.projectDetails}
-                                  onChange={(e) => handleSegmentChange(index, e)}
-                                  name="projectDetails"
-                                  rows={3}
-                                  placeholder="Enter project details..."
-                                />
-                              </div>
-                            </div>
-                          )}
+{segment.leaveType === "Compensatory" && (
+  <div className="md:col-span-2 lg:col-span-3 space-y-4">
+    <div className="space-y-2">
+      <Label className="text-sm font-medium">
+        Select Compensatory Entry <span className="text-destructive text-red-700">*</span>
+      </Label>
+      <Select
+        value={segment.compensatoryEntryId}
+        onValueChange={(value) => {
+          handleSegmentChange(index, { target: { name: "compensatoryEntryId", value } });
+          
+          // Auto-fill project details from the selected entry if needed
+          const selectedEntry = compensatoryEntries.find(e => e._id === value);
+          if (selectedEntry) {
+            console.log("Selected compensatory entry:", selectedEntry);
+          }
+        }}
+        required
+      >
+        <SelectTrigger>
+          <SelectValue placeholder="Select compensatory entry" />
+        </SelectTrigger>
+        <SelectContent>
+          {compensatoryEntries
+            .filter(entry => {
+              if (entry.status !== "Used") return false;
+              
+              // Filter based on duration type - strict enforcement
+              if (compensatoryDurationType === "half") {
+                // For half day, only allow entries with 5-7 hours
+                return entry.hours >= 5 && entry.hours < 8;
+              }
+              if (compensatoryDurationType === "full") {
+                // For full day, only allow entries with 8+ hours
+                return entry.hours >= 8;
+              }
+              
+              return true;
+            })
+            .map((entry) => (
+              <SelectItem key={entry._id} value={entry._id}>
+                {dayjs(entry.date).format('DD MMM YYYY')} - {entry.hours}h 
+                {entry.hours >= 8 ? " (Full Day Only)" : entry.hours >= 5 ? " (Half Day Only)" : ""}
+                <span className="text-xs text-green-600 ml-2">✓ Approved by HR</span>
+              </SelectItem>
+            ))}
+        </SelectContent>
+      </Select>
+      <p className="text-xs text-muted-foreground">
+        ℹ️ Only HR-approved compensatory entries are shown
+      </p>
+    </div>
+    
+    {/* Show selected entry details */}
+    {segment.compensatoryEntryId && (() => {
+      const selectedEntry = compensatoryEntries.find(e => e._id === segment.compensatoryEntryId);
+      return selectedEntry ? (
+        <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 text-sm">
+          <p className="font-medium text-blue-900">Selected Entry Details:</p>
+          <p className="text-blue-700">Worked on: {dayjs(selectedEntry.date).format('DD MMMM YYYY')}</p>
+          <p className="text-blue-700">Hours: {selectedEntry.hours}</p>
+          <p className="text-blue-700">Using for: {compensatoryDurationType === "full" ? "Full Day" : "Half Day"} leave</p>
+        </div>
+      ) : null;
+    })()}
+  </div>
+)}
+{segment.leaveType === "Compensatory" && 
+ segment.fullDay.fromDuration === "half" && (
+  <div className="space-y-2">
+    <Label className="text-sm font-medium">
+      From Session <span className="text-destructive text-red-700">*</span>
+    </Label>
+    <Select
+      value={segment.fullDay.fromSession}
+      onValueChange={(value) => handleSegmentChange(index, { target: { name: "fullDay.fromSession", value } })}
+      required
+    >
+      <SelectTrigger>
+        <SelectValue placeholder="Select session" />
+      </SelectTrigger>
+      <SelectContent>
+        {segment.fullDay.from && (() => {
+          // Get the effective shift for the selected date
+          const effectiveShift = getEffectiveShiftForDate(segment.fullDay.from);
+          // Get the shift configuration - default to General if not found
+          const config = shiftConfigs[effectiveShift] || shiftConfigs["General (09:00-17:30)"];
+          
+          if (config?.half) {
+            // For half day, show both forenoon and afternoon sessions with their actual time ranges
+            return (
+              <>
+                <SelectItem value="forenoon">
+                  Forenoon: {config.half.forenoon}
+                </SelectItem>
+                <SelectItem value="afternoon">
+                  Afternoon: {config.half.afternoon}
+                </SelectItem>
+              </>
+            );
+          }
+          return null;
+        })()}
+      </SelectContent>
+    </Select>
+    {segment.fullDay.from && (() => {
+      const effectiveShift = getEffectiveShiftForDate(segment.fullDay.from);
+      const config = shiftConfigs[effectiveShift] || shiftConfigs["General (09:00-17:30)"];
+      
+      return (
+        <p className="text-xs text-muted-foreground mt-1">
+          Based on your {effectiveShift} shift:
+          {config?.half && (
+            <> Forenoon: {config.half.forenoon} | Afternoon: {config.half.afternoon}</>
+          )}
+        </p>
+      );
+    })()}
+  </div>
+)}
 
                           {segment.leaveType === "Restricted Holidays" && (
                             <div className="md:col-span-2 lg:col-span-3 space-y-2">
@@ -1912,10 +2205,18 @@ toast.success(successMessage, {
                 <CardContent className="p-6">
                   <h3 className="text-lg font-semibold text-primary mb-4">Leave Balances & Shift Details</h3>
                   <div className="space-y-3 text-sm">
-                    <div className="flex justify-between">
-                      <span>Compensatory Available:</span>
-                      <span className="font-medium">{leaveBalances.compensatoryAvailable}</span>
-                    </div>
+    <div className="flex justify-between">
+  <span>Compensatory Available:</span>
+  <span className="font-medium">
+    {compensatoryEntries.filter(e => e.status === "Used").length}
+    {compensatoryEntries.filter(e => e.status === "Used").length > 0 && (
+      <span className="text-xs text-muted-foreground ml-1">
+        ({compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 5).length} half-day, 
+         {compensatoryEntries.filter(e => e.status === "Used" && e.hours >= 8).length} full-day)
+      </span>
+    )}
+  </span>
+</div>
                     <div className="flex justify-between">
                       <span>Paid Leaves:</span>
                       <span className="font-medium">{leaveBalances.paidLeaves}</span>

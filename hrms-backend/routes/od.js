@@ -8,7 +8,7 @@ import auth from '../middleware/auth.js';
 import role from '../middleware/role.js';
 import Department from '../models/Department.js';
 const router = express.Router();
-
+import { sendPushNotification } from '../utils/fcmHelper.js';
 
 // // Dedicated router function for POST / (Submit OD)
 // router.post('/', auth, async (req, res) => {
@@ -390,8 +390,24 @@ if (finalApprovalChain.length > 0) {
         message: `OD request from ${user.name} awaiting your approval (Level 1)`
       });
     }
-  }
-}
+
+  // 🔔 FCM PUSH NOTIFICATION
+        if (firstApprover.fcmToken) {
+          console.log(`📤 Sending FCM to ${firstApprover.name}: New OD Request from ${user.name}`);
+          await sendPushNotification(
+            firstApprover.fcmToken,
+            "New OD Request",
+            `From: ${user.name} | ID: ${user.employeeId}`,
+            {
+              type: "od_request_approval_pending",
+              odId: od._id.toString(),
+              employeeId: user.employeeId,
+              action: "approve"
+            }
+          );
+        }
+      }
+    }
 
     res.json(od);
   } catch (err) {
@@ -440,23 +456,32 @@ router.put('/:id/approve', auth, async (req, res) => {
     const lastLevel = levels[levels.length - 1];
     const currentIndex = levels.indexOf(level);
 
-    // Check if this is HR final acknowledgment level
-    const isHRFinalLevel = level === lastLevel && user.employeeId === '123456';
+  // In router.put('/:id/approve')
+console.log('DEBUG HR Check:', {
+  level,
+  lastLevel,
+  userEmployeeId: user.employeeId,
+  isHR: user.employeeId === '123456',
+  isFinalLevel: level === lastLevel,
+  isHRFinalLevel: level === lastLevel && user.employeeId === '123456'
+});
 
-    // Define valid requested statuses based on whether it's HR final level
-    let validRequestedStatuses;
-    if (isHRFinalLevel) {
-      validRequestedStatuses = ["acknowledge", "undo"];
-    } else {
-      validRequestedStatuses = ["approve", "reject", "undo"];
-    }
+const isHRFinalLevel = level === lastLevel && user.employeeId === '123456';
+
+// Define valid requested statuses based on whether it's HR final level
+let validRequestedStatuses;
+if (isHRFinalLevel) {
+  validRequestedStatuses = ["acknowledge", "undo"];
+} else {
+  validRequestedStatuses = ["approve", "reject", "undo"];
+}
 
     if (!validRequestedStatuses.includes(requestedStatus)) {
-      console.log('Invalid requested status:', requestedStatus, 'for level:', level);
-      return res.status(400).json({
-        message: `Invalid action for ${isHRFinalLevel ? 'HR acknowledgment' : 'level ' + level}. Must be one of ${validRequestedStatuses.join(", ")}`,
-      });
-    }
+  console.log('Invalid requested status:', requestedStatus, 'for level:', level, 'isHRFinalLevel:', isHRFinalLevel);
+  return res.status(400).json({
+    message: `Invalid action for ${isHRFinalLevel ? 'HR acknowledgment' : 'level ' + level}. Must be one of ${validRequestedStatuses.join(", ")}`,
+  });
+}
 
     // Check 30-day limit
     const thirtyDaysAgo = new Date();
@@ -538,6 +563,7 @@ router.put('/:id/approve', auth, async (req, res) => {
         if (nextInfo.status === "N/A" || nextInfo.status === "Pending") {
           nextInfo.status = "Pending";
           od.status.set(nextLevel, nextInfo);
+
           // Notify next approver
           const nextApprover = await Employee.findById(nextInfo.approverId);
           if (nextApprover) {
@@ -545,13 +571,34 @@ router.put('/:id/approve', auth, async (req, res) => {
             const isNextHRFinal = nextLevel === lastLevel && nextApprover.employeeId === '123456';
             const actionWord = isNextHRFinal ? "acknowledgment" : "approval";
             const msg = `OD request for ${od.name} has been ${status.toLowerCase()} by ${user.name} (${level.toUpperCase()}), now awaiting your ${actionWord} at ${nextLevel.toUpperCase()}.`;
+
+            //In-app
             await Notification.create({
               userId: nextApprover.employeeId,
               message: msg,
             });
+
+            //Socket-io
             if (global._io) {
               global._io.to(nextApprover.employeeId).emit("notification", { message: msg });
               console.log('Notification sent to next approver:', nextApprover.employeeId);
+            }
+
+           // 🔔 FCM PUSH
+            if (nextApprover.fcmToken) {
+              console.log(`📤 Sending FCM to Next Approver (${nextApprover.name}): OD Forwarded`);
+              await sendPushNotification(
+                nextApprover.fcmToken,
+                "OD Request Pending",
+                `From: ${od.name} | Approved by: ${user.name}`,
+                {
+                  type: "od_forwarded_for_approval",
+                  odId: od._id.toString(),
+                  currentApprover: user.name,
+                  level: nextLevel,
+                  action: "approve"
+                }
+              );
             }
           }
           console.log('Activated and notified next level:', nextLevel);
@@ -625,7 +672,37 @@ router.put('/:id/approve', auth, async (req, res) => {
         global._io.to(employee.employeeId).emit("notification", { message });
         console.log('Notification sent to employee:', employee.employeeId);
       }
+
+     // 🔔 FCM PUSH TO EMPLOYEE
+      if (employee.fcmToken) {
+        let title = "OD Status Updated";
+        let emoji = "ℹ️";
+        
+        if (status === "Approved" || status === "Allowed" || status === "Acknowledged") {
+          title = "OD Approved ✅";
+          emoji = "✅";
+        } else if (status === "Rejected" || status === "Denied") {
+          title = "OD Rejected ❌";
+          emoji = "❌";
+        }
+        
+        console.log(`📤 Sending FCM to Employee (${employee.name}): OD ${status}`);
+        await sendPushNotification(
+          employee.fcmToken,
+          title,
+          `${emoji} By: ${user.name} | Level: ${level.toUpperCase()}`,
+          {
+            type: `od_${status.toLowerCase()}`,
+            odId: od._id.toString(),
+            approverName: user.name,
+            level: level,
+            status: status,
+            reason: reason || "No reason provided"
+          }
+        );
+      }
     }
+
 
     // Notify admin of status change (except for Admin's own actions)
     const admin = await Employee.findOne({ loginType: "Admin" });
@@ -650,6 +727,23 @@ router.put('/:id/approve', auth, async (req, res) => {
         global._io.to(admin.employeeId).emit("notification", { message });
         console.log('Notification sent to admin:', admin.employeeId);
       }
+    // 🔔 FCM PUSH TO ADMIN
+      if (admin.fcmToken) {
+        console.log(`📤 Sending FCM to Admin: OD ${status} by ${user.name}`);
+        await sendPushNotification(
+          admin.fcmToken,
+          `OD ${status}`,
+          `Employee: ${od.name} | By: ${user.name}`,
+          {
+            type: "od_status_update_admin",
+            odId: od._id.toString(),
+            employeeName: od.name,
+            approverName: user.name,
+            status: status,
+            level: level
+          }
+        );
+      }
     }
 
     console.log('PUT /approve completed successfully');
@@ -659,6 +753,7 @@ router.put('/:id/approve', auth, async (req, res) => {
     res.status(500).json({ message: "Server error", error: err.message });
   }
 });
+
 
 
 // Cancel OD request - Change to PUT for status update
@@ -714,6 +809,20 @@ router.put('/:id/cancel', auth, async (req, res) => {
         if (global._io) {
           global._io.to(approver.employeeId).emit('notification', { message: msg });
         }
+// 🔔 FCM PUSH
+        if (approver.fcmToken) {
+          console.log(`📤 Sending FCM to Approver (${approver.name}): OD Cancelled`);
+          await sendPushNotification(
+            approver.fcmToken,
+            "OD Request Cancelled",
+            `${od.name} cancelled their OD request`,
+            {
+              type: "od_cancelled",
+              odId: od._id.toString(),
+              employeeName: od.name
+            }
+          );
+        }
       }
     }
 
@@ -728,6 +837,20 @@ router.put('/:id/cancel', auth, async (req, res) => {
         global._io.to(admin.employeeId).emit('notification', {
           message: `OD request for ${od.name} has been cancelled by the employee.`
         });
+      }
+      // 🔔 FCM PUSH
+      if (admin.fcmToken) {
+        console.log(`📤 Sending FCM to Admin: OD Cancelled`);
+        await sendPushNotification(
+          admin.fcmToken,
+          "OD Cancelled",
+          `${od.name} cancelled their OD request`,
+          {
+            type: "od_cancelled_admin",
+            odId: od._id.toString(),
+            employeeName: od.name
+          }
+        );
       }
     }
 

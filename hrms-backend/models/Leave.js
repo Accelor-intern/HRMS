@@ -8,7 +8,7 @@ const leaveSchema = new mongoose.Schema({
   department: { type: mongoose.Schema.Types.ObjectId, ref: 'Department', required: true },
   genre: { 
     type: String, 
-    enum: ['short', 'half', 'single', 'multiple', 'full','emergency'], 
+    enum: ['short', 'half', 'single', 'multiple', 'full','emergency','compensatory'], 
     required: true 
   },
   leaveType: {
@@ -34,9 +34,21 @@ const leaveSchema = new mongoose.Schema({
     toSession: { type: String, enum: ['forenoon', 'afternoon', 'morning', 'midday', 'evening', ''] }
   },
   reason: { type: String, required: true },
-  chargeGivenTo: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: true },
-  emergencyContact: { type: String, required: true },
-  compensatoryEntryId: { type: mongoose.Schema.Types.ObjectId, default: null },
+  hrEntry: { 
+    type: Boolean, 
+    default: false 
+  }, 
+  chargeGivenTo: { type: mongoose.Schema.Types.ObjectId, ref: 'Employee', required: false },
+  emergencyContact: { type: String, required: false },
+ compensatoryEntryId: { 
+    type: mongoose.Schema.Types.ObjectId, 
+    default: null 
+  },
+  compensatoryUsed: { // NEW FIELD
+    hours: { type: Number },
+    originalDate: { type: Date },
+    usedForLeaveDate: { type: Date }
+  },
   projectDetails: { type: String },
   restrictedHoliday: { type: String },
   medicalCertificate: { type: mongoose.Schema.Types.ObjectId, ref: 'Uploads.files', default: null },

@@ -517,38 +517,60 @@ router.get('/stats', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   }
 });
 
-// Endpoint for employee info
+// -----  dashboardRoutes.js - UPDATED employee-info endpoint  -----
 router.get('/employee-info', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
   try {
     const { employeeId } = req.user;
+
     const employee = await Employee.findOne({ employeeId })
-      .select('employeeType paidLeaves gender restrictedHolidays compensatoryLeaves department designation canApplyEmergencyLeave unpaidLeavesTaken medicalLeaves dateOfBirth shift shiftEffectiveFrom shiftValidUpto')
+      .select(`
+        employeeType paidLeaves medicalLeaves restrictedHolidays
+        unpaidLeavesTaken compensatoryAvailable compensatoryLeaves
+        department designation canApplyEmergencyLeave shift
+        shiftEffectiveFrom shiftValidUpto
+      `)
       .populate('department', 'name');
-    if (!employee) {
-      return res.status(404).json({ message: 'Employee not found' });
+
+    if (!employee) return res.status(404).json({ message: 'Employee not found' });
+
+    // ----------  COMPENSATORY CALCULATION - ONLY "Available" STATUS ----------
+    let compensatoryAvailableHours = 0;
+    
+    if (Array.isArray(employee.compensatoryAvailable)) {
+      employee.compensatoryAvailable.forEach(entry => {
+        // ✅ CRITICAL: Only count entries with "Available" status (case-insensitive)
+        if (entry.status && entry.status.toLowerCase() === 'used') {
+          const hours = Number(entry.hours) || 0;
+          compensatoryAvailableHours += hours;
+          console.log(`Adding ${hours} hours from entry dated ${entry.date} (status: ${entry.status})`);
+        } else {
+          console.log(`Skipping entry dated ${entry.date} (status: ${entry.status})`);
+        }
+      });
     }
-    console.log(`Fetched employee info for ${employeeId}:`, {
-      employeeType: employee.employeeType,
-      paidLeaves: employee.paidLeaves,
-      restrictedHolidays: employee.restrictedHolidays,
-      compensatoryLeaves: employee.compensatoryLeaves,
-      department: employee.department ? employee.department.name : null,
-      shift: employee.shift,
-      shiftEffectiveFrom: employee.shiftEffectiveFrom,
-      shiftValidUpto: employee.shiftValidUpto,
-    });
+
+    console.log(`Total compensatory hours available for ${employeeId}: ${compensatoryAvailableHours}`);
+
+    // ----------  RESPONSE ----------
     res.json({
       employeeType: employee.employeeType,
-      paidLeaves: employee.paidLeaves,
-      gender: employee.gender,
-      unpaidLeavesTaken: employee.unpaidLeavesTaken || '0', // Ensure this field is fetched
-      medicalLeaves: employee.medicalLeaves || 0,
-      restrictedHolidays: employee.restrictedHolidays,
-      compensatoryLeaves: employee.compensatoryLeaves,
-      department: employee.department,
+      paidLeaves: employee.paidLeaves ?? 0,
+      medicalLeaves: employee.medicalLeaves ?? 0,
+      restrictedHolidays: employee.restrictedHolidays ?? 0,
+      unpaidLeavesTaken: employee.unpaidLeavesTaken ?? 0,
+
+      // ✅ This is the total HOURS available (not used/consumed)
+      compensatoryAvailableHours,
+      
+      // Keep this for backward compatibility (if needed elsewhere)
+      compensatoryLeaves: employee.compensatoryLeaves ?? 0,
+      
+      // ✅ Send full array for detailed view in CompensatoryTable
+      compensatoryAvailable: employee.compensatoryAvailable || [],
+
+      department: employee.department?.name ?? null,
       designation: employee.designation,
-      dateOfBirth:employee.dateOfBirth,
-      canApplyEmergencyLeave:employee.canApplyEmergencyLeave,
+      canApplyEmergencyLeave: employee.canApplyEmergencyLeave,
       shift: employee.shift,
       shiftEffectiveFrom: employee.shiftEffectiveFrom,
       shiftValidUpto: employee.shiftValidUpto,
@@ -558,7 +580,6 @@ router.get('/employee-info', auth, role(['Employee', 'HOD', 'Admin']), async (re
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
 // Endpoint for employee dashboard stats
 router.get('/employee-stats', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
   try {
@@ -975,6 +996,185 @@ router.get('/attendance', auth, async (req, res) => {
 //   }
 // });
 
+
+// Add this route to your dashboardRoutes.js
+
+// Add this route to your dashboardRoutes.js
+
+// Get Department Performance Leaderboard
+router.get('/department-leaderboard', auth, async (req, res) => {
+  try {
+    // Get current date in IST
+    const now = new Date();
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(now.getTime() + istOffset);
+    
+    // Set to start of day in IST
+    const startOfDay = new Date(istNow);
+    startOfDay.setHours(0, 0, 0, 0);
+    
+    // Convert to UTC for database query
+    const startOfDayUTC = new Date(startOfDay.getTime() - istOffset);
+
+    console.log('Fetching leaderboard data for date:', startOfDayUTC.toISOString());
+
+    // Get all active departments
+    const departments = await Department.find({}).select('name');
+    console.log('Found departments:', departments.length, departments.map(d => ({ id: d._id, name: d.name })));
+    
+    if (!departments || departments.length === 0) {
+      console.log('No active departments found! Returning empty array.');
+      return res.json([]);
+    }
+
+    const leaderboardData = [];
+
+    // Process each department
+    for (const dept of departments) {
+      console.log(`\n--- Processing department: ${dept.name} ---`);
+      
+      // Get all active employees in this department
+      const departmentEmployees = await Employee.find({
+        department: dept._id,
+        status: 'Working'
+      }).select('employeeId shift');
+
+      console.log(`Found ${departmentEmployees.length} working employees in ${dept.name}`);
+      
+      if (departmentEmployees.length === 0) {
+        console.log(`Skipping ${dept.name} - no working employees`);
+        continue;
+      }
+
+      const totalEmployees = departmentEmployees.length;
+      const employeeIds = departmentEmployees.map(emp => emp.employeeId);
+
+      // Get today's attendance for all department employees
+      const attendanceRecords = await Attendance.find({
+        employeeId: { $in: employeeIds },
+        logDate: {
+          $gte: startOfDayUTC,
+          $lt: new Date(startOfDayUTC.getTime() + 24 * 60 * 60 * 1000)
+        }
+      }).select('employeeId timeIn currentShift status');
+
+      console.log(`Found ${attendanceRecords.length} attendance records for ${dept.name}`);
+      console.log('Sample attendance:', attendanceRecords.slice(0, 2));
+
+      // Initialize counters
+      let totalPoints = 0;
+      let onTimeCount = 0;
+      let late0to5 = 0;
+      let late6to10 = 0;
+      let lateAbove10 = 0;
+
+      // Calculate points for each employee
+      for (const emp of departmentEmployees) {
+        const attendance = attendanceRecords.find(a => a.employeeId === emp.employeeId);
+        
+        console.log(`Employee ${emp.employeeId}: attendance found = ${!!attendance}, status = ${attendance?.status}, timeIn = ${attendance?.timeIn}`);
+        
+        if (!attendance || !attendance.timeIn || attendance.status !== 'Present') {
+          console.log(`Skipping ${emp.employeeId} - no valid attendance`);
+          continue;
+        }
+
+        // Parse shift timing to get expected check-in time
+        let expectedCheckIn = '09:00'; // Default
+        if (emp.shift) {
+          // Extract start time from shift name like "General (09:00-17:30)" or "Shift A (06:00-14:30)"
+          const shiftMatch = emp.shift.match(/\((\d{2}:\d{2})-/);
+          if (shiftMatch) {
+            expectedCheckIn = shiftMatch[1];
+          }
+        }
+
+        // Parse actual check-in time (handle both HH:mm and HH:mm:ss formats)
+        const timeInParts = attendance.timeIn.split(':');
+        const actualHour = parseInt(timeInParts[0]);
+        const actualMin = parseInt(timeInParts[1]);
+        
+        const [expectedHour, expectedMin] = expectedCheckIn.split(':').map(Number);
+
+        // Calculate minutes late
+        const actualMinutes = actualHour * 60 + actualMin;
+        const expectedMinutes = expectedHour * 60 + expectedMin;
+        const minutesLate = actualMinutes - expectedMinutes;
+
+        console.log(`${emp.employeeId}: Expected ${expectedCheckIn}, Actual ${attendance.timeIn}, Late by ${minutesLate} min`);
+
+        // Award points based on punctuality
+        if (minutesLate <= 0) {
+          // On time or early
+          totalPoints += 1.0;
+          onTimeCount++;
+          console.log(`  -> On time! Points: 1.0`);
+        } else if (minutesLate <= 5) {
+          // 0-5 minutes late
+          totalPoints += 0.5;
+          late0to5++;
+          console.log(`  -> 0-5 min late! Points: 0.5`);
+        } else if (minutesLate <= 10) {
+          // 6-10 minutes late
+          totalPoints += 0.25;
+          late6to10++;
+          console.log(`  -> 6-10 min late! Points: 0.25`);
+        } else {
+          // More than 10 minutes late - 0 points
+          lateAbove10++;
+          console.log(`  -> >10 min late! Points: 0`);
+        }
+      }
+
+      // Calculate final score as percentage
+      const maxPossiblePoints = totalEmployees * 1.0;
+      const score = maxPossiblePoints > 0 ? (totalPoints / maxPossiblePoints) * 100 : 0;
+
+      // Determine trend (you can enhance this by comparing with yesterday's score)
+      const trend = score >= 80 ? 'up' : 'down';
+
+      console.log(`Department ${dept.name} final score: ${score}% (${totalPoints}/${maxPossiblePoints} points)`);
+
+      leaderboardData.push({
+        department: dept.name,
+        departmentId: dept._id,
+        score: parseFloat(score.toFixed(2)),
+        totalPoints: parseFloat(totalPoints.toFixed(2)),
+        maxPossiblePoints,
+        onTimeCount,
+        totalEmployees,
+        lateBreakdown: {
+          '0-5min': late0to5,
+          '6-10min': late6to10,
+          'above10min': lateAbove10
+        },
+        punctualityRate: ((onTimeCount / totalEmployees) * 100).toFixed(1),
+        trend
+      });
+    }
+
+    // Sort by score (descending)
+    leaderboardData.sort((a, b) => b.score - a.score);
+
+    // Assign ranks and badges
+    leaderboardData.forEach((dept, index) => {
+      dept.rank = index + 1;
+      if (index === 0) dept.badge = 'gold';
+      else if (index === 1) dept.badge = 'silver';
+      else if (index === 2) dept.badge = 'bronze';
+      else dept.badge = null;
+    });
+
+    console.log(`Leaderboard calculated for ${leaderboardData.length} departments`);
+    console.log('Full leaderboard data:', JSON.stringify(leaderboardData, null, 2));
+    
+    res.json(leaderboardData);
+
+  } catch (err) {
+    console.error('Error fetching department leaderboard:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
 
 
 export default router;

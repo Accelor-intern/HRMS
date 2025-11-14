@@ -164,8 +164,11 @@ function ODList() {
     return time >= 9 && time <= 17.5;
   };
 
-  const getGatepassStatus = (od, currentStatus) => {
+const getGatepassStatus = (od, currentStatus) => {
     if (!isGatepassApplicable(od)) return "N/A";
+
+    // If OD is cancelled, gatepass should also be N/A
+    if (od.initialStatus === "Cancelled") return "N/A";
 
     const levels = Object.keys(currentStatus).sort(
       (a, b) => parseInt(a.replace("level", "")) - parseInt(b.replace("level", ""))
@@ -176,6 +179,9 @@ function ODList() {
     if (gatepassLevels.length === 0) return "Pending";
 
     const statuses = gatepassLevels.map(l => currentStatus[l]?.status || "Pending");
+
+    // If all gatepass levels are N/A, return N/A
+    if (statuses.every(s => s === "N/A")) return "N/A";
 
     if (statuses.length === 2 && statuses.every(s => s === "Allowed")) {
       return "Allowed";
@@ -210,14 +216,88 @@ function ODList() {
     return "Pending";
   };
 
-  const canCancelOD = (od) => {
-    if (user?.loginType !== "Employee") return false;
-    if (!od?.employeeId || od.employeeId !== user?.employeeId) return false;
+// ENHANCED canCancelOD with date and rejection checks
+const canCancelOD = (od) => {
+  // Rule 1: Only employees can cancel their own ODs
+  if (user?.loginType !== "Employee") return false;
+  if (!od?.employeeId || od.employeeId !== user?.employeeId) return false;
+  
+  // Rule 2: Cannot cancel if already in terminal states
+  if (['Cancelled', 'Rejected', 'Denied'].includes(od.initialStatus)) return false;
+  
+  // Rule 3: Cannot cancel if ANY level has rejected/denied
+  const currentStatus = getCurrentStatus(od);
+  const hasAnyRejection = Object.values(currentStatus).some(
+    statusObj => statusObj?.status === 'Rejected' || statusObj?.status === 'Denied'
+  );
+  if (hasAnyRejection) return false;
+  
+  // Rule 4: Cannot cancel if OD end date has passed
+  let endDate = null;
+  
+  // Get the end date based on OD type
+  if (od.dateIn) {
+    endDate = new Date(od.dateIn);
+  } else if (od.dateOut) {
+    // If no dateIn, use dateOut as fallback
+    endDate = new Date(od.dateOut);
+  }
+  
+  if (endDate && !isNaN(endDate.getTime())) {
+    // Set to end of day for fair comparison
+    endDate.setHours(23, 59, 59, 999);
+    const currentDate = new Date();
     
-    if (['Cancelled', 'Rejected', 'Denied'].includes(od.initialStatus)) return false;
+    // Cannot cancel if OD has already ended
+    if (currentDate > endDate) {
+      return false;
+    }
+  }
+  
+  // All checks passed - can cancel
+  return ['Pending', 'Allowed', 'Approved', 'Acknowledged'].includes(od.initialStatus);
+};
+
+// Helper function to get cancel button text and state
+const getCancelButtonInfo = (od) => {
+  // Check terminal states first
+  if (od.initialStatus === 'Cancelled') {
+    return { text: 'Already Cancelled', disabled: true, variant: 'outline' };
+  }
+  
+  if (['Rejected', 'Denied'].includes(od.initialStatus)) {
+    return { text: 'Cannot Cancel (Rejected)', disabled: true, variant: 'outline' };
+  }
+  
+  // Check for any rejection at any level
+  const currentStatus = getCurrentStatus(od);
+  const hasAnyRejection = Object.values(currentStatus).some(
+    statusObj => statusObj?.status === 'Rejected' || statusObj?.status === 'Denied'
+  );
+  if (hasAnyRejection) {
+    return { text: 'Cannot Cancel (Rejected)', disabled: true, variant: 'outline' };
+  }
+  
+  // Check if OD end date has passed
+  let endDate = null;
+  if (od.dateIn) {
+    endDate = new Date(od.dateIn);
+  } else if (od.dateOut) {
+    endDate = new Date(od.dateOut);
+  }
+  
+  if (endDate && !isNaN(endDate.getTime())) {
+    endDate.setHours(23, 59, 59, 999);
+    const currentDate = new Date();
     
-    return ['Pending', 'Allowed', 'Approved', 'Acknowledged'].includes(od.initialStatus);
-  };
+    if (currentDate > endDate) {
+      return { text: 'Cannot Cancel (Completed)', disabled: true, variant: 'outline' };
+    }
+  }
+  
+  // Can cancel
+  return { text: 'Cancel', disabled: false, variant: 'outline' };
+};
 
   const fetchODs = useCallback(
     async (filterParams) => {
@@ -501,20 +581,35 @@ function ODList() {
                             <History className="w-4 h-4 mr-1.5" />
                             History
                           </Button>
-                          {canCancelOD(od) && (
-                            <Button 
-                              variant="outline" 
-                              size="sm"
-                              className="text-red-600 hover:bg-red-50 border-red-200"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShowCancelDialog(od);
-                              }}
-                            >
-                              <XCircle className="w-4 h-4 mr-1.5" />
-                              Cancel
-                            </Button>
-                          )}
+                        {(() => {
+  const buttonInfo = getCancelButtonInfo(od);
+  const canCancel = canCancelOD(od);
+  
+  // Show button with appropriate state
+  if (canCancel || buttonInfo.disabled) {
+    return (
+      <Button 
+        variant={buttonInfo.variant}
+        size="sm"
+        className={buttonInfo.disabled 
+          ? "text-gray-500 hover:bg-gray-50 border-gray-300 cursor-not-allowed opacity-60" 
+          : "text-red-600 hover:bg-red-50 border-red-200"
+        }
+        disabled={buttonInfo.disabled}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (!buttonInfo.disabled) {
+            setShowCancelDialog(od);
+          }
+        }}
+      >
+        <XCircle className="w-4 h-4 mr-1.5" />
+        {buttonInfo.text}
+      </Button>
+    );
+  }
+  return null;
+})()}
                         </div>
                       </div>
 
@@ -867,20 +962,34 @@ function ODList() {
                         </div>
                       </div>
 
-                      {/* Cancel Button if eligible */}
-                      {canCancelOD(selectedOD) && (
-                        <Button 
-                          variant="destructive" 
-                          className="w-full py-6 text-base"
-                          onClick={() => {
-                            setShowCancelDialog(selectedOD);
-                            setSelectedOD(null);
-                          }}
-                        >
-                          <XCircle className="w-5 h-5 mr-2" />
-                          Cancel This Request
-                        </Button>
-                      )}
+                {(() => {
+  const buttonInfo = getCancelButtonInfo(selectedOD);
+  const canCancel = canCancelOD(selectedOD);
+  
+  if (canCancel || buttonInfo.disabled) {
+    return (
+      <Button 
+        variant={buttonInfo.disabled ? "outline" : "destructive"}
+        className={`w-full py-6 text-base ${
+          buttonInfo.disabled 
+            ? "cursor-not-allowed opacity-60 bg-gray-100 text-gray-500" 
+            : ""
+        }`}
+        disabled={buttonInfo.disabled}
+        onClick={() => {
+          if (!buttonInfo.disabled) {
+            setShowCancelDialog(selectedOD);
+            setSelectedOD(null);
+          }
+        }}
+      >
+        <XCircle className="w-5 h-5 mr-2" />
+        {buttonInfo.text === 'Cancel' ? 'Cancel This Request' : buttonInfo.text}
+      </Button>
+    );
+  }
+  return null;
+})()}
                     </div>
                   );
                 })()}

@@ -9,6 +9,8 @@ import role from '../middleware/role.js';
 import Department from '../models/Department.js';
 import { isHoliday } from '../utils/holidays.js';
 const router = express.Router();
+import { sendPushNotification } from '../utils/fcmHelper.js';
+
 
 // GET /ot/unclaimed - Fetch unclaimed OT records for logged-in employee
 router.get('/unclaimed', auth, async (req, res) => {
@@ -292,8 +294,35 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
     if (req.user.role === 'HOD' || req.user.role === 'Admin') {
       const ceo = await Employee.findOne({ loginType: 'CEO' });
       if (ceo) {
-        await Notification.create({ userId: ceo.employeeId, message: `New OT claim from ${user.name}` });
-        if (global._io) global._io.to(ceo.employeeId).emit('notification', { message: `New OT claim from ${user.name}` });
+        // In-app
+        await Notification.create({ 
+          userId: ceo.employeeId, 
+          message: `New OT claim from ${user.name}` 
+        });
+        
+        // Socket.io
+        if (global._io) {
+          global._io.to(ceo.employeeId).emit('notification', { 
+            message: `New OT claim from ${user.name}` 
+          });
+        }
+        
+        // 🔔 FCM PUSH
+        if (ceo.fcmToken) {
+          console.log(`📤 Sending FCM to CEO: New OT Claim from ${user.name}`);
+          await sendPushNotification(
+            ceo.fcmToken,
+            "New OT Claim",
+            `From: ${user.name} | Hours: ${hours}`,
+            {
+              type: "ot_claim_submitted",
+              otClaimId: otClaim._id.toString(),
+              employeeId: user.employeeId,
+              hours: hours,
+              action: "review"
+            }
+          );
+        }
       }
     } else {
       // Find HOD by department ID
@@ -301,11 +330,39 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
         department: departmentId, 
         loginType: 'HOD' 
       });
-      if (hod) {
-        await Notification.create({ userId: hod.employeeId, message: `New OT claim from ${user.name}` });
-        if (global._io) global._io.to(hod.employeeId).emit('notification', { message: `New OT claim from ${user.name}` });
+     if (hod) {
+        // In-app
+        await Notification.create({ 
+          userId: hod.employeeId, 
+          message: `New OT claim from ${user.name}` 
+        });
+        
+        // Socket.io
+        if (global._io) {
+          global._io.to(hod.employeeId).emit('notification', { 
+            message: `New OT claim from ${user.name}` 
+          });
+        }
+        
+        // 🔔 FCM PUSH
+        if (hod.fcmToken) {
+          console.log(`📤 Sending FCM to HOD (${hod.name}): New OT Claim from ${user.name}`);
+          await sendPushNotification(
+            hod.fcmToken,
+            "New OT Claim",
+            `From: ${user.name} | Hours: ${hours}`,
+            {
+              type: "ot_claim_submitted",
+              otClaimId: otClaim._id.toString(),
+              employeeId: user.employeeId,
+              hours: hours,
+              action: "approve"
+            }
+          );
+        }
       }
     }
+
 
     await Audit.create({ 
       user: user.employeeId, 
@@ -320,7 +377,7 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
   }
 });
 
-// Replace the GET '/' route in your ot.js file with this updated version:
+// In your ot.js router file, update the GET '/' route:
 
 router.get('/', auth, async (req, res) => {
   try {
@@ -382,10 +439,9 @@ router.get('/', auth, async (req, res) => {
       }
     } else if (req.user.role === 'CEO') {
       // CEO only sees claims that are NOT rejected by HOD
-      // CEO sees claims where HOD status is 'Approved' or 'Submitted'
       query['status.hod'] = { $in: ['Approved', 'Submitted'] };
     } else if (req.user.role === 'Admin') {
-      // Admin only sees claims approved by CEO (not rejected by HOD or CEO)
+      // Admin only sees claims approved by CEO
       query['status.hod'] = { $in: ['Approved', 'Submitted'] };
       query['status.ceo'] = 'Approved';
     }
@@ -393,13 +449,10 @@ router.get('/', auth, async (req, res) => {
     // Additional status filter from frontend
     if (status && status !== 'all') {
       if (req.user.role === 'CEO') {
-        // CEO filtering on their own status
         query['status.ceo'] = status;
       } else if (req.user.role === 'Admin') {
-        // Admin filtering on their own status
         query['status.admin'] = status;
       } else {
-        // General status filter (for HOD or others)
         query.$or = [
           { 'status.hod': status },
           { 'status.ceo': status },
@@ -424,11 +477,19 @@ router.get('/', auth, async (req, res) => {
     const total = await OTClaim.countDocuments(query);
     const otClaims = await OTClaim.find(query)
       .populate('department', 'name')
+      .populate('employee', 'name employeeId')
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
-      .limit(parseInt(limit));
+      .limit(parseInt(limit))
+      .lean();
 
-    res.json({ otClaims, total });
+    // Transform to ensure department name is always accessible
+    const transformedClaims = otClaims.map(claim => ({
+      ...claim,
+      departmentName: claim.department?.name || 'Unknown'
+    }));
+
+    res.json({ otClaims: transformedClaims, total });
   } catch (err) {
     console.error('Fetch OTs error:', err.stack);
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -506,15 +567,70 @@ if (!hodDeptIds.includes(otClaim.department._id.toString())) {
       otClaim.status.ceo = 'Pending';
       const ceo = await Employee.findOne({ loginType: 'CEO' });
       if (ceo) {
-        await Notification.create({ userId: ceo.employeeId, message: `OT claim from ${otClaim.name} awaiting CEO approval` });
-        if (global._io) global._io.to(ceo.employeeId).emit('notification', { message: `OT claim from ${otClaim.name} awaiting CEO approval` });
+        const msg = `OT claim from ${otClaim.name} awaiting CEO approval`;
+        
+        // In-app
+        await Notification.create({ 
+          userId: ceo.employeeId, 
+          message: msg 
+        });
+        
+        // Socket.io
+        if (global._io) {
+          global._io.to(ceo.employeeId).emit('notification', { message: msg });
+        }
+        
+        // 🔔 FCM PUSH
+        if (ceo.fcmToken) {
+          console.log(`📤 Sending FCM to CEO: OT Forwarded from HOD`);
+          await sendPushNotification(
+            ceo.fcmToken,
+            "OT Claim - CEO Approval Required",
+            `From: ${otClaim.name} | Approved by HOD`,
+            {
+              type: "ot_forwarded_to_ceo",
+              otClaimId: otClaim._id.toString(),
+              employeeName: otClaim.name,
+              hours: otClaim.hours,
+              action: "approve"
+            }
+          );
+        }
       }
     } else if (status === 'Approved' && currentStage === 'ceo') {
       otClaim.status.admin = 'Pending';
       const admin = await Employee.findOne({ loginType: 'Admin' });
-      if (admin) {
-        await Notification.create({ userId: admin.employeeId, message: `OT claim from ${otClaim.name} awaiting Admin acknowledgment` });
-        if (global._io) global._io.to(admin.employeeId).emit('notification', { message: `OT claim from ${otClaim.name} awaiting Admin acknowledgment` });
+     if (admin) {
+        const msg = `OT claim from ${otClaim.name} awaiting Admin acknowledgment`;
+        
+        // In-app
+        await Notification.create({ 
+          userId: admin.employeeId, 
+          message: msg 
+        });
+        
+        // Socket.io
+        if (global._io) {
+          global._io.to(admin.employeeId).emit('notification', { message: msg });
+        }
+        
+        // 🔔 FCM PUSH
+        if (admin.fcmToken) {
+          console.log(`📤 Sending FCM to Admin: OT Forwarded from CEO`);
+          await sendPushNotification(
+            admin.fcmToken,
+            "OT Claim - Admin Acknowledgment",
+            `From: ${otClaim.name} | Approved by CEO`,
+            {
+              type: "ot_forwarded_to_admin",
+              otClaimId: otClaim._id.toString(),
+              employeeName: otClaim.name,
+              hours: otClaim.hours,
+              paymentAmount: otClaim.paymentAmount,
+              action: "acknowledge"
+            }
+          );
+        }
       }
     } else if (status === 'Acknowledged' && currentStage === 'admin') {
       const employee = await Employee.findById(otClaim.employee);
@@ -533,8 +649,48 @@ if (!hodDeptIds.includes(otClaim.department._id.toString())) {
 
     const employee = await Employee.findById(otClaim.employee);
     if (employee) {
-      await Notification.create({ userId: employee.employeeId, message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()} with remarks: ${remarks || 'N/A'}` });
-      if (global._io) global._io.to(employee.employeeId).emit('notification', { message: `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()} with remarks: ${remarks || 'N/A'}` });
+      const msg = `Your OT claim has been ${status.toLowerCase()} by ${currentStage.toUpperCase()}${remarks ? ` with remarks: ${remarks}` : ''}`;
+      
+      // In-app
+      await Notification.create({ 
+        userId: employee.employeeId, 
+        message: msg 
+      });
+      
+      // Socket.io
+      if (global._io) {
+        global._io.to(employee.employeeId).emit('notification', { message: msg });
+      }
+      
+      // 🔔 FCM PUSH TO EMPLOYEE
+      if (employee.fcmToken) {
+        let title = "OT Claim Status Update";
+        let emoji = "ℹ️";
+        
+        if (status === "Approved" || status === "Acknowledged") {
+          title = "OT Claim Approved ✅";
+          emoji = "✅";
+        } else if (status === "Rejected") {
+          title = "OT Claim Rejected ❌";
+          emoji = "❌";
+        }
+        
+        console.log(`📤 Sending FCM to Employee (${employee.name}): OT ${status}`);
+        await sendPushNotification(
+          employee.fcmToken,
+          title,
+          `${emoji} ${status} by ${currentStage.toUpperCase()}${remarks ? ` - ${remarks}` : ''}`,
+          {
+            type: `ot_${status.toLowerCase()}`,
+            otClaimId: otClaim._id.toString(),
+            approverStage: currentStage,
+            status: status,
+            hours: otClaim.hours,
+            paymentAmount: otClaim.paymentAmount,
+            remarks: remarks || "No remarks"
+          }
+        );
+      }
     }
 
     res.json(otClaim);

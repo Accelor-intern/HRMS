@@ -212,55 +212,89 @@ function ODApprovals() {
     return null;
   };
 
+// Check if current user is HR at final level
+const isHRFinalLevel = (od) => {
+  if (!od || !user) return false;
+  const stage = getUserStage(od);
+  if (!stage) return false;
+  
+  const levels = Object.keys(od.status).filter(k => k.startsWith('level')).sort((a, b) => 
+    parseInt(a.replace('level', '')) - parseInt(b.replace('level', ''))
+  );
+  const lastLevel = levels[levels.length - 1];
+  
+  // Only return true if user is actually HR (employeeId '123456')
+  return stage === lastLevel && user.employeeId === '123456';
+};
+
   const isWithin30Days = (dateOut) => {
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
     return new Date(dateOut) >= thirtyDaysAgo;
   };
 
-  const handleAction = async (id, action) => {
-    console.log("handleAction triggered with id:", id, "action:", action);
-    const od = odRecords.find((record) => record._id === id);
-    if (!od) {
-      console.log("OD not found in records:", id);
-      toast.error("OD record not found.");
-      return;
-    }
-    const stage = getUserStage(od);
-    if (!stage) {
-      console.log("No valid stage for user:", user?.id);
-      toast.error("You are not authorized to act on this OD.");
-      return;
-    }
+const handleAction = async (id, action) => {
+  console.log("handleAction triggered with id:", id, "action:", action);
+  const od = odRecords.find((record) => record._id === id);
+  if (!od) {
+    console.log("OD not found in records:", id);
+    toast.error("OD record not found.");
+    return;
+  }
+  const stage = getUserStage(od);
+  if (!stage) {
+    console.log("No valid stage for user:", user?.id);
+    toast.error("You are not authorized to act on this OD.");
+    return;
+  }
 
-    const isRejectAction = action === "reject" ||
-      (action === "undo" && ["Allowed", "Approved"].includes(od.status[stage]?.status));
+  const isHRFinal = isHRFinalLevel(od);
+  
+  // Map frontend actions to backend actions based on user level
+  let requestedStatus = action;
+  
+  // Only map to 'acknowledge' if user is truly HR final level
+  if (action === 'approve' && isHRFinal) {
+    requestedStatus = 'acknowledge';
+  } else if (action === 'reject' && isHRFinal) {
+    toast.error("HR can only acknowledge or undo at final level.");
+    return;
+  }
 
-    if (isRejectAction && !actionReason.trim()) {
-      console.log("Reject action requires reason, none provided");
-      toast.error("Reason is required for rejection.");
-      return;
-    }
+  // For non-HR final level, ensure we're not sending 'acknowledge'
+  if (requestedStatus === 'acknowledge' && !isHRFinal) {
+    console.log("Non-HR user trying to acknowledge, changing to approve");
+    requestedStatus = 'approve';
+  }
 
-    const endpoint = `/od/${id}/approve`;
+  const isRejectAction = requestedStatus === "reject" ||
+    (requestedStatus === "undo" && ["Allowed", "Approved", "Acknowledged"].includes(od.status[stage]?.status));
 
-    try {
-      console.log("Sending PUT request to:", endpoint, "with data:", { requestedStatus: action, reason: actionReason || undefined, level: stage });
-      const response = await api.put(endpoint, {
-        requestedStatus: action,
-        reason: actionReason || undefined,
-        level: stage,
-      });
-      console.log("API response received:", response.data);
-      toast.success(`OD ${action === "undo" ? "reverted" : action + "d"} successfully.`);
-      setShowActionModal(null);
-      setActionReason("");
-      await fetchODApprovals();
-    } catch (err) {
-      console.error("API error details:", err.response || err);
-      toast.error(err.response?.data?.message || "Failed to update OD status.");
-    }
-  };
+  if (isRejectAction && !actionReason.trim()) {
+    console.log("Reject action requires reason, none provided");
+    toast.error("Reason is required for rejection.");
+    return;
+  }
+
+  const endpoint = `/od/${id}/approve`;
+
+  try {
+    console.log("Sending PUT request to:", endpoint, "with data:", { requestedStatus, reason: actionReason || undefined, level: stage });
+    const response = await api.put(endpoint, {
+      requestedStatus,
+      reason: actionReason || undefined,
+      level: stage,
+    });
+    console.log("API response received:", response.data);
+    toast.success(`OD ${requestedStatus === "undo" ? "reverted" : requestedStatus === "acknowledge" ? "acknowledged" : requestedStatus + "d"} successfully.`);
+    setShowActionModal(null);
+    setActionReason("");
+    await fetchODApprovals();
+  } catch (err) {
+    console.error("API error details:", err.response || err);
+    toast.error(err.response?.data?.message || "Failed to update OD status.");
+  }
+};
 
   const handleUndo = async (id) => {
     console.log("handleUndo triggered with id:", id);
@@ -393,24 +427,36 @@ function ODApprovals() {
                                     >
                                       Details
                                     </Button>
-                                    {currentStatus === "Pending" && (
-                                      <>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
-                                          className="mr-2 bg-green-600 text-white"
-                                        >
-                                          {isGatepass ? "Allow" : "Approve"}
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
-                                          className="bg-red-600 text-white"
-                                        >
-                                          {isGatepass ? "Deny" : "Reject"}
-                                        </Button>
-                                      </>
-                                    )}
+      {currentStatus === "Pending" && (
+  <>
+    {isHRFinalLevel(od) ? (
+      <Button
+        size="sm"
+        onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+        className="bg-blue-600 text-white"
+      >
+        Acknowledge
+      </Button>
+    ) : (
+      <>
+        <Button
+          size="sm"
+          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+          className="mr-2 bg-green-600 text-white"
+        >
+          {isGatepass ? "Allow" : "Approve"}
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
+          className="bg-red-600 text-white"
+        >
+          {isGatepass ? "Deny" : "Reject"}
+        </Button>
+      </>
+    )}
+  </>
+)}
                                   </TableCell>
                                 </TableRow>
                               );
@@ -472,24 +518,36 @@ function ODApprovals() {
                                     >
                                       Details
                                     </Button>
-                                    {currentStatus === "Pending" && (
-                                      <>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
-                                          className="mr-2 bg-green-600 text-white"
-                                        >
-                                          {isGatepass ? "Allow" : "Approve"}
-                                        </Button>
-                                        <Button
-                                          size="sm"
-                                          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
-                                          className="bg-red-600 text-white"
-                                        >
-                                          {isGatepass ? "Deny" : "Reject"}
-                                        </Button>
-                                      </>
-                                    )}
+              {currentStatus === "Pending" && (
+  <>
+    {isHRFinalLevel(od) ? (
+      <Button
+        size="sm"
+        onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+        className="bg-blue-600 text-white"
+      >
+        Acknowledge
+      </Button>
+    ) : (
+      <>
+        <Button
+          size="sm"
+          onClick={() => setShowActionModal({ id: od._id, action: "approve" })}
+          className="mr-2 bg-green-600 text-white"
+        >
+          {isGatepass ? "Allow" : "Approve"}
+        </Button>
+        <Button
+          size="sm"
+          onClick={() => setShowActionModal({ id: od._id, action: "reject" })}
+          className="bg-red-600 text-white"
+        >
+          {isGatepass ? "Deny" : "Reject"}
+        </Button>
+      </>
+    )}
+  </>
+)}
                                   </TableCell>
                                 </TableRow>
                               );
@@ -803,28 +861,37 @@ function ODApprovals() {
 
           <Dialog open={!!showActionModal} onOpenChange={() => { setShowActionModal(null); setActionReason(""); }}>
             <DialogContent className="max-w-md p-6">
-              <DialogHeader>
-                {(() => {
-                  const od = odRecords.find((record) => record._id === showActionModal?.id);
-                  if (!od) return null;
-                  const stage = getUserStage(od);
-                  const isGatepass = isGatepassStage(stage, od);
-                  const action = showActionModal?.action;
-                  let title = "Revert Decision";
-                  if (action === "approve") {
-                    title = isGatepass ? "Allow OD" : "Approve OD";
-                  } else if (action === "reject") {
-                    title = isGatepass ? "Deny OD" : "Reject OD";
-                  } else if (action === "undo") {
-                    const currentStatus = showActionModal.currentStatus;
-                    title = `Revert to ${["Allowed", "Approved"].includes(currentStatus) ? (isGatepass ? "Deny" : "Reject") : (isGatepass ? "Allow" : "Approve")} OD`;
-                  }
-                  return <DialogTitle>{title}</DialogTitle>;
-                })()}
-                <DialogDescription>
-                  Provide a reason {showActionModal?.action === "reject" || (showActionModal?.action === "undo" && ["Allowed", "Approved"].includes(showActionModal?.currentStatus)) ? "(mandatory)." : "(optional)."}
-                </DialogDescription>
-              </DialogHeader>
+           <DialogHeader>
+  {(() => {
+    const od = odRecords.find((record) => record._id === showActionModal?.id);
+    if (!od) return null;
+    const stage = getUserStage(od);
+    const isGatepass = isGatepassStage(stage, od);
+    const isHRFinal = isHRFinalLevel(od);
+    const action = showActionModal?.action;
+    let title = "Revert Decision";
+    if (action === "approve") {
+      if (isHRFinal) {
+        title = "Acknowledge OD";
+      } else {
+        title = isGatepass ? "Allow OD" : "Approve OD";
+      }
+    } else if (action === "reject") {
+      title = isGatepass ? "Deny OD" : "Reject OD";
+    } else if (action === "undo") {
+      const currentStatus = showActionModal.currentStatus;
+      if (currentStatus === "Acknowledged") {
+        title = "Revert Acknowledgment";
+      } else {
+        title = `Revert to ${["Allowed", "Approved"].includes(currentStatus) ? (isGatepass ? "Deny" : "Reject") : (isGatepass ? "Allow" : "Approve")} OD`;
+      }
+    }
+    return <DialogTitle>{title}</DialogTitle>;
+  })()}
+  <DialogDescription>
+    Provide a reason {showActionModal?.action === "reject" || (showActionModal?.action === "undo" && ["Allowed", "Approved", "Acknowledged"].includes(showActionModal?.currentStatus)) ? "(mandatory)." : "(optional)."}
+  </DialogDescription>
+</DialogHeader>
               <div className="space-y-4">
                 <Label htmlFor="reason">Reason</Label>
                 <Textarea

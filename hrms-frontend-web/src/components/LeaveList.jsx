@@ -58,7 +58,7 @@ const [uniqueLeaveTypes, setUniqueLeaveTypes] = useState([]);
 
       try {
         // Use the full backend URL or configure Vite proxy
-        const response = await axios.get('http://localhost:5000/api/leaves', {
+        const response = await axios.get('http://52.66.243.94/api/leaves', {
           headers: { Authorization: `Bearer ${token}` }
         });
         console.log('API Response:', response.data);
@@ -165,16 +165,95 @@ const getLeaveStatus = (leave) => {
 };
 
 
-// REPLACE canCancelLeave function
+// ENHANCED canCancelLeave function with date and rejection checks
 const canCancelLeave = (leave) => {
-  // Cannot cancel if already cancelled
+  // Rule 1: Cannot cancel if already cancelled
   if (leave.status === 'Cancelled') return false;
   
-  // Cannot cancel if fully rejected
-  const isFullyRejected = leave.approvalChain.every(chain => 
-    chain.status === "Rejected" || chain.status === "N/A"
+  // Rule 2: Cannot cancel if ANY approver has rejected (at any level)
+  const hasAnyRejection = leave.approvalChain.some(chain => 
+    chain.status === "Rejected"
   );
-  return !isFullyRejected;
+  if (hasAnyRejection) return false;
+  
+  // Rule 3: Cannot cancel if leave end date has passed
+  let endDate = null;
+  
+  if (leave.genre === 'full' && leave.fullDay) {
+    // For full day leaves, check the 'to' date (or 'from' if single day)
+    endDate = leave.fullDay.to ? new Date(leave.fullDay.to) : new Date(leave.fullDay.from);
+  } else if (leave.genre === 'half' && leave.halfDay) {
+    // For half day leaves, check the date
+    endDate = new Date(leave.halfDay.date);
+  } else if (leave.genre === 'short' && leave.shortLeave) {
+    // For short leaves, check the date
+    endDate = new Date(leave.shortLeave.date);
+  }
+  
+  if (endDate) {
+    // Set end date to end of day for fair comparison
+    endDate.setHours(23, 59, 59, 999);
+    const currentDate = new Date();
+    
+    // Cannot cancel if leave end date has passed
+    if (currentDate > endDate) {
+      return false;
+    }
+  }
+  
+  // All checks passed - can cancel
+  return true;
+};
+
+// Helper function to get cancel button text and tooltip
+const getCancelButtonInfo = (leave) => {
+  if (leave.status === 'Cancelled') {
+    return { text: 'Already Cancelled', disabled: true };
+  }
+  
+  // Check for rejection
+  const hasAnyRejection = leave.approvalChain.some(chain => 
+    chain.status === "Rejected"
+  );
+  if (hasAnyRejection) {
+    return { text: 'Cannot Cancel (Rejected)', disabled: true };
+  }
+  
+  // Check if leave end date has passed - IMPROVED LOGIC
+  let endDate = null;
+  
+  // Try fullDay first (most common)
+  if (leave.fullDay?.to) {
+    endDate = new Date(leave.fullDay.to);
+  } else if (leave.fullDay?.from) {
+    endDate = new Date(leave.fullDay.from);
+  } else if (leave.halfDay?.date) {
+    endDate = new Date(leave.halfDay.date);
+  } else if (leave.shortLeave?.date) {
+    endDate = new Date(leave.shortLeave.date);
+  }
+  
+  // DEBUG: Log to console to see what's happening
+  console.log('Leave ID:', leave._id);
+  console.log('End Date:', endDate);
+  console.log('Current Date:', new Date());
+  
+  if (endDate && !isNaN(endDate.getTime())) {
+    // Set end date to end of day (23:59:59) for fair comparison
+    endDate.setHours(23, 59, 59, 999);
+    
+    // Get current date/time
+    const currentDate = new Date();
+    
+    console.log('Comparison - Current > End?', currentDate > endDate);
+    
+    // Cannot cancel if leave end date has passed
+    if (currentDate > endDate) {
+      return { text: 'Cannot Cancel (Completed)', disabled: true };
+    }
+  }
+  
+  return { text: 'Cancel Leave', disabled: false };
 };
 
 const formatDate = (dateString) => {
@@ -228,7 +307,7 @@ const confirmCancelLeave = async () => {
   if (selectedLeave) {
     try {
       const response = await axios.delete(
-        `http://localhost:5000/api/leaves/${selectedLeave._id}`, 
+        `http://52.66.243.94/api/leaves/${selectedLeave._id}`, 
         {
           headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
           data: { cancellationReason }
@@ -249,7 +328,7 @@ const confirmCancelLeave = async () => {
       
       // CRITICAL FIX: Refetch data from backend instead of manual state update
       const token = localStorage.getItem('token');
-      const fetchResponse = await axios.get('http://localhost:5000/api/leaves', {
+      const fetchResponse = await axios.get('http://52.66.243.94/api/leaves', {
         headers: { Authorization: `Bearer ${token}` }
       });
       
@@ -519,16 +598,21 @@ useEffect(() => {
                             >
                               View Details
                             </Button> */}
-                           <Button
-    variant="destructive"
-    size="sm"
-    onClick={() => handleCancelLeave(leave)}
-    disabled={!canCancelLeave(leave)}
-  >
-    {canCancelLeave(leave) ? 'Cancel Leave' : 'Cannot Cancel'}
-  </Button>
-                        
-                          </div>
+                          {(() => {
+    const buttonInfo = getCancelButtonInfo(leave);
+    return (
+      <Button
+        variant={buttonInfo.disabled ? "outline" : "destructive"}
+        size="sm"
+        onClick={() => handleCancelLeave(leave)}
+        disabled={buttonInfo.disabled}
+        className={buttonInfo.disabled ? "cursor-not-allowed opacity-60" : ""}
+      >
+        {buttonInfo.text}
+      </Button>
+    );
+  })()}
+</div>
                         </div>
 {/* === REPLACED: One-Liner Status + Animated "View Details" CTA === */}
 <div className="mt-6 pt-4 border-t border-gray-200">

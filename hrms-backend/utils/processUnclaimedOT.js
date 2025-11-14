@@ -5,6 +5,8 @@ import Employee from '../models/Employee.js';
 import OTClaim from '../models/OTClaim.js';
 import Department from '../models/Department.js';
 import { isHoliday } from '../utils/holidays.js';
+import { sendPushNotification } from './fcmHelper.js';
+import Notification from '../models/Notification.js'
 
 // async function processUnclaimedOT() {
 //   try {
@@ -62,60 +64,60 @@ async function processUnclaimedOT() {
     console.log('Running processUnclaimedOT...');
     const now = new Date();
     
-    // Get previous day at 00:00:00 UTC (matching database format)
-    const yesterday = new Date(Date.UTC(
-      now.getUTCFullYear(),
-      now.getUTCMonth(),
-      now.getUTCDate() - 1,
-      0, 0, 0, 0
+    // Get TODAY's date in YYYY-MM-DD format (local system date)
+    const today = new Date();
+    const yesterday = new Date(today);
+    yesterday.setDate(today.getDate() - 1); // Yesterday's calendar date
+    
+    const twoDaysAgo = new Date(today);
+    twoDaysAgo.setDate(today.getDate() - 2); // Two days ago calendar date
+
+    // Create logDate targets at 00:00:00 UTC for those calendar dates
+    const yesterdayLogDate = new Date(Date.UTC(
+      yesterday.getFullYear(),
+      yesterday.getMonth(),
+      yesterday.getDate()
     ));
-    
-    console.log(`Processing for date: ${yesterday.toISOString()}`);
-    
-    // Check if yesterday was a holiday
-    const holidayCheck = isHoliday(yesterday);
-    const isHol = holidayCheck ? true : false; // Ensure boolean
-    const isSunday = yesterday.getDay() === 0;
-    
+
+    const twoDaysAgoLogDate = new Date(Date.UTC(
+      twoDaysAgo.getFullYear(),
+      twoDaysAgo.getMonth(),
+      twoDaysAgo.getDate()
+    ));
+
+    console.log(`🎯 Processing non-Shift C for: ${yesterdayLogDate.toISOString()} (IST Calendar: ${yesterday.toLocaleDateString('en-CA')})`);
+    console.log(`🎯 Processing Shift C for: ${twoDaysAgoLogDate.toISOString()} (IST Calendar: ${twoDaysAgo.toLocaleDateString('en-CA')})`);
+
+    // Holiday & Sunday checks using local (IST) calendar dates
+    const isHolYesterday = !!isHoliday(yesterday);
+    const isHolTwoDaysAgo = !!isHoliday(twoDaysAgo);
+    const isSundayYesterday = yesterday.getDay() === 0;
+    const isSundayTwoDaysAgo = twoDaysAgo.getDay() === 0;
+
     // Eligibility criteria
     const eligibleDepartments = ['Production', 'Mechanical', 'AMETL', 'Testing', 'Inspection'];
     const eligibleDesignations = ['Technician', 'Sr. Technician', 'Junior Engineer'];
-    
-    // Special employee IDs with full OT eligibility
     const specialEligibleIds = ['23001', '21003', '23010'];
-    
-    // Exception: Only Sunday/Holiday OT
     const sundayOnlyEligibleIds = ['16001'];
     
-    // Get eligible department IDs
     const eligibleDeptIds = await Department.find({ 
       name: { $in: eligibleDepartments } 
     }).select('_id');
-    
-    // Fetch all attendance records for yesterday that have timeOut recorded
-    const attendanceRecords = await Attendance.find({
-      logDate: yesterday,
-      timeOut: { $ne: null, $exists: true }
-    });
-    
-    console.log(`Found ${attendanceRecords.length} attendance records for ${yesterday.toISOString()}`);
-    
-    // Shift timings (in 24-hour format) - matching database format with spaces
+
     const shifts = {
       'Shift A (06:00-14:30)': { end: '14:30' },
       'Shift B (14:00-22:30)': { end: '22:30' },
       'Shift C (22:00-06:30)': { end: '06:30', overnight: true },
       'General (09:00-17:30)': { end: '17:30' },
-      'General (09:00 - 17:30)': { end: '17:30' } // Adding both formats to be safe
+      'General (09:00 - 17:30)': { end: '17:30' }
     };
-    
-    // Helper function to convert time string to minutes from midnight
+
     function timeToMinutes(timeStr) {
+      if (!timeStr) return 0;
       const [hours, minutes] = timeStr.split(':').map(Number);
       return hours * 60 + minutes;
     }
-    
-    // Helper function to calculate OT (returns minutes in whole hours only)
+
     function calculateOT(timeOut, shiftEndTime, isOvernight = false) {
       const timeOutMinutes = timeToMinutes(timeOut);
       const shiftEndMinutes = timeToMinutes(shiftEndTime);
@@ -123,9 +125,7 @@ async function processUnclaimedOT() {
       let extraMinutes = 0;
       
       if (isOvernight) {
-        // For overnight shifts (Shift C)
-        // If timeOut is in the morning (< 12:00), add 24 hours worth of minutes
-        if (timeOutMinutes < 720) { // Before 12:00 PM
+        if (timeOutMinutes < 720) {
           extraMinutes = Math.max(0, timeOutMinutes + 1440 - shiftEndMinutes);
         } else {
           extraMinutes = Math.max(0, timeOutMinutes - shiftEndMinutes);
@@ -134,127 +134,218 @@ async function processUnclaimedOT() {
         extraMinutes = Math.max(0, timeOutMinutes - shiftEndMinutes);
       }
       
-      // Convert to whole hours only (round down)
       const wholeHours = Math.floor(extraMinutes / 60);
-      return wholeHours * 60; // Return in minutes (60, 120, 180, etc.)
+      return wholeHours * 60;
     }
-    
-    // Claim deadline: 23:59:59 of current day (today)
-    const claimDeadline = new Date(now);
-    claimDeadline.setHours(23, 59, 59, 999);
-    
-    const hasDeadlinePassed = now > claimDeadline;
-    
-    for (const record of attendanceRecords) {
-      try {
-        // Skip if no timeOut
-        if (!record.timeOut) {
-          continue;
-        }
-        
-        // Fetch employee details with populated department array
-        const employee = await Employee.findOne({ 
-          employeeId: record.employeeId 
-        }).populate('department');
-        
-        if (!employee) {
-          console.log(`Employee not found: ${record.employeeId}`);
-          continue;
-        }
-        
-        // Debug log
-        console.log(`Processing employee ${record.employeeId} - Designation: ${employee.designation}, Departments:`, 
-          employee.department.map(d => d.name).join(', '));
-        
-        // Check if already claimed
-        const existingClaim = await OTClaim.findOne({
-          employeeId: record.employeeId,
-          date: yesterday
-        });
-        
-        if (existingClaim) {
-          console.log(`OT already claimed for employee ${record.employeeId}`);
-          continue;
-        }
-        
-        // Determine eligibility
-        let isEligible = false;
-        
-        // Check special employee IDs
-        if (specialEligibleIds.includes(record.employeeId)) {
-          isEligible = true;
-          console.log(`Employee ${record.employeeId} eligible via special ID list`);
-        }
-        // Check Sunday/Holiday only employees
-        else if (sundayOnlyEligibleIds.includes(record.employeeId)) {
-          isEligible = isSunday || isHol;
-          console.log(`Employee ${record.employeeId} - Sunday/Holiday only. Is eligible: ${isEligible}`);
-        }
-        // Check department and designation eligibility
-        else {
-          // Check if employee has any eligible department (department is an array)
-          const isDeptEligible = employee.department && employee.department.length > 0 && employee.department.some((dept) => {
-            const isMatch = eligibleDeptIds.some((eligibleId) => eligibleId.equals(dept._id));
-            console.log(`  Checking dept: ${dept.name} (${dept._id}) - Match: ${isMatch}`);
-            return isMatch;
-          });
-          
-          const isDesignationEligible = eligibleDesignations.includes(
-            employee.designation
-          );
-          
-          isEligible = isDeptEligible && isDesignationEligible;
-          
-          console.log(`Employee ${record.employeeId} - Dept eligible: ${isDeptEligible}, Designation eligible: ${isDesignationEligible}, Overall: ${isEligible}`);
-        }
-        
-        if (!isEligible) {
-          console.log(`Employee ${record.employeeId} not eligible for OT`);
-          continue;
-        }
-        
-        // Get shift details
-        const shiftInfo = shifts[record.currentShift];
-        if (!shiftInfo) {
-          console.log(`Unknown shift type: ${record.currentShift} for employee ${record.employeeId}`);
-          continue;
-        }
-        
-        // Calculate OT
-        const otMinutes = calculateOT(
-          record.timeOut, 
-          shiftInfo.end, 
-          shiftInfo.overnight
-        );
-        
-        if (otMinutes > 0) {
-          // Update the record with OT
-          record.ot = otMinutes;
-          record.otEligible = true;
-          await record.save();
-          
-          const otHours = otMinutes / 60;
-          console.log(`Calculated ${otMinutes} minutes (${otHours}h) OT for employee ${record.employeeId}`);
-          
-          // If deadline has passed, waste the OT
-          if (hasDeadlinePassed) {
-            record.ot = 0;
-            record.otEligible = false;
-            await record.save();
-            console.log(`Wasted ${otHours.toFixed(2)}h unclaimed OT for employee ${record.employeeId} on ${yesterday.toISOString()}`);
-          }
-        } else {
-          console.log(`No OT calculated for employee ${record.employeeId} (left on time or early)`);
-        }
-        
-      } catch (recordErr) {
-        console.error(`Error processing record for employee ${record.employeeId}:`, recordErr);
-      }
-    }
-    
-    console.log('processUnclaimedOT completed.');
+
+    // Deadline check: has today (IST) ended?
+    const nowIST = new Date(now.getTime() + (5.5 * 60 * 60 * 1000));
+    const deadlineIST = new Date(nowIST);
+    deadlineIST.setHours(23, 59, 59, 999);
+    const deadlineUTC = new Date(deadlineIST.getTime() - (5.5 * 60 * 60 * 1000));
+    const hasDeadlinePassed = now > deadlineUTC;
+
+    // ================================
+    // QUERY DATABASE
+    // ================================
+    const nonShiftCRecords = await Attendance.find({
+      logDate: yesterdayLogDate,
+      currentShift: { $ne: 'Shift C (22:00-06:30)' },
+      timeOut: { $ne: null, $exists: true }
+    });
+
+    const shiftCRecords = await Attendance.find({
+      logDate: twoDaysAgoLogDate,
+      currentShift: 'Shift C (22:00-06:30)',
+      timeOut: { $ne: null, $exists: true }
+    });
+
+    console.log(`📊 Found ${nonShiftCRecords.length} non-Shift C records for ${yesterdayLogDate.toISOString()}`);
+    console.log(`📊 Found ${shiftCRecords.length} Shift C records for ${twoDaysAgoLogDate.toISOString()}`);
+
+    // Process batches
+    await processOTBatch(
+      nonShiftCRecords,
+      yesterdayLogDate,
+      isHolYesterday,
+      isSundayYesterday,
+      eligibleDeptIds,
+      eligibleDesignations,
+      specialEligibleIds,
+      sundayOnlyEligibleIds,
+      shifts,
+      calculateOT,
+      hasDeadlinePassed
+    );
+
+    await processOTBatch(
+      shiftCRecords,
+      twoDaysAgoLogDate,
+      isHolTwoDaysAgo,
+      isSundayTwoDaysAgo,
+      eligibleDeptIds,
+      eligibleDesignations,
+      specialEligibleIds,
+      sundayOnlyEligibleIds,
+      shifts,
+      calculateOT,
+      hasDeadlinePassed
+    );
+
+    console.log('✅ processUnclaimedOT completed.');
+
   } catch (err) {
-    console.error('Error processing unclaimed OT:', err);
+    console.error('❌ Error processing unclaimed OT:', err);
+  }
+}
+
+// Keep your existing processOTBatch function — no changes needed
+
+// Reusable batch processor for OT calculation
+async function processOTBatch(
+  records,
+  targetDateUTC,
+  isHol,
+  isSunday,
+  eligibleDeptIds,
+  eligibleDesignations,
+  specialEligibleIds,
+  sundayOnlyEligibleIds,
+  shifts,
+  calculateOT,
+  hasDeadlinePassed
+) {
+  for (const record of records) {
+    try {
+      // Fetch employee with populated department
+      const employee = await Employee.findOne({ 
+        employeeId: record.employeeId 
+      }).populate('department');
+      
+      if (!employee) {
+        console.warn(`⚠️ Employee not found: ${record.employeeId}`);
+        continue;
+      }
+      
+      // Log employee info for debugging
+      const deptNames = employee.department?.map(d => d.name).join(', ') || 'None';
+      console.log(`\n📝 Processing employee ${record.employeeId} - Designation: "${employee.designation}", Departments: [${deptNames}]`);
+
+      // Skip if OT already claimed
+      const existingClaim = await OTClaim.findOne({
+        employeeId: record.employeeId,
+        date: targetDateUTC
+      });
+      
+      if (existingClaim) {
+        console.log(`✅ OT already claimed for employee ${record.employeeId}`);
+        continue;
+      }
+      
+      // Determine eligibility
+      let isEligible = false;
+      
+      if (specialEligibleIds.includes(record.employeeId)) {
+        isEligible = true;
+        console.log(`⭐ Employee ${record.employeeId} eligible via special ID list`);
+      }
+      else if (sundayOnlyEligibleIds.includes(record.employeeId)) {
+        isEligible = isSunday || isHol;
+        console.log(`📆 Employee ${record.employeeId} - Sunday/Holiday only. Is eligible: ${isEligible}`);
+      }
+      else {
+        // Check department eligibility (handles array of departments)
+        const isDeptEligible = employee.department && 
+          employee.department.some(dept => 
+            eligibleDeptIds.some(eligibleId => eligibleId.equals(dept._id))
+          );
+        
+        const isDesignationEligible = eligibleDesignations.includes(employee.designation);
+        isEligible = isDeptEligible && isDesignationEligible;
+        
+        console.log(`📋 Employee ${record.employeeId} - Dept eligible: ${isDeptEligible}, Designation eligible: ${isDesignationEligible}, Overall: ${isEligible}`);
+      }
+      
+      if (!isEligible) {
+        console.log(`🚫 Employee ${record.employeeId} not eligible for OT`);
+        continue;
+      }
+      
+      // Validate shift
+      const shiftInfo = shifts[record.currentShift];
+      if (!shiftInfo) {
+        console.log(`❓ Unknown shift type: "${record.currentShift}" for employee ${record.employeeId}`);
+        continue;
+      }
+      
+      // Calculate OT
+      const otMinutes = calculateOT(
+        record.timeOut, 
+        shiftInfo.end, 
+        shiftInfo.overnight
+      );
+      
+      if (otMinutes > 0) {
+        // Save OT to attendance record
+        record.ot = otMinutes;
+        record.otEligible = true;
+        await record.save();
+
+
+        if (otMinutes > 0 && !existingClaim && !hasDeadlinePassed) {
+  const otHours = otMinutes / 60;
+
+  // ---- IN-APP NOTIFICATION ----
+  await Notification.create({
+    userId: employee.employeeId,
+    message: `OT of ${otHours.toFixed(1)} h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}. Claim before deadline!`,
+    alertType: 'ot_available',
+    relatedId: record._id,
+  });
+
+  // ---- SOCKET ----
+  if (global._io) {
+    global._io.to(employee.employeeId).emit('notification', {
+      message: `OT of ${otHours.toFixed(1)} h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}.`,
+      type: 'ot_available',
+      timestamp: new Date(),
+    });
+  }
+
+  // ---- FCM PUSH ----
+  if (employee.fcmToken) {
+    await sendPushNotification(
+      employee.fcmToken,
+      'OT Available to Claim',
+      `${otHours.toFixed(1)} OT hours for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}`,
+      {
+        type: 'ot_available',
+        attendanceId: record._id.toString(),
+        employeeId: employee.employeeId,
+        date: targetDateUTC.toISOString(),
+        hours: otHours.toString(),
+        action: 'claim',
+      }
+    );
+  }
+}
+        const otHours = otMinutes / 60;
+        console.log(`💰 Calculated ${otMinutes} minutes (${otHours}h) OT for employee ${record.employeeId}`);
+        
+        // If deadline passed, waste the OT
+        if (hasDeadlinePassed) {
+          record.ot = 0;
+          record.otEligible = false;
+          await record.save();
+          console.log(`🗑️ Wasted ${otHours.toFixed(2)}h unclaimed OT for employee ${record.employeeId} on ${targetDateUTC.toISOString()}`);
+        }
+      } else {
+        console.log(`⏱️ No OT calculated for employee ${record.employeeId} (left on time or early)`);
+      }
+      
+    } catch (recordErr) {
+      console.error(`❌ Error processing record for employee ${record?.employeeId || 'unknown'}:`, recordErr.message);
+    }
   }
 }
 

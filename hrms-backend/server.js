@@ -20,10 +20,22 @@ import { processUnclaimedOT } from './utils/processUnclaimedOT.js'
 import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensatory.js';
 import { processPunchLogOD } from './utils/processAttendance.js'
 import { startShiftActivationCron, triggerShiftActivationNow } from './utils/shiftActivationCronJob.js';
-
+import { initializeFirebase } from './utils/fcmHelper.js';
 
 
 dotenv.config();
+
+// ========================================
+// INITIALIZE FIREBASE ON SERVER STARTUP
+// ========================================
+console.log('🔥 Initializing Firebase Admin SDK...');
+try {
+  initializeFirebase();
+} catch (error) {
+  console.error('❌ Failed to initialize Firebase:', error.message);
+  console.error('   Push notifications will NOT work!');
+  // Continue server startup even if Firebase fails
+}
 
 const app = express();
 const server = http.createServer(app);
@@ -32,10 +44,12 @@ const allowedOrigins = [
   'http://192.168.1.20:5001',
   'http://localhost:5174',
   'http://localhost:5173',
+  'http://52.66.243.94',
   'http://localhost:3000',
   'http://localhost',
   'capacitor://localhost',       // Add this for Capacitor iOS
   'ionic://localhost', 
+  'http://10.42.242.131:5173', // ✅ ADD THIS (your local network IP)
   'http://192.168.59.225:5001',
   'https://hrms-rho-brown.vercel.app',
   'https://hrms-0fcn.onrender.com',
@@ -49,14 +63,20 @@ const allowedOrigins = [
 
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin || allowedOrigins.includes(origin)) {
+    // ✅ Allow requests with no origin (mobile apps, Postman, etc.)
+    if (!origin) return callback(null, true);
+    
+    // ✅ Check if origin is in allowed list
+    if (allowedOrigins.includes(origin)) {
       return callback(null, true);
     }
+    
+    // ✅ Reject other origins
     return callback(new Error('Not allowed by CORS'));
   },
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
   allowedHeaders: ['Content-Type', 'Authorization'],
-  credentials: true,
+  credentials: true, // ✅ MUST be true for cookies/auth headers
 }));
 
 app.use(express.json());
@@ -90,9 +110,12 @@ import odRouter from './routes/od.js';
 import punchMissedRouter from './routes/punchMissed.js';
 import payrollRouter from './routes/payroll.js';
 import holidaysRouter from './routes/holidays.js';
-import compensatoryRouter from './routes/compensatory.js'
+import compensatoryRouter from './routes/compensatory.js';
+import dailyAttendanceRouter from './routes/dailyattendancedashboard.js';
+import hrLeaveRoutes from './routes/hr-leaves.js';
 
 app.use('/api/auth', authRoutes);
+
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/employees', employeeRoutes);
 app.use('/api/departments', departmentRoutes);
@@ -105,6 +128,8 @@ app.use('/api/punch-missed', punchMissedRouter);
 app.use('/api/payroll', payrollRouter);
 app.use('/api/holidays', holidaysRouter);
 app.use('/api/compensatory' , compensatoryRouter);
+app.use('/api/dailyattendancedashboard' , dailyAttendanceRouter);
+app.use('/api/hr/leaves', hrLeaveRoutes);
 
 // Reusable ESSL sync function
 async function syncESSLAttendance() {
@@ -334,7 +359,7 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('0 * * * *', async () => {
+        cron.schedule('43 10 * * *', async () => {
           console.log('Running ESSL attendance sync at every 1 hour', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance(); 
@@ -359,21 +384,21 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('0 * * * *', async () => {
+  cron.schedule('59 10 * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('30 09 * * *', async () => {
+        cron.schedule('28 09 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
        
-        cron.schedule('32 09 * * *', async () => {
+        cron.schedule('04 09 * * *', async () => {
           console.log('Running  updateAttendanceWithShift at 11:52 AM...');
           await  updateAttendanceWithShift();
           console.log(' updateAttendanceWithShift at 11:52 AM completed.');
@@ -381,37 +406,37 @@ mongoose.connect(process.env.MONGO_URI)
 
         
 
-        //  cron.schedule('29 09 * * *', async () => {
-        //   console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
-        //   await  updateAttendanceWithLeaves();
-        //   console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
-        // }, { timezone: 'Asia/Kolkata' });
+         cron.schedule('29 09 * * *', async () => {
+          console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
+          await  updateAttendanceWithLeaves();
+          console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
 
        
 
-         cron.schedule('05 08 * * *', async () => {
+         cron.schedule('30 09 * * *', async () => {
           console.log('Running   processUnclaimedOT at 11:52 AM...');
           await   processUnclaimedOT();
           console.log('  processUnclaimedOT at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
         
-        //  cron.schedule('19 08 * * *', async () => {
-        //   console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
-        //   await   processUnclaimedCompensatory();
-        //   console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
-        // }, { timezone: 'Asia/Kolkata' });
+         cron.schedule('03 09 * * *', async () => {
+          console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
+          await   processUnclaimedCompensatory();
+          console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
+        }, { timezone: 'Asia/Kolkata' });
 
 
         
-         cron.schedule('15 09 * * *', async () => {
+         cron.schedule('42 09 * * *', async () => {
           console.log('Running   processPunchLogOD at 11:52 AM...');
           await  processPunchLogOD();
           console.log('  processPunchLogOD at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
         
-         cron.schedule('34 09 * * *', async () => {
+         cron.schedule('43 09 * * *', async () => {
           console.log('Running   updateAttendanceWithOD at 11:52 AM...');
           await  updateAttendanceWithOD();
           console.log('  updateAttendanceWithOD at 11:52 AM completed.');

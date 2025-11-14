@@ -297,32 +297,52 @@ useEffect(() => {
         {/* Main Action Buttons */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-[1200px] mb-8">
           {/* Today's Attendance */}
-          <Card className="w-full h-44 bg-white border border-green-200 shadow-md hover:shadow-lg hover:-translate-y-1 transition-all cursor-pointer">
-            <CardContent className="h-full flex flex-col justify-center items-center text-center">
-              <Button
-                variant="default"
-                className="w-11/12 h-12 text-lg font-semibold bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors"
-                onClick={() => navigate('/hod/employee-dashboard')}
-              >
-                <span className="mr-2">🗓️</span> Today's Attendance
-              </Button>
-              <p className="mt-3 text-lg font-semibold text-green-800">View and manage today's attendance records</p>
-            </CardContent>
-          </Card>
+        {/* Today's Attendance */}
+<Card className="w-full h-44 bg-white border border-green-200 shadow-md hover:shadow-lg hover:-translate-y-1 transition-all cursor-pointer">
+  <CardContent className="h-full flex flex-col justify-center items-center text-center">
+    <Button
+      variant="default"
+      className="w-11/12 h-12 text-lg font-semibold bg-green-600 hover:bg-green-700 text-white rounded-md transition-colors"
+      onClick={() => {
+        let path = '/hod/attendance'; // default fallback
+        if (user?.loginType === 'CEO') {
+          path = '/ceo/attendance';
+        } else if (user?.loginType === 'Admin') {
+          path = '/admin/attendance';
+        }
+        navigate(path);
+      }}
+    >
+      <span className="mr-2">🗓️</span> Today's Attendance
+    </Button>
+    <p className="mt-3 text-lg font-semibold text-green-800">
+      View and manage today's attendance records
+    </p>
+  </CardContent>
+</Card>
 
-          {/* Employees Record */}
-          <Card className="w-full h-44 bg-white border border-blue-200 shadow-md hover:shadow-lg hover:-translate-y-1 transition-all cursor-pointer">
-            <CardContent className="h-full flex flex-col justify-center items-center text-center">
-              <Button
-                variant="default"
-                className="w-11/12 h-12 text-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors"
-                onClick={() => navigate('/hod/employees')}
-              >
-                <span className="mr-2">📋</span> Employees Record
-              </Button>
-              <p className="mt-3 text-lg font-semibold text-blue-800">Access and review employee details</p>
-            </CardContent>
-          </Card>
+       <Card className="w-full h-44 bg-white border border-blue-200 shadow-md hover:shadow-lg hover:-translate-y-1 transition-all cursor-pointer">
+  <CardContent className="h-full flex flex-col justify-center items-center text-center">
+    <Button
+      variant="default"
+      className="w-11/12 h-12 text-lg font-semibold bg-blue-600 hover:bg-blue-700 text-white rounded-md transition-colors"
+      onClick={() => {
+        let path = '/hod/employees'; // default fallback
+        if (user?.loginType === 'CEO') {
+          path = '/ceo/employees';
+        } else if (user?.loginType === 'Admin') {
+          path = '/admin/employees';
+        }
+        navigate(path);
+      }}
+    >
+      <span className="mr-2">📋</span> Employees Record
+    </Button>
+    <p className="mt-3 text-lg font-semibold text-blue-800">
+      Access and review employee details
+    </p>
+  </CardContent>
+</Card>
         </div>
 
         {/* Existing Action Cards */}

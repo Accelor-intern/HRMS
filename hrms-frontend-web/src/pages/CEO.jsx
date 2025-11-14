@@ -11,7 +11,7 @@ import ApproveOT from '../components/OTApproval';
 import PunchMissedList from '../components/PunchMissedList';
 import ApprovalPage from '../components/ApprovalPage';
 import ODApprovals from '../components/ODApprovals';
-
+import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
 function CEO() {
   return (
     <div className="flex flex-col min-h-screen">
@@ -28,6 +28,7 @@ function CEO() {
           <Route path="approve-punch-missed" element={<PunchMissedList />} />
           <Route path="approval-page" element={<ApprovalPage />} />
           <Route path="od-approval-page" element={<ODApprovals />} />
+          <Route path="compensatory-list" element={<CompensatoryClaimsList />} />
         </Routes>
       </div>
     </div>

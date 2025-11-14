@@ -20,6 +20,7 @@ import PizZip from 'pizzip';
 import numberToWords from 'number-to-words';
 import moment from 'moment';
 import PasswordChangeCount from '../models/PasswordChangeCount.js';
+import { sendPushNotification } from '../utils/fcmHelper.js';
 
 dotenv.config();
 
@@ -158,9 +159,100 @@ router.get('/:id/documents', auth, ensureGfs, async (req, res) => {
   }
 });
 
+// Update the GET employees managed by logged-in user (for Managers) route
+router.get('/my-team', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (req, res) => {
+  try {
+    const { id, loginType } = req.user;
 
-// Updated employees.js - Add populate for generalApprovalFlows in GET /
-// Updated GET all employees route to support HOD with multiple departments
+    // Fetch the logged-in user to get their employeeId
+    const currentUser = await Employee.findById(id).select('employeeId managerId department').lean();
+    if (!currentUser) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    let query = {};
+    
+    // Special handling for dual-role CEOs (10001, 23005) who should also act as managers
+    const dualRoleCEOs = ['10001', '23005'];
+    
+    if (loginType === 'Employee') {
+      // Check if this employee is a manager (has managerId field populated)
+      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001','23001','23008','24001'];
+      
+      if (!managerialIds.includes(currentUser.employeeId)) {
+        return res.status(403).json({ 
+          message: 'Access denied: You do not have managerial privileges' 
+        });
+      }
+
+      // Find employees where managerId matches current user's employeeId
+      query.managerId = currentUser.employeeId;
+    } 
+    else if (loginType === 'HOD') {
+      const userDepts = Array.isArray(currentUser.department) 
+        ? currentUser.department 
+        : [currentUser.department];
+      query.department = { $in: userDepts };
+    }
+    else if (loginType === 'CEO') {
+      // For regular CEOs: no filter (can see all)
+      // But for our special dual-role CEOs (10001, 23005), we want them to see only their direct reports
+      if (dualRoleCEOs.includes(currentUser.employeeId)) {
+        query.managerId = currentUser.employeeId;
+      }
+      // Other CEOs can see all (no filter needed)
+    }
+    // Admin can see all (no filter)
+
+    // ✅ FIXED: Properly populate department array
+    const employees = await Employee.find(query)
+      .populate('department', '_id name')  // Populate department array
+      .select('_id employeeId name designation department shift canApplyEmergencyLeave loginType managerId')
+      .lean();
+
+    console.log(`✅ Manager/CEO ${currentUser.employeeId} fetched ${employees.length} team members`);
+    
+    // ✅ CRITICAL FIX: Handle department as array and return first element as object
+    const formattedEmployees = employees.map(emp => {
+      let departmentObj = null;
+      
+      if (emp.department) {
+        if (Array.isArray(emp.department) && emp.department.length > 0) {
+          // Department is array - take first element
+          const firstDept = emp.department[0];
+          departmentObj = {
+            _id: firstDept._id ? firstDept._id.toString() : null,
+            name: firstDept.name || 'Unknown'
+          };
+        } else if (emp.department._id) {
+          // Department is single object (already populated)
+          departmentObj = {
+            _id: emp.department._id.toString(),
+            name: emp.department.name || 'Unknown'
+          };
+        }
+      }
+
+      return {
+        ...emp,
+        department: departmentObj
+      };
+    });
+
+    console.log('✅ Formatted employees with departments:', formattedEmployees.map(e => ({
+      employeeId: e.employeeId,
+      name: e.name,
+      department: e.department
+    })));
+
+    res.json(formattedEmployees);
+  } catch (err) {
+    console.error('Error fetching managed team:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// Update the main GET '/' route
 router.get('/', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
     let query = {};
@@ -178,16 +270,28 @@ router.get('/', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
       }
       query.department = { $in: depts };
     }
-    // Add other query params if needed, e.g., req.query.search
+    
     if (req.query.search) {
       query.$or = [
         { name: { $regex: req.query.search, $options: 'i' } },
         { employeeId: { $regex: req.query.search, $options: 'i' } }
       ];
     }
+    
     const employees = await Employee.find(query)
-      .populate('department reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
-    res.json(employees);
+      .populate('department', '_id name')
+      .populate('reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
+    
+    // ✅ Format department as single object
+    const formattedEmployees = employees.map(emp => {
+      const empObj = emp.toObject();
+      if (Array.isArray(empObj.department) && empObj.department.length > 0) {
+        empObj.department = empObj.department[0];
+      }
+      return empObj;
+    });
+    
+    res.json(formattedEmployees);
   } catch (err) {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
@@ -743,19 +847,20 @@ router.get('/shift-allocations', auth, role(['Admin', 'HOD']), async (req, res) 
   }
 });
 
-// ✅ UPDATED: GET route with intelligent date normalization
-router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
+// ✅ UPDATED: GET route with intelligent date normalization and manager access
+router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee', 'CEO']), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
 
-    const employee = await Employee.findById(req.params.id).select('shift shiftEffectiveFrom shiftValidUpto department');
+    const employee = await Employee.findById(req.params.id).select('shift shiftEffectiveFrom shiftValidUpto department managerId');
 
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
     }
 
+    // ✅ Authorization checks
     if (req.user.loginType === 'HOD') {
       const hod = await Employee.findById(req.user.id).select('department').lean();
       if (!hod) {
@@ -772,9 +877,27 @@ router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, r
         console.log(`Access denied: HOD ${req.user.employeeId} attempted to access shift for employee in department ${empDept}`);
         return res.status(403).json({ message: 'Not authorized to view shift for this employee' });
       }
-    } else if (req.user.loginType === 'Employee' && req.user.id !== req.params.id) {
-      return res.status(403).json({ message: 'Not authorized to view another employee\'s shift' });
+    } else if (req.user.loginType === 'Employee') {
+      // Allow if viewing own shift OR if user is a manager viewing subordinate's shift
+      if (req.user.id !== req.params.id) {
+        // Fetch current user to check if they're a manager
+        const currentUser = await Employee.findById(req.user.id).select('employeeId').lean();
+        const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
+        
+        if (!managerialIds.includes(currentUser.employeeId)) {
+          return res.status(403).json({ message: 'Not authorized to view another employee\'s shift' });
+        }
+        
+        // Check if the employee reports to this manager
+        if (employee.managerId !== currentUser.employeeId) {
+          console.log(`Access denied: Manager ${currentUser.employeeId} attempted to access shift for employee who doesn't report to them`);
+          return res.status(403).json({ message: 'Not authorized to view shift for this employee' });
+        }
+        
+        console.log(`✅ Manager ${currentUser.employeeId} authorized to view shift for subordinate`);
+      }
     }
+    // Admin and CEO can view all shifts (no additional checks needed)
 
     // ✅ FIX: Normalize dates based on time component
     const normalizeDateForDisplay = (dateObj) => {
@@ -818,7 +941,6 @@ router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, r
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
 
 // Ensure this comes after /shift-allocations
 router.get('/:id/shift', auth, role(['HOD', 'Admin', 'Employee']), async (req, res) => {
@@ -979,7 +1101,7 @@ router.get('/:id/upcoming-shifts', auth, async (req, res) => {
 });
 
 // ✅ FIXED: Allow validUpto >= effectiveFrom (for single-day shifts)
-router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async (req, res) => {
   try {
     const { id } = req.params;
     const { shift, effectiveFrom, validUpto, force = true, managerId } = req.body;
@@ -1033,7 +1155,23 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
       if (!empDept || !userDepts.includes(empDept)) {
         return res.status(403).json({ message: 'Not authorized to update shift for this employee' });
       }
-    }
+// After the HOD authorization block, add this:
+     } else if (req.user.loginType === 'Employee') {
+  // Check if user is a manager
+  const currentUser = await Employee.findById(req.user.id).select('employeeId').lean();
+  const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
+  
+  if (!managerialIds.includes(currentUser.employeeId)) {
+    return res.status(403).json({ message: 'Access denied: Not a manager' });
+  }
+  
+  // Check if employee reports to this manager
+  if (employee.managerId !== currentUser.employeeId) {
+    return res.status(403).json({ message: 'Access denied: Employee does not report to you' });
+  }
+  
+  console.log(`✅ Manager ${currentUser.employeeId} authorized to update shift for subordinate`);
+}
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -1080,17 +1218,45 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
 
       const updatedEmployee = await employee.save();
 
-      // Notification
+      // ✅ NOTIFICATION: Shift Updated
       try {
+        const notificationMessage = `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`;
+        
+        // In-app
         await Notification.create({
           userId: employee.employeeId,
-          message: `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`,
+          message: notificationMessage,
           read: false,
         });
+
+        // Socket.io
+        if (global._io) {
+          global._io.to(employee.employeeId).emit('notification', {
+            message: notificationMessage,
+            type: 'shift_updated',
+            timestamp: new Date(),
+          });
+        }
+
+        // 🔔 FCM PUSH
+        if (updatedEmployee.fcmToken) {
+          console.log(`📤 Sending FCM to ${updatedEmployee.name}: Shift Updated`);
+          await sendPushNotification(
+            updatedEmployee.fcmToken,
+            "Shift Updated ⏰",
+            `New Shift: ${shift} | Effective: ${parsedEffectiveFrom.toLocaleDateString()}`,
+            {
+              type: "shift_updated",
+              employeeId: employee.employeeId,
+              shift: shift,
+              effectiveFrom: parsedEffectiveFrom.toISOString(),
+              validUpto: parsedValidUpto ? parsedValidUpto.toISOString() : null
+            }
+          );
+        }
       } catch (notifyErr) {
         console.warn('Failed to create shift update notification:', notifyErr.message);
       }
-
       // Audit
       try {
         await Audit.create({
@@ -1200,16 +1366,46 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD']), async (req, res)
 
     const updatedEmployee = await employee.save();
 
-    // Notification
+   // ✅ NOTIFICATION: Shift Scheduled
     try {
+      const notificationMessage = `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`;
+      
+      // In-app
       await Notification.create({
         userId: employee.employeeId,
-        message: `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`,
+        message: notificationMessage,
         read: false,
       });
+
+      // Socket.io
+      if (global._io) {
+        global._io.to(employee.employeeId).emit('notification', {
+          message: notificationMessage,
+          type: 'shift_scheduled',
+          timestamp: new Date(),
+        });
+      }
+
+      // 🔔 FCM PUSH
+      if (updatedEmployee.fcmToken) {
+        console.log(`📤 Sending FCM to ${updatedEmployee.name}: Shift Scheduled`);
+        await sendPushNotification(
+          updatedEmployee.fcmToken,
+          "Shift Scheduled 📅",
+          `New Shift: ${shift} | From: ${parsedEffectiveFrom.toLocaleDateString()}`,
+          {
+            type: "shift_scheduled",
+            employeeId: employee.employeeId,
+            shift: shift,
+            effectiveFrom: parsedEffectiveFrom.toISOString(),
+            validUpto: parsedValidUpto ? parsedValidUpto.toISOString() : null
+          }
+        );
+      }
     } catch (notifyErr) {
       console.warn('Failed to create upcoming shift notification:', notifyErr.message);
     }
+
 
     // Audit
     try {
@@ -1491,8 +1687,8 @@ router.get('/:id/emergency-leave-permission-existing', auth, role(['Admin', 'HOD
   }
 });
 
-// Toggle Emergency Leave Permission (HOD for subordinates, CEO for HODs)
-router.patch('/:id/emergency-leave-permission', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+// Toggle Emergency Leave Permission (Managers, HOD, CEO, Admin)
+router.patch('/:id/emergency-leave-permission', auth, role(['Admin', 'HOD', 'CEO', 'Employee']), async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
@@ -1505,36 +1701,96 @@ router.patch('/:id/emergency-leave-permission', auth, role(['Admin', 'HOD', 'CEO
     if (!mongoose.Types.ObjectId.isValid(req.user.id)) {
       return res.status(400).json({ message: 'Invalid user ID format' });
     }
-    const user = await Employee.findById(req.user.id);
+    const user = await Employee.findById(req.user.id).select('employeeId loginType department');
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    // Authorization checks
-    if (req.user.role === 'HOD') {
+    // ✅ Authorization checks
+    if (user.loginType === 'Employee') {
+      // Check if user is a manager
+      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001','23001','23008','24001'];
+      if (!managerialIds.includes(user.employeeId)) {
+        return res.status(403).json({ message: 'Access denied: Not a manager' });
+      }
+      
+      // Check if employee reports to this manager
+      if (employee.managerId !== user.employeeId) {
+        return res.status(403).json({ message: 'Access denied: Employee does not report to you' });
+      }
+    } else if (user.loginType === 'HOD') {
       // HOD can only toggle for non-HOD employees in their department
-      if (employee.loginType !== 'Employee' || employee.department.toString() !== user.department.toString()) {
-        return res.status(403).json({ message: 'Not authorized to toggle Emergency Leave permission for this employee' });
+      const userDepts = Array.isArray(user.department) 
+        ? user.department.map(d => d.toString()) 
+        : [user.department.toString()];
+      const empDept = employee.department ? employee.department.toString() : null;
+      
+      if (employee.loginType === 'HOD' || !empDept || !userDepts.includes(empDept)) {
+        return res.status(403).json({ message: 'Not authorized to toggle for this employee' });
       }
-    } else if (req.user.role === 'CEO') {
-      // CEO can only toggle for HODs
-      if (employee.loginType !== 'HOD') {
-        return res.status(400).json({ message: 'CEO can only toggle Emergency Leave permission for HODs' });
-      }
-    }
+  } else if (user.loginType === 'CEO') {
+  // CEO can toggle for:
+  // 1. HODs (existing rule)
+  // 2. Any employee who has THIS CEO as their managerId (new rule)
+  const isDirectReport = employee.managerId === user.employeeId;
+  
+  if (employee.loginType !== 'HOD' && !isDirectReport) {
+    return res.status(403).json({
+      message: 'CEO can only toggle for HODs or direct reports'
+    });
+  }
+}
+    // Admin has no restrictions
 
     // Toggle the canApplyEmergencyLeave field
     employee.canApplyEmergencyLeave = !employee.canApplyEmergencyLeave;
-    // Update lastEmergencyLeaveToggle if toggling to true
     if (employee.canApplyEmergencyLeave) {
       employee.lastEmergencyLeaveToggle = new Date();
     } else {
       employee.lastEmergencyLeaveToggle = null;
     }
+    
     const updatedEmployee = await employee.save();
-    const populatedEmployee = await Employee.findById(updatedEmployee._id).populate('department reportingManager');
+ // 🔔 SEND NOTIFICATION TO THE EMPLOYEE
+    try {
+      const message = `Your Emergency Leave access has been ${employee.canApplyEmergencyLeave ? 'ENABLED' : 'DISABLED'} by ${user.name || user.employeeId}`;
+      
+      // In-app
+      await Notification.create({
+        userId: employee.employeeId,
+        message: message,
+        read: false,
+      });
 
-    console.log(`Emergency Leave permission for employee ${employee.employeeId} toggled to: ${updatedEmployee.canApplyEmergencyLeave}`);
+      // Socket.io
+      if (global._io) {
+        global._io.to(employee.employeeId).emit('notification', {
+          message: message,
+          type: 'emergency_leave_toggle',
+          timestamp: new Date(),
+        });
+      }
+
+      // 🔔 FCM PUSH
+      if (employee.fcmToken) {
+        console.log(`📤 Sending FCM to ${employee.name}: Emergency Leave ${employee.canApplyEmergencyLeave ? 'Enabled' : 'Disabled'}`);
+        await sendPushNotification(
+          employee.fcmToken,
+          employee.canApplyEmergencyLeave ? "Emergency Leave Enabled 🚨" : "Emergency Leave Disabled 🚫",
+          `${employee.canApplyEmergencyLeave ? 'You can now apply for emergency leave' : 'Emergency leave access has been revoked'}`,
+          {
+            type: "emergency_leave_toggle",
+            employeeId: employee.employeeId,
+            enabled: employee.canApplyEmergencyLeave,
+            changedBy: user.name || user.employeeId
+          }
+        );
+      }
+    } catch (notifyErr) {
+      console.warn('Failed to send emergency toggle notification:', notifyErr.message);
+    }
+
+    console.log(`✅ Emergency Leave permission for ${employee.employeeId} toggled to: ${updatedEmployee.canApplyEmergencyLeave} by ${user.employeeId}`);
 
     // Audit logging
     try {
@@ -1547,7 +1803,11 @@ router.patch('/:id/emergency-leave-permission', auth, role(['Admin', 'HOD', 'CEO
       console.warn('Audit logging failed:', auditErr.message);
     }
 
-    res.json(populatedEmployee);
+    res.json({ 
+      canApplyEmergencyLeave: updatedEmployee.canApplyEmergencyLeave,
+      employeeId: employee.employeeId,
+      name: employee.name
+    });
   } catch (err) {
     console.error('Error toggling Emergency Leave permission:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
@@ -1915,5 +2175,416 @@ router.patch('/:id/general-flows', auth, role(['Admin']), async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
+// This route should already exist in employees.js
+router.get('/managed-by/:managerId', auth, async (req, res) => {
+  try {
+    const { managerId } = req.params;
+    
+    // Verify the requester is the manager or admin
+    if (req.user.loginType !== 'Admin' && req.user.employeeId !== managerId) {
+      return res.status(403).json({ message: 'Unauthorized' });
+    }
+
+    const managedEmployees = await Employee.find({ managerId })
+      .select('employeeId name designation department shift shiftEffectiveFrom shiftValidUpto')
+      .populate('department', 'name')
+      .lean();
+
+    res.json(managedEmployees);
+  } catch (err) {
+    console.error('Error fetching managed employees:', err);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
+// Add these routes to your employees.js file
+
+// ==================== SHIFT VIEWER ROUTES ====================
+
+// Helper function to determine accessible departments based on employeeId
+const getAccessibleDepartments = async (employeeId) => {
+  const accessMap = {
+    '24010': ['AMETL'], // Only AMETL
+    '23005': ['Production', 'Testing', 'Inspection', 'AMETL'], // All departments
+    '123456': ['Production', 'Testing', 'Inspection', 'AMETL'], // All departments
+    '23006': ['Production', 'Testing', 'Inspection'] // All except AMETL
+  };
+
+  const allowedDeptNames = accessMap[employeeId];
+  if (!allowedDeptNames) {
+    return null; // User not authorized
+  }
+
+  // Fetch department IDs from database
+  const departments = await Department.find({ 
+    name: { $in: allowedDeptNames } 
+  }).select('_id name');
+
+  return {
+    departmentIds: departments.map(d => d._id),
+    departmentNames: allowedDeptNames,
+    departments: departments
+  };
+};
+
+// GET: Check if user has shift viewer access
+router.get('/shift-viewer/access', auth, async (req, res) => {
+  try {
+    const user = await Employee.findById(req.user.id).select('employeeId name');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const accessInfo = await getAccessibleDepartments(user.employeeId);
+    
+    if (!accessInfo) {
+      return res.status(403).json({ 
+        hasAccess: false,
+        message: 'You do not have access to shift viewer' 
+      });
+    }
+
+    res.json({
+      hasAccess: true,
+      employeeId: user.employeeId,
+      name: user.name,
+      accessibleDepartments: accessInfo.departmentNames,
+      departments: accessInfo.departments
+    });
+  } catch (err) {
+    console.error('Error checking shift viewer access:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Fetch shift data for accessible departments with date-wise segregation
+router.get('/shift-viewer/data', auth, async (req, res) => {
+  try {
+    const { startDate, endDate, departmentId } = req.query;
+
+    // Validate user access
+    const user = await Employee.findById(req.user.id).select('employeeId name');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const accessInfo = await getAccessibleDepartments(user.employeeId);
+    if (!accessInfo) {
+      return res.status(403).json({ message: 'Access denied to shift viewer' });
+    }
+
+    // Validate dates
+    if (!startDate || !endDate) {
+      return res.status(400).json({ message: 'Start date and end date are required' });
+    }
+
+    const parsedStart = new Date(startDate + 'T00:00:00.000Z');
+    const parsedEnd = new Date(endDate + 'T23:59:59.999Z');
+
+    if (isNaN(parsedStart.getTime()) || isNaN(parsedEnd.getTime())) {
+      return res.status(400).json({ message: 'Invalid date format' });
+    }
+
+    // Build query
+    let departmentFilter = { $in: accessInfo.departmentIds };
+    
+    // If specific department requested, validate access
+    if (departmentId) {
+      if (!mongoose.Types.ObjectId.isValid(departmentId)) {
+        return res.status(400).json({ message: 'Invalid department ID' });
+      }
+      if (!accessInfo.departmentIds.some(id => id.toString() === departmentId)) {
+        return res.status(403).json({ message: 'Access denied to this department' });
+      }
+      departmentFilter = departmentId;
+    }
+
+    // Fetch employees with their shifts
+    const employees = await Employee.find({
+      department: departmentFilter,
+      status: 'Working'
+    })
+    .select('employeeId name designation department shift shiftEffectiveFrom shiftValidUpto upcomingShifts')
+    .populate('department', 'name')
+    .lean();
+
+    console.log(`✅ Fetched ${employees.length} employees for shift viewer`);
+
+    // Process shift data date-wise
+    const processShiftData = (employee, startDate, endDate) => {
+      const shifts = [];
+      const currentDate = new Date(startDate);
+
+      while (currentDate <= endDate) {
+        const dateStr = currentDate.toISOString().split('T')[0];
+        const dayName = currentDate.toLocaleDateString('en-US', { weekday: 'long' });
+
+        // Determine which shift applies on this date
+        let assignedShift = 'Not Assigned';
+        let isCurrentShift = false;
+        let isUpcomingShift = false;
+
+        // Check current shift
+        if (employee.shift && employee.shiftEffectiveFrom) {
+          const effectiveFrom = new Date(employee.shiftEffectiveFrom);
+          effectiveFrom.setHours(0, 0, 0, 0);
+          const validUpto = employee.shiftValidUpto 
+            ? new Date(employee.shiftValidUpto) 
+            : new Date('9999-12-31');
+          validUpto.setHours(23, 59, 59, 999);
+
+          const checkDate = new Date(currentDate);
+          checkDate.setHours(12, 0, 0, 0);
+
+          if (checkDate >= effectiveFrom && checkDate <= validUpto) {
+            assignedShift = employee.shift;
+            isCurrentShift = true;
+          }
+        }
+
+        // Check upcoming shifts
+        if (employee.upcomingShifts && employee.upcomingShifts.length > 0) {
+          for (const upcoming of employee.upcomingShifts) {
+            const effectiveFrom = new Date(upcoming.effectiveFrom);
+            effectiveFrom.setHours(0, 0, 0, 0);
+            const validUpto = upcoming.validUpto 
+              ? new Date(upcoming.validUpto) 
+              : new Date('9999-12-31');
+            validUpto.setHours(23, 59, 59, 999);
+
+            const checkDate = new Date(currentDate);
+            checkDate.setHours(12, 0, 0, 0);
+
+            if (checkDate >= effectiveFrom && checkDate <= validUpto) {
+              assignedShift = upcoming.shift;
+              isCurrentShift = false;
+              isUpcomingShift = true;
+              break; // Use the first matching upcoming shift
+            }
+          }
+        }
+
+        shifts.push({
+          date: dateStr,
+          day: dayName,
+          shift: assignedShift,
+          isCurrentShift,
+          isUpcomingShift
+        });
+
+        currentDate.setDate(currentDate.getDate() + 1);
+      }
+
+      return shifts;
+    };
+
+    // Build response data
+    const shiftData = employees.map(emp => ({
+      employeeId: emp.employeeId,
+      name: emp.name,
+      designation: emp.designation,
+      department: emp.department ? {
+        _id: emp.department._id,
+        name: emp.department.name
+      } : null,
+      shifts: processShiftData(emp, parsedStart, parsedEnd)
+    }));
+
+    // Group by department and shift for summary
+    const summary = {};
+    accessInfo.departments.forEach(dept => {
+      summary[dept.name] = {
+        departmentId: dept._id,
+        'Shift A (06:00-14:30)': {},
+        'Shift B (14:00-22:30)': {},
+        'Shift C (22:00-06:30)': {},
+        'General (09:00-17:30)': {},
+        'Not Assigned': {}
+      };
+    });
+
+   // Populate summary
+shiftData.forEach(emp => {
+  if (!emp.department) {
+    console.warn(`Employee ${emp.employeeId} has no department`);
+    return;
+  }
+  
+  const deptName = emp.department.name;
+  
+  // Ensure department exists in summary
+  if (!summary[deptName]) {
+    console.warn(`Department "${deptName}" not found in summary. Available: ${Object.keys(summary).join(', ')}`);
+    return;
+  }
+  
+  emp.shifts.forEach(shiftInfo => {
+    const shift = shiftInfo.shift;
+    
+    // Map shift to valid key, default to 'Not Assigned'
+    const validShifts = [
+      'Shift A (06:00-14:30)',
+      'Shift B (14:00-22:30)',
+      'Shift C (22:00-06:30)',
+      'General (09:00-17:30)',
+      'General (09:00-17:30)',
+            'Not Assigned'
+    ];
+    
+    const shiftKey = validShifts.includes(shift) ? shift : 'Not Assigned';
+    
+    // Initialize date entry if it doesn't exist
+    if (!summary[deptName][shiftKey][shiftInfo.date]) {
+      summary[deptName][shiftKey][shiftInfo.date] = {
+        date: shiftInfo.date,
+        day: shiftInfo.day,
+        employees: []
+      };
+    }
+    
+    // Add employee to the date entry
+    summary[deptName][shiftKey][shiftInfo.date].employees.push({
+      employeeId: emp.employeeId,
+      name: emp.name,
+      designation: emp.designation,
+      isCurrentShift: shiftInfo.isCurrentShift,
+      isUpcomingShift: shiftInfo.isUpcomingShift
+    });
+  });
+});
+
+    res.json({
+      employeeId: user.employeeId,
+      userName: user.name,
+      accessibleDepartments: accessInfo.departmentNames,
+      dateRange: {
+        start: startDate,
+        end: endDate
+      },
+      detailedData: shiftData,
+      summary: summary
+    });
+
+  } catch (err) {
+    console.error('Error fetching shift viewer data:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Fetch shift summary for a specific date
+router.get('/shift-viewer/date-summary/:date', auth, async (req, res) => {
+  try {
+    const { date } = req.params;
+    const { departmentId } = req.query;
+
+    // Validate user access
+    const user = await Employee.findById(req.user.id).select('employeeId name');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    const accessInfo = await getAccessibleDepartments(user.employeeId);
+    if (!accessInfo) {
+      return res.status(403).json({ message: 'Access denied to shift viewer' });
+    }
+
+    // Validate date
+    const targetDate = new Date(date + 'T12:00:00.000Z');
+    if (isNaN(targetDate.getTime())) {
+      return res.status(400).json({ message: 'Invalid date format' });
+    }
+
+    // Build query
+    let departmentFilter = { $in: accessInfo.departmentIds };
+    if (departmentId) {
+      if (!mongoose.Types.ObjectId.isValid(departmentId)) {
+        return res.status(400).json({ message: 'Invalid department ID' });
+      }
+      if (!accessInfo.departmentIds.some(id => id.toString() === departmentId)) {
+        return res.status(403).json({ message: 'Access denied to this department' });
+      }
+      departmentFilter = departmentId;
+    }
+
+    // Fetch employees
+    const employees = await Employee.find({
+      department: departmentFilter,
+      status: 'Working'
+    })
+    .select('employeeId name designation department shift shiftEffectiveFrom shiftValidUpto upcomingShifts')
+    .populate('department', 'name')
+    .lean();
+
+    // Categorize by shift
+    const shiftCategories = {
+      'Shift A (06:00-14:30)': [],
+      'Shift B (14:00-22:30)': [],
+      'Shift C (22:00-06:30)': [],
+      'General (09:00-17:30)': [],
+      'Not Assigned': []
+    };
+
+    employees.forEach(emp => {
+      let assignedShift = 'Not Assigned';
+      let shiftSource = null;
+
+      // Check current shift
+      if (emp.shift && emp.shiftEffectiveFrom) {
+        const effectiveFrom = new Date(emp.shiftEffectiveFrom);
+        effectiveFrom.setHours(0, 0, 0, 0);
+        const validUpto = emp.shiftValidUpto 
+          ? new Date(emp.shiftValidUpto) 
+          : new Date('9999-12-31');
+        validUpto.setHours(23, 59, 59, 999);
+
+        if (targetDate >= effectiveFrom && targetDate <= validUpto) {
+          assignedShift = emp.shift;
+          shiftSource = 'current';
+        }
+      }
+
+      // Check upcoming shifts (override current if applicable)
+      if (emp.upcomingShifts && emp.upcomingShifts.length > 0) {
+        for (const upcoming of emp.upcomingShifts) {
+          const effectiveFrom = new Date(upcoming.effectiveFrom);
+          effectiveFrom.setHours(0, 0, 0, 0);
+          const validUpto = upcoming.validUpto 
+            ? new Date(upcoming.validUpto) 
+            : new Date('9999-12-31');
+          validUpto.setHours(23, 59, 59, 999);
+
+          if (targetDate >= effectiveFrom && targetDate <= validUpto) {
+            assignedShift = upcoming.shift;
+            shiftSource = 'upcoming';
+            break;
+          }
+        }
+      }
+
+      const category = shiftCategories[assignedShift] ? assignedShift : 'Not Assigned';
+      shiftCategories[category].push({
+        employeeId: emp.employeeId,
+        name: emp.name,
+        designation: emp.designation,
+        department: emp.department ? emp.department.name : 'Unknown',
+        shiftSource
+      });
+    });
+
+    res.json({
+      date: date,
+      day: targetDate.toLocaleDateString('en-US', { weekday: 'long' }),
+      departmentFilter: departmentId || 'All Accessible Departments',
+      shifts: shiftCategories,
+      totalEmployees: employees.length
+    });
+
+  } catch (err) {
+    console.error('Error fetching date summary:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
 
 export default router;

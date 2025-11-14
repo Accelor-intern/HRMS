@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useContext, useCallback, useMemo } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
 import ContentLayout from './ContentLayout';
@@ -30,34 +30,48 @@ import {
   DialogTitle,
   DialogFooter,
 } from '../components/ui/dialog';
+import { 
+  Calendar as CalendarIcon, 
+  List, 
+  ChevronDown, 
+  Filter as FilterIcon,
+  X,
+  Clock,
+  User,
+  Building
+} from 'lucide-react';
+import { debounce } from 'lodash';
 
-// Helper to normalize department field from any format to { _id, name }
+
+// Replace the normalizeDepartment function
 const normalizeDepartment = (deptField, departmentsList = []) => {
-  // Case 1: Already normalized object
+  // If already an object with _id and name, return as is
   if (deptField && typeof deptField === 'object' && deptField._id && deptField.name) {
     return deptField;
   }
-
-  // Case 2: String (ObjectId)
-  if (typeof deptField === 'string') {
+  
+  // If it's a string ID
+  if (typeof deptField === 'string' && deptField.length > 0) {
     const match = departmentsList.find(d => d._id === deptField);
-    return match || { _id: deptField, name: `Dept-${deptField.slice(0,6)}...` };
+    return match || { _id: deptField, name: `Dept-${deptField.substring(0, 6)}...` };
   }
-
-  // Case 3: Array of strings
+  
+  // If it's an array of IDs
   if (Array.isArray(deptField) && deptField.length > 0) {
+    // Check if array contains objects or strings
+    if (typeof deptField[0] === 'object') {
+      return deptField; // Already normalized
+    }
+    // Array of string IDs
     return deptField.map(id => {
-      const match = departmentsList.find(d => d._id === id);
-      return match || { _id: id, name: `Dept-${id.slice(0,6)}...` };
+      if (typeof id === 'string') {
+        const match = departmentsList.find(d => d._id === id);
+        return match || { _id: id, name: `Dept-${id.substring(0, 6)}...` };
+      }
+      return id;
     });
   }
-
-  // Case 4: Array of objects (populated)
-  if (Array.isArray(deptField) && deptField.length > 0 && typeof deptField[0] === 'object') {
-    return deptField; // Assume already populated
-  }
-
-  // Default fallback
+  
   return null;
 };
 
@@ -94,24 +108,158 @@ const SHIFT_CONFIG = {
 
 const READ_ONLY_MANAGERS = ['23004'];
 
+
+// ----------  FIXED: Pure JavaScript StatusBadge (exact string) ----------
+const StatusBadge = ({ status }) => {
+  const getColor = (s) => {
+    if (s.includes('AWI') || s.includes('Absent')) return 'bg-red-100 text-red-800 border-red-200';
+    if (s.includes('Allowed')) return 'bg-green-100 text-green-800 border-green-200';
+    if (s.includes('Denied')) return 'bg-red-100 text-red-800 border-red-200';
+    if (s.includes('Pending')) return 'bg-yellow-100 text-yellow-800 border-yellow-200';
+    if (s.includes('LA') || s.includes('Late')) return 'bg-orange-100 text-orange-800 border-orange-200';
+    if (s.includes('Present')) return 'bg-green-100 text-green-800 border-green-200';
+    return 'bg-gray-100 text-gray-800 border-gray-200';
+  };
+
+  return (
+    <span
+      className={`inline-block px-2 py-1 text-xs font-medium rounded-full border ${getColor(status)}`}
+    >
+      {status}   {/* Shows EXACT string from backend */}
+    </span>
+  );
+};
+
+const CalendarDayCell = ({
+  day,
+  isToday,
+  isPrivilegedUser,
+  user,
+  onClick,
+  getStatusColor,
+}) => {
+  const records = day?.records || [];
+
+  return (
+    <motion.div
+      whileTap={{ scale: 0.96 }}
+      onClick={onClick}
+      className={`
+        relative min-h-[72px] p-1.5 border rounded-lg cursor-pointer
+        ${!day ? 'bg-gray-50' : records.length ? 'bg-white hover:shadow-sm' : 'bg-gray-50'}
+        ${isToday ? 'ring-2 ring-blue-500 ring-offset-1' : ''}
+      `}
+    >
+      {day && (
+        <>
+          {/* Day number */}
+          <div className="font-bold text-xs text-gray-900 mb-0.5">
+            {new Date(day.date).getDate()}
+          </div>
+
+          {/* Records (max 2 visible, +X more if needed) */}
+          <div className="space-y-0.5 text-[10px] leading-tight overflow-hidden">
+            {records.slice(0, 2).map((r, i) => (
+              <div key={i} className="flex items-center gap-1">
+                {/* Pop-up colour dot */}
+                <motion.div
+                  initial={{ scale: 0 }}
+                  animate={{ scale: 1 }}
+                  transition={{ type: 'spring', stiffness: 400, damping: 10 }}
+                  className={`w-2 h-2 rounded-full ${getStatusColor(r.status)}`}
+                />
+
+                {/* Name / “You” */}
+                <span className="font-medium truncate flex-1">
+                  {isPrivilegedUser
+                    ? r.name
+                    : r.employeeId === user?.employeeId
+                    ? 'You'
+                    : 'Team'}
+                </span>
+
+                {/* Time */}
+                <span className="text-gray-600">
+                  {r.timeIn || '-'} – {r.timeOut || '-'}
+                </span>
+              </div>
+            ))}
+
+            {records.length > 2 && (
+              <div className="text-blue-600 font-medium">
+                +{records.length - 2} more
+              </div>
+            )}
+          </div>
+        </>
+      )}
+    </motion.div>
+  );
+};
+
 function Attendance() {
   const { user } = useContext(AuthContext);
- const initialFilters = useMemo(
-  () => ({
-    employeeId: '',  // 🔥 CHANGED: Don't pre-fill for managers
-    name: '',        // 🔥 CHANGED: Don't pre-fill for managers
-    departmentId:
-      user?.loginType === 'HOD' && user?.department ? user.department._id : 'all',
+  const [viewMode, setViewMode] = useState('list'); // 'list' or 'calendar'
+  const [showFilters, setShowFilters] = useState(false);
+    const [employees, setEmployees] = useState([]);
+    const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
+const [employeeSearchOpen, setEmployeeSearchOpen] = useState(false);
+
+// Define initialFilters at the top
+  const initialFilters = {
     fromDate: new Date().toISOString().split('T')[0],
     toDate: new Date().toISOString().split('T')[0],
+    departmentId: 'all',
     status: 'all',
-  }),
-  [user]
-);
-  const [attendance, setAttendance] = useState([]);
-  const [employees, setEmployees] = useState([]);
-  const [departments, setDepartments] = useState([]);
+    employeeId: '',
+    name: '',
+  };
+
+  // NOW declare filters
   const [filters, setFilters] = useState(initialFilters);
+
+// NOW you can safely use filters in useMemo
+  const filterMemo = useMemo(() => {
+    const base = {
+      ...filters,
+      fromDate:
+        viewMode === 'calendar'
+          ? new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+              .toISOString()
+              .split('T')[0]
+          : new Date().toISOString().split('T')[0],
+      toDate:
+        viewMode === 'calendar'
+          ? new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0)
+              .toISOString()
+              .split('T')[0]
+          : new Date().toISOString().split('T')[0],
+    };
+    if (filters.employeeId) base.employeeId = filters.employeeId;
+    if (filters.name) base.name = filters.name;
+    return base;
+  }, [filters.employeeId, filters.name, viewMode, filters]);
+
+   // Replace the filteredEmployees useMemo
+const filteredEmployees = useMemo(() => {
+  if (!employeeSearchQuery.trim() || employeeSearchQuery.trim().length < 2) return [];
+  const q = employeeSearchQuery.toLowerCase();
+  return employees.filter((emp) => {
+    return (
+      emp.employeeId.toLowerCase().includes(q) ||
+      emp.name.toLowerCase().includes(q)
+    );
+  }).slice(0, 10); // Limit to 10 results for performance
+}, [employeeSearchQuery, employees]);
+
+
+
+
+
+  const [attendance, setAttendance] = useState([]);
+
+  const [departments, setDepartments] = useState([]);
+ // const [filters, setFilters] = useState(initialFilters);
   const [availableStatuses, setAvailableStatuses] = useState(['all']);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -129,17 +277,10 @@ function Attendance() {
   const [rejectionReason, setRejectionReason] = useState('');
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [apologyCounts, setApologyCounts] = useState({});
-const [isManager, setIsManager] = useState(false); // 🔥 NEW: Track if user is a manager
+  const [isManager, setIsManager] = useState(false);
+  const [managerSearchQuery, setManagerSearchQuery] = useState('');
 
-  const fetchDepartments = useCallback(async () => {
-    try {
-      const res = await api.get('/departments');
-      setDepartments(res.data);
-    } catch (err) {
-      console.error('Error fetching departments:', err);
-      setError('Failed to load departments');
-    }
-  }, []);
+
 
   const formatDateDisplay = (dateStr) => {
     const dateUTC = new Date(dateStr);
@@ -152,102 +293,90 @@ const [isManager, setIsManager] = useState(false); // 🔥 NEW: Track if user is
   };
 
   const fetchAttendance = useCallback(async (filterParams) => {
-  setLoading(true);
-  setError(null);
-  
-  try {
-    const normalizedFilters = { ...filterParams };
+    setLoading(true);
+    setError(null);
     
-    // Auto-fill toDate if missing
-    if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
-      normalizedFilters.toDate = normalizedFilters.fromDate;
-    }
-    
-    // Validate date range
-    if (
-      normalizedFilters.fromDate &&
-      normalizedFilters.toDate &&
-      new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
-    ) {
-      setError('To Date cannot be earlier than From Date.');
-      setLoading(false);
-      return;
-    }
-    
-    // 🔥 FIX: Remove 'all' and empty values from filters
-    if (normalizedFilters.departmentId === 'all') {
-      delete normalizedFilters.departmentId;
-    }
-    if (normalizedFilters.status === 'all') {
-      delete normalizedFilters.status;
-    }
-    if (!normalizedFilters.employeeId || normalizedFilters.employeeId.trim() === '') {
-      delete normalizedFilters.employeeId;
-    }
-    if (!normalizedFilters.name || normalizedFilters.name.trim() === '') {
-      delete normalizedFilters.name;
-    }
-
-    console.log('📡 Fetching attendance with filters:', normalizedFilters);
-
-    // Fetch attendance data
-    const res = await api.get('/attendance', { params: normalizedFilters });
-    const attendanceData = res.data.attendance || [];
-    
-    console.log(`✅ Received ${attendanceData.length} attendance records`);
-    
-    setAttendance(attendanceData);
-    setTotal(res.data.total || 0);
-
-    // Update available statuses for Employee view
-    if (user?.loginType === 'Employee') {
-      const uniqueStatuses = [
-        'all',
-        ...new Set(attendanceData.map((record) => record.status.split(' & ')[0])),
-      ];
-      setAvailableStatuses(uniqueStatuses);
-    }
-
-    // Fetch absence alerts for Admin
-    if (user?.loginType === 'Admin') {
-      try {
-        const alertsRes = await api.get('/attendance/absence-alerts');
-        const alerts = alertsRes.data.reduce((acc, alert) => {
-          acc[alert.employeeId] = alert;
-          return acc;
-        }, {});
-        setAbsenceAlerts(alerts);
-      } catch (err) {
-        console.warn('Could not fetch absence alerts:', err.message);
-      }
-    }
-
-    // Fetch apology counts
     try {
-      const currentMonth = new Date().toISOString().slice(0, 7); // "2025-01"
-      const countsRes = await api.get('/attendance/apology-counts', {
-        params: { month: currentMonth },
-      });
-      setApologyCounts(countsRes.data || {});
-    } catch (err) {
-      console.warn('Could not fetch apology counts:', err.message);
-      setApologyCounts({});
-    }
+      const normalizedFilters = { ...filterParams };
+      
+      if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
+        normalizedFilters.toDate = normalizedFilters.fromDate;
+      }
+      
+      if (
+        normalizedFilters.fromDate &&
+        normalizedFilters.toDate &&
+        new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
+      ) {
+        setError('To Date cannot be earlier than From Date.');
+        setLoading(false);
+        return;
+      }
+      
+      if (normalizedFilters.departmentId === 'all') {
+        delete normalizedFilters.departmentId;
+      }
+      if (normalizedFilters.status === 'all') {
+        delete normalizedFilters.status;
+      }
+      if (!normalizedFilters.employeeId || normalizedFilters.employeeId.trim() === '') {
+        delete normalizedFilters.employeeId;
+      }
+      if (!normalizedFilters.name || normalizedFilters.name.trim() === '') {
+        delete normalizedFilters.name;
+      }
 
-    // Set error message if no records found
-    if (attendanceData.length === 0) {
-      setError('No attendance records found for the selected filters.');
-    } else {
-      setError(null); // 🔥 FIX: Clear error when records are found
+      const res = await api.get('/attendance', { params: normalizedFilters });
+      const attendanceData = res.data.attendance || [];
+      
+      setAttendance(attendanceData);
+      setTotal(res.data.total || 0);
+
+      if (user?.loginType === 'Employee') {
+        const uniqueStatuses = [
+          'all',
+          ...new Set(attendanceData.map((record) => record.status.split(' & ')[0])),
+        ];
+        setAvailableStatuses(uniqueStatuses);
+      }
+
+      if (user?.loginType === 'Admin') {
+        try {
+          const alertsRes = await api.get('/attendance/absence-alerts');
+          const alerts = alertsRes.data.reduce((acc, alert) => {
+            acc[alert.employeeId] = alert;
+            return acc;
+          }, {});
+          setAbsenceAlerts(alerts);
+        } catch (err) {
+          console.warn('Could not fetch absence alerts:', err.message);
+        }
+      }
+
+      try {
+        const currentMonth = new Date().toISOString().slice(0, 7);
+        const countsRes = await api.get('/attendance/apology-counts', {
+          params: { month: currentMonth },
+        });
+        setApologyCounts(countsRes.data || {});
+      } catch (err) {
+        console.warn('Could not fetch apology counts:', err.message);
+        setApologyCounts({});
+      }
+
+      if (attendanceData.length === 0) {
+        setError('No attendance records found for the selected filters.');
+      } else {
+        setError(null);
+      }
+      
+    } catch (err) {
+      console.error('Error fetching attendance:', err);
+      setError(err.response?.data?.message || 'Failed to fetch attendance data');
+    } finally {
+      setLoading(false);
     }
-    
-  } catch (err) {
-    console.error('Error fetching attendance:', err);
-    setError(err.response?.data?.message || 'Failed to fetch attendance data');
-  } finally {
-    setLoading(false);
-  }
-}, [user?.loginType]); // 🔥 FIX: Only depend on loginType, not entire user object
+  }, [user?.loginType]);
 
   const fetchEmployees = useCallback(async () => {
     try {
@@ -259,54 +388,68 @@ const [isManager, setIsManager] = useState(false); // 🔥 NEW: Track if user is
     }
   }, [user?.department?._id]);
 
+  const fetchAllEmployees = useCallback(async () => {
+  if (!['HOD', 'CEO', 'Admin'].includes(user?.loginType)) return;
+  try {
+    const res = await api.get('/employees');
+    setEmployees(res.data);
+  } catch (err) {
+    console.error('Failed to fetch all employees:', err);
+  }
+}, [user?.loginType]);
+
   useEffect(() => {
     if (user?.loginType === 'HOD' && user?.department?._id) {
       fetchEmployees();
     }
   }, [user, fetchEmployees]);
-useEffect(() => {
-  const initializeData = async () => {
-    if (!user) return;
 
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    const initializeData = async () => {
+      if (!user) return;
 
-    try {
-      console.log('🚀 Initializing Attendance page');
+      setLoading(true);
+      setError(null);
 
-      // Fetch departments
-      let fullDeptList = [];
       try {
-        const deptRes = await api.get('/departments');
-        fullDeptList = deptRes.data.filter(dept => dept._id && dept.name?.trim() !== '');
-        setDepartments(fullDeptList);
-      } catch (err) {
-        console.error('Failed to fetch departments:', err.message);
-      }
-
-      // 🔥 FIXED: Check if user is a manager
-      if (user?.loginType === 'Employee') {
+        let fullDeptList = [];
         try {
-          const managedRes = await api.get(`/employees/managed-by/${user.employeeId}`);
-          const managedEmployees = managedRes.data;
+          const deptRes = await api.get('/departments');
+          fullDeptList = deptRes.data.filter(dept => dept._id && dept.name?.trim() !== '');
+          setDepartments(fullDeptList);
+        } catch (err) {
+          console.error('Failed to fetch departments:', err.message);
+        }
 
-          if (managedEmployees.length > 0) {
-            console.log(`👔 User is a MANAGER managing ${managedEmployees.length} employees`);
-            setIsManager(true);
-            setEmployees([
-              { employeeId: user.employeeId, name: user.name },
-              ...managedEmployees
-            ]);
-            
-            // 🔥 FIXED: Show ALL managed employees by default
-            await fetchAttendance({
-              fromDate: new Date().toISOString().split('T')[0],
-              toDate: new Date().toISOString().split('T')[0],
-              status: 'all',
-            });
-          } else {
-            // Regular employee - only show their own
-            setIsManager(false);
+        if (user?.loginType === 'Employee') {
+          try {
+            const managedRes = await api.get(`/employees/managed-by/${user.employeeId}`);
+            const managedEmployees = managedRes.data;
+
+            if (managedEmployees.length > 0) {
+              setIsManager(true);
+              setEmployees([
+                { employeeId: user.employeeId, name: user.name },
+                ...managedEmployees
+              ]);
+              
+              await fetchAttendance({
+                fromDate: new Date().toISOString().split('T')[0],
+                toDate: new Date().toISOString().split('T')[0],
+                status: 'all',
+              });
+            } else {
+              setIsManager(false);
+              await fetchAttendance({
+                employeeId: user.employeeId,
+                name: user.name,
+                fromDate: new Date().toISOString().split('T')[0],
+                toDate: new Date().toISOString().split('T')[0],
+                status: 'all',
+              });
+            }
+          } catch (err) {
+            console.warn('Could not fetch managed employees:', err.message);
             await fetchAttendance({
               employeeId: user.employeeId,
               name: user.name,
@@ -315,127 +458,484 @@ useEffect(() => {
               status: 'all',
             });
           }
-        } catch (err) {
-          console.warn('Could not fetch managed employees:', err.message);
+    } else if (user?.loginType === 'HOD' && user?.department) {
+  // Get department ID correctly
+  const deptId = typeof user.department === 'object' ? user.department._id : user.department;
+  
+  if (deptId) {
+    try {
+      // Fetch employees for HOD's department
+      const empRes = await api.get(`/employees/by-department/${deptId}`);
+      console.log('HOD Employees:', empRes.data); // Debug log
+      setEmployees(empRes.data);
+      
+      // Set departments for display
+      if (typeof user.department === 'object') {
+        setDepartments([user.department]);
+      } else {
+        const deptMatch = fullDeptList.find(d => d._id === deptId);
+        setDepartments(deptMatch ? [deptMatch] : []);
+      }
+    } catch (err) {
+      console.error('Could not fetch employees by department:', err.message);
+      setEmployees([]);
+    }
+  }
+
+  // Fetch attendance for the department
+  await fetchAttendance({
+    departmentId: deptId || 'all',
+    fromDate: new Date().toISOString().split('T')[0],
+    toDate: new Date().toISOString().split('T')[0],
+    status: 'all',
+  });
+} else if (user) {
+  if (['HOD', 'CEO', 'Admin'].includes(user?.loginType)) {
+  await fetchAllEmployees();
+}
           await fetchAttendance({
-            employeeId: user.employeeId,
-            name: user.name,
             fromDate: new Date().toISOString().split('T')[0],
             toDate: new Date().toISOString().split('T')[0],
             status: 'all',
           });
         }
+      } catch (err) {
+        console.error('Error initializing Attendance page:', err);
+        setError('Failed to load attendance data');
+      } finally {
+        setLoading(false);
       }
-      
-      // HOD logic (unchanged)
-      else if (user?.loginType === 'HOD' && user?.department) {
-        let hodDepts = normalizeDepartment(user.department, fullDeptList);
-        
-        if (!Array.isArray(hodDepts)) {
-          hodDepts = hodDepts ? [hodDepts] : [];
+    };
+
+    initializeData();
+  }, [user?.employeeId, user?.loginType]);
+
+useEffect(() => {
+  if (!user) return;
+
+  // **First load – only today’s data (fast)**
+  const today = new Date().toISOString().split('T')[0];
+  fetchAttendance({ fromDate: today, toDate: today });
+}, [user]);
+
+// Debounced version for every filter / view change
+const debouncedFetch = useCallback(
+  debounce((params) => fetchAttendance(params), 400),
+  [fetchAttendance]
+);
+
+ const handleChange = (name, value) => {
+  setFilters(prev => ({ ...prev, [name]: value }));
+  // Don't fetch here - only update state
+};
+
+const handleFilter = () => {
+  if (filters.employeeId && !/^[A-Za-z0-9]+$/.test(filters.employeeId)) {
+    setError('Invalid Employee ID format.');
+    return;
+  }
+  setCurrentPage(1);
+  setError(null); // Clear any previous errors
+  fetchAttendance(filters); // Only fetch when Apply is clicked
+  setShowFilters(false);
+};
+
+const clearFilters = () => {
+  const clearedFilters = { ...initialFilters };
+  
+  // ✅ If in calendar view, set month range
+  if (viewMode === 'calendar') {
+    const firstDay = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+    const lastDay = new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0);
+    clearedFilters.fromDate = firstDay.toISOString().split('T')[0];
+    clearedFilters.toDate = lastDay.toISOString().split('T')[0];
+  }
+  
+  setFilters(clearedFilters);
+  setEmployeeSearchQuery('');
+  setEmployeeSearchOpen(false);
+  fetchAttendance(clearedFilters);
+};
+const handleDownload = async () => {
+  try {
+    const params = new URLSearchParams();
+    
+    // Format dates properly for backend
+    if (filters.fromDate) {
+      const fromDate = new Date(filters.fromDate);
+      params.set('fromDate', fromDate.toISOString().split('T')[0]);
+    }
+    if (filters.toDate) {
+      const toDate = new Date(filters.toDate);
+      params.set('toDate', toDate.toISOString().split('T')[0]);
+    }
+    if (filters.departmentId && filters.departmentId !== 'all')
+      params.set('departmentId', filters.departmentId);
+    if (filters.status && filters.status !== 'all') 
+      params.set('status', filters.status);
+    if (filters.employeeId?.trim()) 
+      params.set('employeeId', filters.employeeId.trim());
+    if (filters.name?.trim()) 
+      params.set('name', filters.name.trim());
+
+    // Use fetch with full URL including base URL
+    const baseURL = api.defaults.baseURL || 'http://localhost:5173';
+    const url = `${baseURL}/attendance/download?${params.toString()}`;
+    
+    const res = await fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers: {
+        'Authorization': `Bearer ${localStorage.getItem('token') || ''}`
+      }
+    });
+
+    if (!res.ok) {
+      throw new Error(`Download failed with status ${res.status}`);
+    }
+
+    const blob = await res.blob();
+    const downloadUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = downloadUrl;
+    a.download = `Attendance_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(downloadUrl);
+    document.body.removeChild(a);
+    
+    setError(null);
+  } catch (e) {
+    console.error('Download error:', e);
+    setError(`Failed to download file: ${e.message}`);
+  }
+};
+
+  const formatTime = (minutes) => {
+    if (!minutes) return '00:00';
+    const hours = Math.floor(minutes / 60);
+    const mins = minutes % 60;
+    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
+  };
+
+  const calculateTotalTime = (timeIn, timeOut) => {
+    if (!timeIn || !timeOut) return '00:00';
+    const [inHours, inMins] = timeIn.split(':').map(Number);
+    let [outHours, outMins] = timeOut.split(':').map(Number);
+    if (outHours < inHours) outHours += 24;
+    const totalMins = (outHours * 60 + outMins) - (inHours * 60 + inMins);
+    return formatTime(Math.max(0, totalMins));
+  };
+
+  const isLateArrivalEligibleForShift = (timeIn, logDate, shift) => {
+    if (!timeIn || !logDate) return false;
+
+    const config = SHIFT_CONFIG[shift] || SHIFT_CONFIG['General (09:00-17:30)'];
+    const [hours, mins] = timeIn.split(':').map(Number);
+    let totalMins = hours * 60 + mins;
+
+    if (shift === 'Shift C (22:00-06:30)' && hours < 12) {
+      totalMins += 24 * 60;
+    }
+
+    const toMinutes = (time) => {
+      const [h, m] = time.split(':').map(Number);
+      let mins = h * 60 + m;
+      if (shift === 'Shift C (22:00-06:30)' && h < 12) {
+        mins += 24 * 60;
+      }
+      return mins;
+    };
+
+    const firstHalfStartMins = toMinutes(config.firstHalfStart);
+    const firstHalfLateMins = toMinutes(config.firstHalfLateWindow);
+    const secondHalfStartMins = toMinutes(config.secondHalfStart);
+    const secondHalfLateMins = toMinutes(config.secondHalfLateWindow);
+
+    const now = new Date();
+    const currentIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+    const logDateUTC = new Date(logDate);
+    const logDateIST = new Date(logDateUTC.getTime() + 5.5 * 60 * 60 * 1000);
+    const timeDiff = currentIST.getTime() - logDateIST.getTime();
+    const within24Hours = timeDiff >= 0 && timeDiff <= 24 * 60 * 60 * 1000;
+
+   // First half: > 09:00 and <= 09:01 → i.e., 09:00:01 to 09:01:00
+const isFirstHalfLate = totalMins > firstHalfStartMins && totalMins <= firstHalfLateMins;
+
+// Second half: > 13:30 and <= 13:40
+const isSecondHalfLate = totalMins > secondHalfStartMins && totalMins <= secondHalfLateMins;
+
+return within24Hours && (isFirstHalfLate || isSecondHalfLate);
+  };
+
+  const handleApologizeClick = (record) => {
+    const employeeApologyCount = apologyCounts[record.employeeId]?.count || 0;
+    if (employeeApologyCount >= 3) {
+      setError('You have reached the maximum number of apologies (3) for this month.');
+      return;
+    }
+    setSelectedRecord(record);
+    setApologizeOpen(true);
+  };
+
+  const handleApologizeSubmit = async () => {
+    if (!reason.trim()) {
+      setError('Reason for Late Arrival is required.');
+      return;
+    }
+    
+    setLoading(true);
+    try {
+      const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
+      const config = SHIFT_CONFIG[shift];
+      const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
+      let totalMins = inHours * 60 + inMins;
+
+      if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
+        totalMins += 24 * 60;
+      }
+
+      const toMinutes = (time) => {
+        const [h, m] = time.split(':').map(Number);
+        let mins = h * 60 + m;
+        if (shift === 'Shift C (22:00-06:30)' && h < 12) {
+          mins += 24 * 60;
         }
+        return mins;
+      };
 
-        const validDepts = hodDepts.filter(d => d && d.name && d.name !== 'Unknown');
-        setDepartments(validDepts.length > 0 ? validDepts : [{ _id: '', name: 'Unknown' }]);
+      const secondHalfStartMins = toMinutes(config.secondHalfStart);
 
-        const deptIds = validDepts.map(d => d._id).filter(Boolean);
-        if (deptIds.length > 0) {
-          try {
-            const empRes = await api.get(`/employees/by-department/${deptIds[0]}`);
-            setEmployees(empRes.data);
-          } catch (err) {
-            console.warn('Could not fetch employees by department:', err.message);
-          }
-        }
-
-        await fetchAttendance({
-          departmentId: deptIds[0] || 'all',
-          fromDate: new Date().toISOString().split('T')[0],
-          toDate: new Date().toISOString().split('T')[0],
-          status: 'all',
-        });
-      }
+      let updatedStatus = selectedRecord.status;
       
-      // Admin/CEO
-      else if (user) {
-        await fetchAttendance({
-          fromDate: new Date().toISOString().split('T')[0],
-          toDate: new Date().toISOString().split('T')[0],
-          status: 'all',
-        });
+      if (totalMins < secondHalfStartMins) {
+        updatedStatus = updatedStatus.replace(
+          /First Half: Present \(LA\)/, 
+          'First Half: Present (LA: Approval Pending)'
+        );
+      } else {
+        updatedStatus = updatedStatus.replace(
+          /Second Half: Present \(LA\)/, 
+          'Second Half: Present (LA: Approval Pending)'
+        );
       }
+
+      await api.put(`/attendance/${selectedRecord._id}`, {
+        status: updatedStatus,
+        laApproval: 'Pending',
+        laReason: reason,
+      });
+
+      setAttendance(
+        attendance.map((a) =>
+          a._id === selectedRecord._id
+            ? { ...a, status: updatedStatus, laApproval: 'Pending', laReason: reason }
+            : a
+        )
+      );
+
+      try {
+        const apologyRes = await api.post('/attendance/apology', {
+          employeeId: selectedRecord.employeeId
+        });
+        setApologyCounts(prev => ({
+          ...prev,
+          [selectedRecord.employeeId]: { count: apologyRes.data.count }
+        }));
+      } catch (err) {
+        console.error('Failed to record apology:', err.response?.data?.message);
+        setError(err.response?.data?.message || 'Failed to submit apology - limit may be reached');
+        setLoading(false);
+        return;
+      }
+
+      setApologizeOpen(false);
+      setReason('');
+      setError(null);
+      alert('Apology submitted successfully');
     } catch (err) {
-      console.error('Error initializing Attendance page:', err);
-      setError('Failed to load attendance data');
+      console.error('Error submitting apology:', err);
+      setError(err.response?.data?.message || 'Failed to submit apology');
     } finally {
       setLoading(false);
     }
   };
 
-  initializeData();
-}, [user?.employeeId, user?.loginType]); // 🔥 FIXED: Only depend on employeeId and loginType
-
-  useEffect(() => {
-    const fetchEmployeeRoles = async () => {
-      const roles = {};
-      for (const record of attendance) {
-        if (
-          !employeeRoles[record.employeeId] &&
-          user?.loginType === 'CEO' &&
-          record.laApproval === 'Pending'
-        ) {
-          try {
-            const res = await api.get(`/employees/${record.employeeId}`);
-            roles[record.employeeId] = res.data.loginType;
-          } catch (err) {
-            console.error(`Error fetching role for ${record.employeeId}:`, err);
-            roles[record.employeeId] = null;
-          }
-        }
-      }
-      if (Object.keys(roles).length > 0) {
-        setEmployeeRoles((prev) => ({ ...prev, ...roles }));
-      }
-    };
-    fetchEmployeeRoles();
-  }, [attendance, user, employeeRoles]);
-
-  const handleChange = (name, value) => {
-    setFilters({ ...filters, [name]: value });
+  const handleApproveClick = (record) => {
+    setSelectedRecord(record);
+    setApprovalOpen(true);
   };
 
-  const handleFilter = () => {
-    if (filters.employeeId && !/^[A-Za-z0-9]+$/.test(filters.employeeId)) {
-      setError('Invalid Employee ID format.');
+  const handleApproveSubmit = async () => {
+    if (!approvalReason.trim()) {
+      setError('Reason for approval is required.');
       return;
     }
-    setCurrentPage(1);
-    fetchAttendance(filters);
-  };
-
-  const handleDownload = async () => {
+    setLoading(true);
     try {
-      const normalizedFilters = { ...filters };
-      if (normalizedFilters.departmentId === 'all') {
-        delete normalizedFilters.departmentId;
+      const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
+      const config = SHIFT_CONFIG[shift];
+      const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
+      let totalMins = inHours * 60 + inMins;
+
+      if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
+        totalMins += 24 * 60;
       }
-      delete normalizedFilters.status;
-      const res = await api.get('/attendance/download', {
-        params: normalizedFilters,
-        responseType: 'blob',
+
+      const toMinutes = (time) => {
+        const [h, m] = time.split(':').map(Number);
+        let mins = h * 60 + m;
+        if (shift === 'Shift C (22:00-06:30)' && h < 12) {
+          mins += 24 * 60;
+        }
+        return mins;
+      };
+
+      const secondHalfStartMins = toMinutes(config.secondHalfStart);
+
+      let updatedStatus = selectedRecord.status;
+      if (totalMins < secondHalfStartMins) {
+        updatedStatus = updatedStatus.replace(
+          /First Half: Present \(LA: Approval Pending\)/,
+          'First Half: Present (LA: Allowed)'
+        );
+      } else {
+        updatedStatus = updatedStatus.replace(
+          /Second Half: Present \(LA: Approval Pending\)/,
+          'Second Half: Present (LA: Allowed)'
+        );
+      }
+
+      await api.put(`/attendance/${selectedRecord._id}`, {
+        status: updatedStatus,
+        laApproval: 'Allowed',
+        laReason: selectedRecord.laReason,
+        approvalReason: approvalReason,
       });
-      const url = window.URL.createObjectURL(new Blob([res.data]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `attendance_${filters.fromDate}.xlsx`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
+
+      setAttendance(
+        attendance.map((a) =>
+          a._id === selectedRecord._id
+            ? { ...a, status: updatedStatus, laApproval: 'Allowed', approvalReason }
+            : a
+        )
+      );
+
+      setApprovalOpen(false);
+      setApprovalReason('');
+      setError(null);
+      alert('Request approved successfully');
     } catch (err) {
-      console.error('Error downloading Excel:', err);
-      setError('Failed to download attendance report');
+      console.error('Error approving:', err);
+      setError(err.response?.data?.message || 'Failed to approve');
+    } finally {
+      setLoading(false);
     }
   };
+
+  const handleRejectClick = (record) => {
+    setSelectedRecord(record);
+    setRejectionOpen(true);
+  };
+
+  const handleRejectSubmit = async () => {
+    if (!rejectionReason.trim()) {
+      setError('Reason for rejection is required.');
+      return;
+    }
+    setLoading(true);
+    try {
+      const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
+      const config = SHIFT_CONFIG[shift];
+      const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
+      let totalMins = inHours * 60 + inMins;
+
+      if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
+        totalMins += 24 * 60;
+      }
+
+      const toMinutes = (time) => {
+        const [h, m] = time.split(':').map(Number);
+        let mins = h * 60 + m;
+        if (shift === 'Shift C (22:00-06:30)' && h < 12) {
+          mins += 24 * 60;
+        }
+        return mins;
+      };
+
+      const secondHalfStartMins = toMinutes(config.secondHalfStart);
+
+      let updatedStatus = selectedRecord.status;
+      if (totalMins < secondHalfStartMins) {
+        updatedStatus = updatedStatus.replace(
+          /First Half: Present \(LA: Approval Pending\)/,
+          'First Half: Present (LA: Denied)'
+        );
+      } else {
+        updatedStatus = updatedStatus.replace(
+          /Second Half: Present \(LA: Approval Pending\)/,
+          'Second Half: Present (LA: Denied)'
+        );
+      }
+
+      await api.put(`/attendance/${selectedRecord._id}`, {
+        status: updatedStatus,
+        laApproval: 'Denied',
+        laReason: selectedRecord.laReason,
+        rejectionReason: rejectionReason,
+      });
+
+      setAttendance(
+        attendance.map((a) =>
+          a._id === selectedRecord._id
+            ? { ...a, status: updatedStatus, laApproval: 'Denied', rejectionReason }
+            : a
+        )
+      );
+
+      setRejectionOpen(false);
+      setRejectionReason('');
+      setError(null);
+      alert('Request rejected successfully');
+    } catch (err) {
+      console.error('Error rejecting:', err);
+      setError(err.response?.data?.message || 'Failed to reject');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleDetailsClick = (record) => {
+    setSelectedRecord(record);
+    setDetailsOpen(true);
+  };
+
+
+  const displayedAttendance = useMemo(() => {
+  let data = attendance;
+
+  // Apply manager search filter
+  if (user?.loginType === 'Employee' && isManager && managerSearchQuery?.trim()) {
+    const q = managerSearchQuery.toLowerCase().trim();
+    data = data.filter(r =>
+      r.name?.toLowerCase().includes(q) ||
+      r.employeeId?.toLowerCase().includes(q)
+    );
+  }
+
+  // Apply pagination
+  const start = (currentPage - 1) * itemsPerPage;
+  const end = start + itemsPerPage;
+  return data.slice(start, end);
+}, [
+  attendance,
+  user?.loginType,
+  isManager,
+  managerSearchQuery,
+  currentPage,
+  itemsPerPage
+]);
+
 
   const handleSendNotification = async (employeeId, alertType) => {
     try {
@@ -456,974 +956,1125 @@ useEffect(() => {
     }
   };
 
-  const paginatedAttendance = attendance.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  // Render compact mobile card view
+  const renderMobileCard = (record) => {
+    const isOwnRecord = record.employeeId === user?.employeeId;
 
-  const formatTime = (minutes) => {
-    if (!minutes) return '00:00';
-    const hours = Math.floor(minutes / 60);
-    const mins = minutes % 60;
-    return `${hours.toString().padStart(2, '0')}:${mins.toString().padStart(2, '0')}`;
-  };
+    return (
+    <motion.div
+      key={record._id}
+      initial={{ opacity: 0, y: 20 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="bg-white rounded-lg shadow-sm border border-gray-200 p-3 sm:p-4 mb-3"
+    >
+      <div className="flex items-start justify-between mb-3">
+        <div className="flex-1">
+     {!isOwnRecord && (
+  <>
+    {(['Admin', 'HOD', 'CEO'].includes(user?.loginType) || (user?.loginType === 'Employee' && employees.length > 1)) ? (
+      <>
+        <div className="flex items-center gap-2 mb-1">
+          <User className="w-4 h-4 text-gray-500" />
+          <span className="font-semibold text-gray-900 text-sm sm:text-base">{record.name}</span>
+        </div>
+        <div className="text-xs text-gray-600">{record.employeeId}</div>
+      </>
+    ) : (
+      <div className="flex items-center gap-2 mb-1">
+        <User className="w-4 h-4 text-gray-500" />
+        <span className="font-semibold text-gray-900 text-sm sm:text-base">
+          {record.employeeId === user?.employeeId ? 'You' : 'Team Member'}
+        </span>
+      </div>
+    )}
+  </>
+)}
+        </div>
+        <div className="text-xs sm:text-sm text-gray-500">{formatDateDisplay(record.logDate)}</div>
+      </div>
 
-  const calculateTotalTime = (timeIn, timeOut) => {
-    if (!timeIn || !timeOut) return '00:00';
-    const [inHours, inMins] = timeIn.split(':').map(Number);
-    let [outHours, outMins] = timeOut.split(':').map(Number);
-    if (outHours < inHours) outHours += 24; // Handle overnight shifts
-    const totalMins = (outHours * 60 + outMins) - (inHours * 60 + inMins);
-    return formatTime(Math.max(0, totalMins));
-  };
+      <div className="grid grid-cols-2 gap-3 mb-3">
+        <div className="flex items-center gap-2">
+          <Clock className="w-4 h-4 text-blue-500" />
+          <div>
+            <div className="text-xs text-gray-500">In</div>
+            <div className="text-sm font-medium">{record.timeIn || '-'}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <Clock className="w-4 h-4 text-red-500" />
+          <div>
+            <div className="text-xs text-gray-500">Out</div>
+            <div className="text-sm font-medium">{record.timeOut || '-'}</div>
+          </div>
+        </div>
+      </div>
 
- // Updated function to check if LA eligible (10-minute window only)
-const isLateArrivalEligibleForShift = (timeIn, logDate, shift) => {
-  if (!timeIn || !logDate) return false;
+      <div className="flex flex-wrap gap-2 mb-3">
+        <StatusBadge status={record.status} />
+        <span className="inline-block px-2 py-1 text-xs font-medium rounded-full bg-blue-100 text-blue-800 border border-blue-200">
+          {record.currentShift || 'General'}
+        </span>
+      </div>
 
-  const config = SHIFT_CONFIG[shift] || SHIFT_CONFIG['General (09:00-17:30)'];
-  const [hours, mins] = timeIn.split(':').map(Number);
-  let totalMins = hours * 60 + mins;
+      <div className="flex items-center justify-between text-xs text-gray-600 mb-3">
+        <span>Total: {calculateTotalTime(record.timeIn, record.timeOut)}</span>
+       {/* <span>OT: {record.otEligible ? formatTime(record.ot) : 'N/A'}</span> */}
+      </div>
 
-  // Handle Shift C overnight logic
-  if (shift === 'Shift C (22:00-06:30)' && hours < 12) {
-    totalMins += 24 * 60;
-  }
+      {/* Action Buttons */}
+      <div className="flex gap-2 flex-wrap">
+        {user?.loginType === 'Admin' && absenceAlerts[record.employeeId] && (
+          <>
+            {absenceAlerts[record.employeeId]?.days === 3 && (
+              <Button
+                onClick={() => handleSendNotification(record.employeeId, 'warning')}
+                className="flex-1 bg-yellow-600 hover:bg-yellow-700 text-white text-xs py-1 h-8"
+              >
+                Send Warning
+              </Button>
+            )}
+            {absenceAlerts[record.employeeId]?.days === 5 && (
+              <Button
+                onClick={() => handleSendNotification(record.employeeId, 'termination')}
+                className="flex-1 bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-8"
+              >
+                Terminate
+              </Button>
+            )}
+          </>
+        )}
 
-  const toMinutes = (time) => {
-    const [h, m] = time.split(':').map(Number);
-    let mins = h * 60 + m;
-    if (shift === 'Shift C (22:00-06:30)' && h < 12) {
-      mins += 24 * 60;
-    }
-    return mins;
-  };
+        {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
+          <>
+            {((user?.loginType === 'HOD' &&
+              record.employeeId !== user.employeeId &&
+              record.laApproval === 'Pending') ||
+              (user?.loginType === 'Employee' &&
+                employees.some(emp => emp.employeeId === record.employeeId) &&
+                record.employeeId !== user.employeeId &&
+                record.laApproval === 'Pending') ||
+              (user?.loginType === 'CEO' &&
+                record.laApproval === 'Pending')) && (
+              <>
+                <Button
+                  onClick={() => handleApproveClick(record)}
+                  className="flex-1 bg-green-600 hover:bg-green-700 text-white text-xs py-1 h-8"
+                >
+                  Approve
+                </Button>
+                <Button
+                  onClick={() => handleRejectClick(record)}
+                  className="flex-1 bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-8"
+                >
+                  Reject
+                </Button>
+              </>
+            )}
 
-  const firstHalfStartMins = toMinutes(config.firstHalfStart);
-  const firstHalfLateMins = toMinutes(config.firstHalfLateWindow);
-  const secondHalfStartMins = toMinutes(config.secondHalfStart);
-  const secondHalfLateMins = toMinutes(config.secondHalfLateWindow);
+            {(user?.loginType === 'HOD' ||
+              user?.loginType === 'Admin' ||
+              user?.loginType === 'Employee' ||
+              user?.loginType === 'CEO') &&
+              (record.laApproval === 'Allowed' ||
+                record.laApproval === 'Denied' ||
+                record.laApproval === 'Pending') && (
+                <Button
+                  onClick={() => handleDetailsClick(record)}
+                  className="flex-1 bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-8"
+                >
+                  Details
+                </Button>
+              )}
+          </>
+        )}
 
-  // Check if within 24 hours
-  const now = new Date();
-  const currentIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-  const logDateUTC = new Date(logDate);
-  const logDateIST = new Date(logDateUTC.getTime() + 5.5 * 60 * 60 * 1000);
-  const timeDiff = currentIST.getTime() - logDateIST.getTime();
-  const within24Hours = timeDiff >= 0 && timeDiff <= 24 * 60 * 60 * 1000;
-
-  // Check if in First Half late window (exactly 10 minutes: 09:00 to 09:10)
-  const isFirstHalfLate = totalMins >= firstHalfStartMins && totalMins <= firstHalfLateMins;
-  
-  // Check if in Second Half late window (exactly 10 minutes: 13:30 to 13:40)
-  const isSecondHalfLate = totalMins >= secondHalfStartMins && totalMins <= secondHalfLateMins;
-
-  return within24Hours && (isFirstHalfLate || isSecondHalfLate);
+   {['Employee', 'HOD'].includes(user?.loginType) &&
+  record.employeeId === user.employeeId &&
+  isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
+  (
+    // Check for any late arrival status variations
+    /Late Arrival|LA(?!\s*:)/.test(record.status) ||
+    record.status.includes('First Half: Present (LA)') || 
+    record.status.includes('Second Half: Present (LA)')
+  ) &&
+  // Exclude if already processed
+  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
+  (apologyCounts[record.employeeId]?.count || 0) < 3 && (
+    <Button
+      onClick={() => handleApologizeClick(record)}
+      className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
+    >
+      Apologize
+    </Button>
+  )}
+      </div>
+    </motion.div>
+     );
 };
 
-  const handleApologizeClick = (record) => {
-    const employeeApologyCount = apologyCounts[record.employeeId]?.count || 0;
-    if (employeeApologyCount >= 3) {
-      setError('You have reached the maximum number of apologies (3) for this month.');
-      return;
-    }
-    setSelectedRecord(record);
-    setApologizeOpen(true);
+const CalendarView = ({ attendance }) => {
+  const { user } = useContext(AuthContext);
+  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth());
+  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
+  const [selectedDate, setSelectedDate] = useState(null);
+  const [showDetailsModal, setShowDetailsModal] = useState(false);
+
+  const isPrivilegedUser =
+    ['Admin', 'HOD', 'CEO'].includes(user?.loginType) ||
+    (user?.loginType === 'Employee' && employees.length > 1);
+
+  const attendanceByDate = useMemo(() => {
+    return attendance.reduce((acc, r) => {
+      const d = r.logDate.split('T')[0];
+      (acc[d] ||= []).push(r);
+      return acc;
+    }, {});
+  }, [attendance]);
+
+  const getDaysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
+  const getFirstDayOfMonth = (y, m) => new Date(y, m, 1).getDay();
+
+  const goToPrevMonth = () => {
+    setCurrentMonth((p) => (p === 0 ? 11 : p - 1));
+    setCurrentYear((p) => p - (currentMonth === 0 ? 1 : 0));
+  };
+  const goToNextMonth = () => {
+    setCurrentMonth((p) => (p === 11 ? 0 : p + 1));
+    setCurrentYear((p) => p + (currentMonth === 11 ? 1 : 0));
   };
 
-  // Updated handleApologizeSubmit function
-const handleApologizeSubmit = async () => {
-  if (!reason.trim()) {
-    setError('Reason for Late Arrival is required.');
-    return;
+  const daysInMonth = getDaysInMonth(currentYear, currentMonth);
+  const firstDay = getFirstDayOfMonth(currentYear, currentMonth);
+  const days = [];
+
+  for (let i = 0; i < firstDay; i++) days.push(null);
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dateStr = `${currentYear}-${String(currentMonth + 1).padStart(
+      2,
+      '0'
+    )}-${String(d).padStart(2, '0')}`;
+    days.push({ date: dateStr, records: attendanceByDate[dateStr] || [] });
   }
-  
-  setLoading(true);
-  try {
-    const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
-    const config = SHIFT_CONFIG[shift];
-    const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
-    let totalMins = inHours * 60 + inMins;
 
-    // Handle Shift C overnight
-    if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
-      totalMins += 24 * 60;
+  const handleDateClick = (day) => {
+    if (day?.records?.length) {
+      setSelectedDate(day);
+      setShowDetailsModal(true);
     }
-
-    const toMinutes = (time) => {
-      const [h, m] = time.split(':').map(Number);
-      let mins = h * 60 + m;
-      if (shift === 'Shift C (22:00-06:30)' && h < 12) {
-        mins += 24 * 60;
-      }
-      return mins;
-    };
-
-    const secondHalfStartMins = toMinutes(config.secondHalfStart);
-
-    let updatedStatus = selectedRecord.status;
-    
-    // Determine if First Half or Second Half
-    if (totalMins < secondHalfStartMins) {
-      // First Half
-      updatedStatus = updatedStatus.replace(
-        /First Half: Present \(LA\)/, 
-        'First Half: Present (LA: Approval Pending)'
-      );
-    } else {
-      // Second Half
-      updatedStatus = updatedStatus.replace(
-        /Second Half: Present \(LA\)/, 
-        'Second Half: Present (LA: Approval Pending)'
-      );
-    }
-
-    await api.put(`/attendance/${selectedRecord._id}`, {
-      status: updatedStatus,
-      laApproval: 'Pending',
-      laReason: reason,
-    });
-
-    setAttendance(
-      attendance.map((a) =>
-        a._id === selectedRecord._id
-          ? { ...a, status: updatedStatus, laApproval: 'Pending', laReason: reason }
-          : a
-      )
-    );
-
-    // Record apology on backend
-    try {
-      const apologyRes = await api.post('/attendance/apology', {
-        employeeId: selectedRecord.employeeId
-      });
-      setApologyCounts(prev => ({
-        ...prev,
-        [selectedRecord.employeeId]: { count: apologyRes.data.count }
-      }));
-    } catch (err) {
-      console.error('Failed to record apology:', err.response?.data?.message);
-      setError(err.response?.data?.message || 'Failed to submit apology - limit may be reached');
-      setLoading(false);
-      return;
-    }
-
-    setApologizeOpen(false);
-    setReason('');
-    setError(null);
-    alert('Apology submitted successfully');
-  } catch (err) {
-    console.error('Error submitting apology:', err);
-    setError(err.response?.data?.message || 'Failed to submit apology');
-  } finally {
-    setLoading(false);
-  }
-};
-
-
-
-  const handleApproveClick = (record) => {
-    setSelectedRecord(record);
-    setApprovalOpen(true);
   };
 
- // Updated handleApproveSubmit function
-const handleApproveSubmit = async () => {
-  if (!approvalReason.trim()) {
-    setError('Reason for approval is required.');
-    return;
-  }
-  setLoading(true);
-  try {
-    const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
-    const config = SHIFT_CONFIG[shift];
-    const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
-    let totalMins = inHours * 60 + inMins;
-
-    if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
-      totalMins += 24 * 60;
-    }
-
-    const toMinutes = (time) => {
-      const [h, m] = time.split(':').map(Number);
-      let mins = h * 60 + m;
-      if (shift === 'Shift C (22:00-06:30)' && h < 12) {
-        mins += 24 * 60;
-      }
-      return mins;
-    };
-
-    const secondHalfStartMins = toMinutes(config.secondHalfStart);
-
-    let updatedStatus = selectedRecord.status;
-    if (totalMins < secondHalfStartMins) {
-      updatedStatus = updatedStatus.replace(
-        /First Half: Present \(LA: Approval Pending\)/,
-        'First Half: Present (LA: Allowed)'
-      );
-    } else {
-      updatedStatus = updatedStatus.replace(
-        /Second Half: Present \(LA: Approval Pending\)/,
-        'Second Half: Present (LA: Allowed)'
-      );
-    }
-
-    await api.put(`/attendance/${selectedRecord._id}`, {
-      status: updatedStatus,
-      laApproval: 'Allowed',
-      laReason: selectedRecord.laReason,
-      approvalReason: approvalReason,
-    });
-
-    setAttendance(
-      attendance.map((a) =>
-        a._id === selectedRecord._id
-          ? { ...a, status: updatedStatus, laApproval: 'Allowed', approvalReason }
-          : a
-      )
-    );
-
-    setApprovalOpen(false);
-    setApprovalReason('');
-    setError(null);
-    alert('Request approved successfully');
-  } catch (err) {
-    console.error('Error approving:', err);
-    setError(err.response?.data?.message || 'Failed to approve');
-  } finally {
-    setLoading(false);
-  }
-};
-
-  const handleRejectClick = (record) => {
-    setSelectedRecord(record);
-    setRejectionOpen(true);
-  };
-
- // Updated handleRejectSubmit function
-const handleRejectSubmit = async () => {
-  if (!rejectionReason.trim()) {
-    setError('Reason for rejection is required.');
-    return;
-  }
-  setLoading(true);
-  try {
-    const shift = selectedRecord.currentShift || 'General (09:00-17:30)';
-    const config = SHIFT_CONFIG[shift];
-    const [inHours, inMins] = selectedRecord.timeIn.split(':').map(Number);
-    let totalMins = inHours * 60 + inMins;
-
-    if (shift === 'Shift C (22:00-06:30)' && inHours < 12) {
-      totalMins += 24 * 60;
-    }
-
-    const toMinutes = (time) => {
-      const [h, m] = time.split(':').map(Number);
-      let mins = h * 60 + m;
-      if (shift === 'Shift C (22:00-06:30)' && h < 12) {
-        mins += 24 * 60;
-      }
-      return mins;
-    };
-
-    const secondHalfStartMins = toMinutes(config.secondHalfStart);
-
-    let updatedStatus = selectedRecord.status;
-    if (totalMins < secondHalfStartMins) {
-      updatedStatus = updatedStatus.replace(
-        /First Half: Present \(LA: Approval Pending\)/,
-        'First Half: Present (LA: Denied)'
-      );
-    } else {
-      updatedStatus = updatedStatus.replace(
-        /Second Half: Present \(LA: Approval Pending\)/,
-        'Second Half: Present (LA: Denied)'
-      );
-    }
-
-    await api.put(`/attendance/${selectedRecord._id}`, {
-      status: updatedStatus,
-      laApproval: 'Denied',
-      laReason: selectedRecord.laReason,
-      rejectionReason: rejectionReason,
-    });
-
-    setAttendance(
-      attendance.map((a) =>
-        a._id === selectedRecord._id
-          ? { ...a, status: updatedStatus, laApproval: 'Denied', rejectionReason }
-          : a
-      )
-    );
-
-    setRejectionOpen(false);
-    setRejectionReason('');
-    setError(null);
-    alert('Request rejected successfully');
-  } catch (err) {
-    console.error('Error rejecting:', err);
-    setError(err.response?.data?.message || 'Failed to reject');
-  } finally {
-    setLoading(false);
-  }
-};
-
-
-  const handleDetailsClick = (record) => {
-    setSelectedRecord(record);
-    setDetailsOpen(true);
+  const getStatusColor = (status) => {
+    if (status.includes('LA') || status.includes('Late')) return 'bg-yellow-500';
+    if (status.includes('Holiday') || status.includes('Gurpurab'))
+      return 'bg-gradient-to-r from-yellow-400 to-green-500';
+    if (status.includes('AWI') || status.includes('Absent')) return 'bg-orange-500';
+    if (status.includes('Present')) return 'bg-green-500';
+    return 'bg-gray-400';
   };
 
   return (
-    <ContentLayout title="Attendance List">
-      <Card className="w-full mx-auto shadow-lg border">
-        <CardContent className="p-6">
-          {error && (
-            <div className="mb-4 p-4 bg-red-100 text-red-700 rounded">{error}</div>
-          )}
+    <>
+      {/* Month navigation */}
+      <div className="flex items-center justify-between mb-3 px-2">
+        <button
+          onClick={goToPrevMonth}
+          className="p-1.5 rounded-full hover:bg-gray-100"
+        >
+          <ChevronDown className="w-4 h-4 rotate-90" />
+        </button>
+        <h2 className="text-base font-bold text-gray-900">
+          {new Date(currentYear, currentMonth).toLocaleDateString('en-US', {
+            month: 'long',
+            year: 'numeric',
+          })}
+        </h2>
+        <button
+          onClick={goToNextMonth}
+          className="p-1.5 rounded-full hover:bg-gray-100"
+        >
+          <ChevronDown className="w-4 h-4 -rotate-90" />
+        </button>
+      </div>
 
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="mb-6 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4"
+      {/* Calendar grid – 7 columns, no scroll */}
+      <div className="grid grid-cols-7 gap-1">
+        {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d) => (
+          <div
+            key={d}
+            className="text-center text-xs font-semibold text-gray-600 py-1"
           >
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="employeeId">Employee ID</Label>
-              {user?.loginType === 'HOD' || user?.loginType === 'Employee' ? (
-                <Input
-                  id="employeeId"
-                  name="employeeId"
-                  value={filters.employeeId}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Employee ID"
-                />
-              ) : (
-                <Input
-                  id="employeeId"
-                  name="employeeId"
-                  value={filters.employeeId}
-                  onChange={(e) => handleChange('employeeId', e.target.value)}
-                  className="mt-1 border-gray-300"
-                  placeholder="Enter Employee ID"
-                  disabled={loading}
-                />
-              )}
-            </div>
-
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="name">Name</Label>
-              {user?.loginType === 'HOD' || user?.loginType === 'Employee' ? (
-                <Input
-                  id="name"
-                  name="name"
-                  value={filters.name}
-                  readOnly
-                  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-                  placeholder="Your Name"
-                />
-              ) : (
-                <Input
-                  id="name"
-                  name="name"
-                  value={filters.name}
-                  onChange={(e) => handleChange('name', e.target.value)}
-                  className="mt-1 border-gray-300"
-                  placeholder="Enter Name"
-                  disabled={loading}
-                />
-              )}
-            </div>
-
-{user?.loginType === 'Employee' && employees.length > 1 && (
-  <div className="flex-1 min-w-[200px]">
-    <Label htmlFor="employeeName">View Subordinate</Label>
-    <Select
-      onValueChange={(value) => {
-        console.log('📝 Employee selected:', value);
-        
-        if (value === 'all') {
-          // Clear filters and show all managed employees
-          setFilters(prev => ({
-            ...prev,
-            employeeId: '',
-            name: ''
-          }));
-          
-          fetchAttendance({
-            fromDate: filters.fromDate,
-            toDate: filters.toDate,
-            status: filters.status,
-          });
-        } else {
-          // Show specific employee
-          const selectedEmployee = employees.find((emp) => emp.employeeId === value);
-          
-          setFilters(prev => ({
-            ...prev,
-            employeeId: value,
-            name: selectedEmployee?.name || ''
-          }));
-          
-          fetchAttendance({
-            employeeId: value,
-            name: selectedEmployee?.name || '',
-            fromDate: filters.fromDate,
-            toDate: filters.toDate,
-            status: filters.status,
-          });
-        }
-      }}
-      value={filters.employeeId || 'all'}
-    >
-      <SelectTrigger className="border px-3 py-2 rounded-md w-full">
-        <SelectValue placeholder="All Employees" />
-      </SelectTrigger>
-      <SelectContent className="z-50 max-h-60 overflow-y-auto">
-        <SelectItem value="all">All (Self + Team)</SelectItem>
-        {employees.map((emp) => (
-          <SelectItem key={emp.employeeId} value={emp.employeeId}>
-            {emp.name} ({emp.employeeId})
-            {emp.employeeId === user.employeeId && ' (You)'}
-          </SelectItem>
+            {d}
+          </div>
         ))}
-      </SelectContent>
-    </Select>
+
+        {days.map((day, idx) => {
+          const isToday =
+            day && day.date === new Date().toISOString().split('T')[0];
+          return (
+            <CalendarDayCell
+              key={idx}
+              day={day}
+              isToday={isToday}
+              isPrivilegedUser={isPrivilegedUser}
+              user={user}
+              onClick={() => handleDateClick(day)}
+              getStatusColor={getStatusColor}
+            />
+          );
+        })}
+      </div>
+
+      {/* Details modal – unchanged, just kept for completeness */}
+      <Dialog open={showDetailsModal} onOpenChange={setShowDetailsModal}>
+        <DialogContent className="max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>
+              Details – {selectedDate && formatDateDisplay(selectedDate.date)}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            {selectedDate?.records.map((r, i) => (
+              <div key={i} className="p-3 bg-gray-50 rounded">
+                <div className="flex items-center gap-2 mb-2">
+                  <User className="w-4 h-4 text-blue-600" />
+                  <div>
+                    {isPrivilegedUser ? (
+                      <>
+                        <p className="font-medium">{r.name}</p>
+                        <p className="text-xs text-gray-600">{r.employeeId}</p>
+                      </>
+                    ) : (
+                      <p className="font-medium">
+                        {r.employeeId === user?.employeeId ? 'You' : 'Team Member'}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-sm">
+                  <div>
+                    <span className="text-xs text-gray-500">In</span>
+                    <p className="font-medium">{r.timeIn || '-'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Out</span>
+                    <p className="font-medium">{r.timeOut || '-'}</p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Total</span>
+                    <p className="font-medium">
+                      {calculateTotalTime(r.timeIn, r.timeOut)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-xs text-gray-500">Shift</span>
+                    <p className="font-medium">
+                      {r.currentShift?.split(' (')[0] || 'General'}
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">
+                <StatusBadge status={r.status} />
+                </div>
+              </div>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button onClick={() => setShowDetailsModal(false)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+};
+
+// Add this new component after CalendarView and before the return statement
+const EmployeeHeader = () => {
+  if (!user) return null;
+
+
+  
+  return (
+    <div className="bg-gradient-to-r from-blue-50 to-indigo-50 rounded-lg border border-blue-200 p-4 mb-4">
+      <div className="flex items-center gap-3">
+        <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center text-white font-bold text-lg">
+          {user.name?.charAt(0).toUpperCase()}
+        </div>
+        <div>
+          <h3 className="text-lg font-semibold text-gray-900">{user.name}</h3>
+          <p className="text-sm text-gray-600">Employee ID: {user.employeeId}</p>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID / name)...' }) => {
+  const { user } = useContext(AuthContext);
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const [employees, setEmployees] = useState([]);
+  const [selectedEmployee, setSelectedEmployee] = useState(null);
+
+  // Load employee list once (HOD/CEO/Admin only)
+  useEffect(() => {
+    if (!['HOD', 'CEO', 'Admin'].includes(user?.loginType ?? '')) return;
+    api.get('/employees')
+      .then(r => setEmployees(r.data))
+      .catch(() => {});
+  }, [user?.loginType]);
+
+  // Live filter (max 10 results)
+  const results = useMemo(() => {
+    if (!query.trim() || query.length < 2) return [];
+    const q = query.toLowerCase();
+    return employees
+      .filter(e => 
+        e.employeeId.toLowerCase().includes(q) || 
+        e.name.toLowerCase().includes(q)
+      )
+      .slice(0, 10);
+  }, [query, employees]);
+
+  // Handle selection
+  const handleSelect = (emp) => {
+    setSelectedEmployee(emp);
+    setQuery('');
+    setOpen(false);
+    onSelect(emp);
+  };
+
+  // Handle clear
+  const handleClear = () => {
+    setSelectedEmployee(null);
+    setQuery('');
+    setOpen(false);
+    if (onClear) onClear();
+    onSelect({ employeeId: '', name: '' });
+  };
+
+  return (
+    <div className="relative">
+      {selectedEmployee ? (
+        // Selected employee display with clear button
+        <div className="flex items-center gap-2 border rounded-md p-2 bg-blue-50 border-blue-200">
+          <User className="w-4 h-4 text-blue-600 flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <div className="font-medium text-sm text-gray-900 truncate">
+              {selectedEmployee.name}
+            </div>
+            <div className="text-xs text-gray-600 truncate">
+              {selectedEmployee.employeeId}
+            </div>
+          </div>
+          <button
+            onClick={handleClear}
+            className="text-gray-400 hover:text-red-600 hover:bg-red-50 rounded p-1 transition-colors flex-shrink-0"
+            title="Clear search"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      ) : (
+        // Search input
+        <>
+          <div className="relative">
+            <Input
+              placeholder={placeholder}
+              value={query}
+              onChange={e => {
+                setQuery(e.target.value);
+                setOpen(true);
+              }}
+              onFocus={() => setOpen(true)}
+              onBlur={() => setTimeout(() => setOpen(false), 200)}
+              className="w-full pr-8"
+            />
+            {query && (
+              <button
+                onClick={() => {
+                  setQuery('');
+                  setOpen(false);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+          
+          {/* Dropdown results */}
+          {open && results.length > 0 && (
+            <div className="absolute z-20 mt-1 w-full bg-white border rounded-md shadow-lg max-h-60 overflow-auto">
+              {results.map(emp => (
+                <div
+                  key={emp.employeeId}
+                  className="px-4 py-2 hover:bg-blue-50 cursor-pointer transition-colors border-b last:border-b-0"
+                  onMouseDown={e => e.preventDefault()}
+                  onClick={() => handleSelect(emp)}
+                >
+                  <div className="font-medium text-gray-900">{emp.name}</div>
+                  <div className="text-xs text-gray-500">{emp.employeeId}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          
+          {/* No results message */}
+          {open && query.length >= 2 && results.length === 0 && (
+            <div className="absolute z-20 mt-1 w-full bg-white border rounded-md shadow-lg p-4 text-center text-gray-500 text-sm">
+              No employees found
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
+// Shift Legend Component
+const ShiftLegend = () => {
+  const shifts = [
+    { name: 'General', color: 'bg-blue-100 text-blue-800', time: '09:00-17:30' },
+    { name: 'Shift A', color: 'bg-green-100 text-green-800', time: '06:00-14:30' },
+    { name: 'Shift B', color: 'bg-yellow-100 text-yellow-800', time: '14:00-22:30' },
+    { name: 'Shift C', color: 'bg-purple-100 text-purple-800', time: '22:00-06:30' },
+  ];
+
+  return (
+    <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-3 mb-4">
+      <h3 className="text-sm font-semibold text-gray-700 mb-2">Shift Color Coding</h3>
+      <div className="flex flex-wrap gap-3">
+        {shifts.map((shift) => (
+          <div key={shift.name} className="flex items-center gap-2">
+            <span className={`px-2 py-1 rounded-full text-xs font-medium ${shift.color}`}>
+              {shift.name}
+            </span>
+            <span className="text-xs text-gray-600">{shift.time}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+
+  return (
+    <ContentLayout title="Attendance">
+      <div className="w-full mx-auto px-2 sm:px-4">
+      {/* Employee Header - Only show for Employee/HOD viewing their own data */}
+      {(user?.loginType === 'Employee' || user?.loginType === 'HOD') && (
+        <EmployeeHeader />
+      )}
+
+        {/* Header Section */}
+       <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-3 sm:p-4 mb-4">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h1 className="text-2xl font-bold text-gray-900">Attendance</h1>
+              <p className="text-sm text-gray-600 mt-1">
+                {total} record{total !== 1 ? 's' : ''} found
+              </p>
+            </div>
+            
+            <div className="flex gap-2 w-full sm:w-auto">
+              <Button
+                onClick={() => setShowFilters(!showFilters)}
+                className="flex-1 sm:flex-none bg-gray-100 text-gray-700 hover:bg-gray-200 border border-gray-300"
+              >
+                <FilterIcon className="w-4 h-4 mr-2" />
+                Filters
+              </Button>
+              
+       
+<div className="flex gap-1 border border-gray-300 rounded-lg p-1">
+  <button
+    onClick={() => setViewMode('list')}
+    className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded text-xs sm:text-sm font-medium transition-colors flex items-center gap-1 ${
+      viewMode === 'list'
+        ? 'bg-blue-600 text-white'
+        : 'text-gray-600 hover:bg-gray-100'
+    }`}
+  >
+    <List className="w-3 h-3 sm:w-4 sm:h-4" />
+    <span className="hidden sm:inline">List</span>
+  </button>
+  <button
+    onClick={() => setViewMode('calendar')}
+    className={`px-2 sm:px-3 py-1.5 sm:py-2 rounded text-xs sm:text-sm font-medium transition-colors flex items-center gap-1 ${
+      viewMode === 'calendar'
+        ? 'bg-blue-600 text-white'
+        : 'text-gray-600 hover:bg-gray-100'
+    }`}
+  >
+    <CalendarIcon className="w-3 h-3 sm:w-4 sm:h-4" />
+    <span className="hidden sm:inline">Calendar</span>
+  </button>
+</div>
+            </div>
+          </div>
+
+          {/* Error Display */}
+          {error && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg flex items-start gap-2"
+            >
+              <X className="w-5 h-5 flex-shrink-0 mt-0.5" />
+              <span className="text-sm">{error}</span>
+            </motion.div>
+          )}
+        </div>
+
+         {/* ✅ ADD SHIFT LEGEND HERE */}
+      <ShiftLegend />
+
+        {/* Filters Panel */}
+      {/* --------------------------------------------------------------
+   FILTERS PANEL – replace the whole <AnimatePresence> block
+   that contains the old filter form with the code below.
+   -------------------------------------------------------------- */}
+{/* ==============================================================
+   SMART FILTERS PANEL – HOD/CEO/ADMIN ONLY (Auto-complete search)
+   ============================================================== */}
+<AnimatePresence>
+  {showFilters && (
+    <motion.div
+      initial={{ opacity: 0, height: 0 }}
+      animate={{ opacity: 1, height: 'auto' }}
+      exit={{ opacity: 0, height: 0 }}
+      className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-4 overflow-hidden"
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-4">
+        {/* ===== SMART EMPLOYEE SEARCH – HOD/CEO/ADMIN ONLY ===== */}
+{/*      
+ {(user?.loginType === 'Employee' && isManager) && (
+  <div className="mb-4">
+    <EmployeeSearch
+      placeholder="Search your team..."
+      onSelect={emp => setManagerSearchQuery(`${emp.employeeId} ${emp.name}`)}
+    />
+  </div>
+)} */}
+
+
+        {/* ===== DATE RANGE ===== */}
+        <div>
+          <Label htmlFor="fromDate" className="text-sm font-medium mb-1 block">
+            From Date
+          </Label>
+          <Input
+            id="fromDate"
+            type="date"
+            value={filters.fromDate}
+            onChange={(e) => handleChange('fromDate', e.target.value)}
+            className="w-full"
+            disabled={loading}
+          />
+        </div>
+
+        <div>
+          <Label htmlFor="toDate" className="text-sm font-medium mb-1 block">
+            To Date
+          </Label>
+          <Input
+            id="toDate"
+            type="date"
+            value={filters.toDate}
+            onChange={(e) => handleChange('toDate', e.target.value)}
+            className="w-full"
+            disabled={loading}
+          />
+        </div>
+
+        {/* ===== STATUS FILTER ===== */}
+        <div>
+          <Label htmlFor="status" className="text-sm font-medium mb-1 block">
+            Status
+          </Label>
+          <Select
+            onValueChange={(v) => handleChange('status', v)}
+            value={filters.status}
+            disabled={loading}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="All Statuses" />
+            </SelectTrigger>
+            <SelectContent className="z-50">
+              <SelectItem value="all">All Status</SelectItem>
+              <SelectItem value="Present">Present</SelectItem>
+              <SelectItem value="Absent">Absent</SelectItem>
+              <SelectItem value="First Half: Present (LA)">First Half: LA</SelectItem>
+              <SelectItem value="Second Half: Present (LA)">Second Half: LA</SelectItem>
+              <SelectItem value="First Half: Present (LA: Approval Pending)">
+                FH: LA Pending
+              </SelectItem>
+              <SelectItem value="Second Half: Present (LA: Approval Pending)">
+                SH: LA Pending
+              </SelectItem>
+              <SelectItem value="First Half: Present (LA: Allowed)">FH: LA Allowed</SelectItem>
+              <SelectItem value="Second Half: Present (LA: Allowed)">SH: LA Allowed</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* ===== ACTION BUTTONS ===== */}
+      <div className="flex gap-2 justify-end">
+        <Button
+          onClick={clearFilters}
+          className="bg-gray-100 text-gray-700 hover:bg-gray-200"
+          disabled={loading}
+        >
+          Clear
+        </Button>
+      <Button
+  onClick={handleFilter}
+  className="bg-blue-600 text-white hover:bg-blue-700"
+  disabled={loading}
+>
+  {loading ? (
+    <>
+      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2" />
+      Loading...
+    </>
+  ) : (
+    'Apply Filters'
+  )}
+</Button>
+      </div>
+    </motion.div>
+  )}
+</AnimatePresence>
+
+        {/* Content Section */}
+     {loading ? (
+  <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-12 text-center">
+    <div className="animate-spin w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full mx-auto mb-4"></div>
+    <p className="text-gray-600">Loading attendance records...</p>
+  </div>
+) : attendance.length === 0 ? (
+  <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-12 text-center">
+    <div className="text-6xl mb-4">📊</div>
+    <p className="text-xl font-semibold text-gray-900 mb-2">No Records Found</p>
+    <p className="text-gray-600">Try adjusting your filters to see attendance data</p>
+  </div>
+        ) : (
+          <>
+              {/* Calendar View */}
+    {viewMode === 'calendar' ? (
+      <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4">
+       {/* ===== SMART EMPLOYEE SEARCH – HOD/CEO/ADMIN ONLY ===== */}
+{['HOD', 'CEO', 'Admin'].includes(user?.loginType) && (
+  <div>
+    <Label className="text-sm font-medium mb-1 block">Search Employee</Label>
+    <EmployeeSearch
+      placeholder="Search employee (ID / name)..."
+      onSelect={emp => {
+        setFilters(f => ({ ...f, employeeId: emp.employeeId, name: emp.name }));
+      }}
+      onClear={() => {
+        setFilters(f => ({ ...f, employeeId: '', name: '' }));
+      }}
+    />
+  </div>
+)}
+        <CalendarView attendance={attendance} />
+      </div>
+    ) : (
+      <>
+
+        {/* Mobile Card View */}
+<div className="block lg:hidden">
+  {/* ADD THIS SEARCH BAR */}
+  {(user?.loginType === 'Employee' && isManager) && (
+    <div className="mb-4">
+      <Input
+        placeholder="Search by name or employee ID..."
+        value={managerSearchQuery}
+        onChange={(e) => setManagerSearchQuery(e.target.value)}
+        className="w-full"
+      />
+    </div>
+  )}
+  
+  {displayedAttendance.map((record) => renderMobileCard(record))}
+</div>
+            {/* Desktop Table View */}
+            <div className="hidden lg:block">
+            {/* ADD THIS SEARCH BAR */}
+  {(user?.loginType === 'Employee' && isManager) && (
+    <div className="mb-4">
+      <Input
+        placeholder="Search by name or employee ID..."
+        value={managerSearchQuery}
+        onChange={(e) => setManagerSearchQuery(e.target.value)}
+        className="max-w-md"
+      />
+    </div>
+  )}
+
+
+{/* ✅ EMPLOYEE SEARCH with Persistent Selection - HOD/CEO/Admin */}
+{['HOD', 'CEO', 'Admin'].includes(user?.loginType) && (
+  <div className="mb-4 bg-gray-50 p-3 rounded-lg border border-gray-200">
+    <Label className="text-sm font-medium text-gray-700 mb-2 block">
+      Search Employee
+    </Label>
+    <EmployeeSearch
+      placeholder="Search employee (ID / name)..."
+      onSelect={(emp) => {
+        console.log('Employee selected:', emp); // Debug log
+        setFilters(prev => ({ 
+          ...prev, 
+          employeeId: emp.employeeId, 
+          name: emp.name 
+        }));
+        // Fetch with updated filters
+        fetchAttendance({ 
+          ...filters, 
+          employeeId: emp.employeeId, 
+          name: emp.name 
+        });
+      }}
+      onClear={() => {
+        console.log('Search cleared'); // Debug log
+        const resetFilters = {
+          ...initialFilters,
+          fromDate: filters.fromDate,
+          toDate: filters.toDate,
+        };
+        setFilters(resetFilters);
+        fetchAttendance(resetFilters);
+      }}
+    />
   </div>
 )}
 
-            {/* <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="departmentId">Department</Label>
-              {user?.loginType === 'HOD' || user?.loginType === 'Employee' ? (
-<Input
-  id="departmentId"
-  value={
-    (() => {
-      if (user?.loginType === 'HOD' || user?.loginType === 'Employee') {
-        // Use normalized department names from state
-        const deptNames = departments
-          .filter(d => d && d.name && d.name !== 'Unknown')
-          .map(d => d.name)
-          .join(', ');
-        return deptNames || 'Loading...';
-      } else {
-        return user?.department?.name || 'Unknown';
-      }
-    })()
-  }
-  readOnly
-  className="mt-1 border-gray-300 bg-gray-100 cursor-not-allowed"
-  placeholder="Your Department"
-/>
-              ) : (
-                <Select
-                  onValueChange={(value) => handleChange('departmentId', value)}
-                  value={filters.departmentId}
-                  disabled={loading}
-                >
-                  <SelectTrigger
-                    id="departmentId"
-                    className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                  >
-                    <SelectValue placeholder="All Departments" />
-                  </SelectTrigger>
-                  <SelectContent className="z-50">
-                    <SelectItem value="all">All Departments</SelectItem>
-                    {departments.map((dep) => (
-                      <SelectItem key={dep._id} value={dep._id}>
-                        {dep.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </div> */}
-
-            <div className="flex-1 min-w-[200px]">
-              {user?.loginType === 'HOD' && (
-                <div className="flex-1 min-w-[200px] relative">
-                  <Label htmlFor="employeeName" className="text-sm font-medium">
-                    Employee Name or ID
-                  </Label>
-                  <Select
-                    onValueChange={(value) => {
-                      const selectedEmployee = employees.find((emp) => emp.employeeId === value);
-                      handleChange('name', selectedEmployee?.name || '');
-                      handleChange('employeeId', value);
-                      fetchAttendance({
-                        ...filters,
-                        name: selectedEmployee?.name || '',
-                        employeeId: value,
-                      });
-                    }}
-                    value={filters.employeeId || ''}
-                  >
-                    <SelectTrigger className="border px-3 py-2 rounded-md w-full">
-                      <SelectValue placeholder="Select Employee Name" />
-                    </SelectTrigger>
-                    <SelectContent className="z-50 max-h-60 overflow-y-auto">
-                      <SelectItem value="all">All Employees</SelectItem>
-                      {employees.map((emp) => (
-                        <SelectItem key={emp._id} value={emp.employeeId}>
-                          {emp.name} ({emp.employeeId})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="status">Status</Label>
-              <Select
-                onValueChange={(value) => handleChange('status', value)}
-                value={filters.status}
-                disabled={loading}
-              >
-                <SelectTrigger
-                  id="status"
-                  className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                >
-                  <SelectValue placeholder="All Statuses" />
-                </SelectTrigger>
-            <SelectContent className="z-50">
-  <SelectItem value="all">All Status</SelectItem>
-  <SelectItem value="Present">Present</SelectItem>
-  <SelectItem value="Absent">Absent</SelectItem>
-  
-  {/* First Half Statuses */}
-  <SelectItem value="First Half: Present (LA)">First Half: Present (LA)</SelectItem>
-  <SelectItem value="First Half: Present (LA: Approval Pending)">
-    First Half: LA (Approval Pending)
-  </SelectItem>
-  <SelectItem value="First Half: Present (LA: Allowed)">First Half: LA (Allowed)</SelectItem>
-  <SelectItem value="First Half: Present (LA: Denied)">First Half: LA (Denied)</SelectItem>
-  
-  {/* Second Half Statuses */}
-  <SelectItem value="Second Half: Present (LA)">Second Half: Present (LA)</SelectItem>
-  <SelectItem value="Second Half: Present (LA: Approval Pending)">
-    Second Half: LA (Approval Pending)
-  </SelectItem>
-  <SelectItem value="Second Half: Present (LA: Allowed)">Second Half: LA (Allowed)</SelectItem>
-  <SelectItem value="Second Half: Present (LA: Denied)">Second Half: LA (Denied)</SelectItem>
-  
-  {/* Legacy FN/AN Statuses (for backward compatibility) */}
-  <SelectItem value="FN: Late Arrival">FN: Late Arrival</SelectItem>
-  <SelectItem value="AN: Late Arrival">AN: Late Arrival</SelectItem>
-  <SelectItem value="FN: Late Arrival (Approval Pending)">
-    FN: Late Arrival (Approval Pending)
-  </SelectItem>
-  <SelectItem value="AN: Late Arrival (Approval Pending)">
-    AN: Late Arrival (Approval Pending)
-  </SelectItem>
-  <SelectItem value="FN: Late Arrival (Allowed)">FN: Late Arrival (Allowed)</SelectItem>
-  <SelectItem value="AN: Late Arrival (Allowed)">AN: Late Arrival (Allowed)</SelectItem>
-  <SelectItem value="FN: Late Arrival (Denied)">FN: Late Arrival (Denied)</SelectItem>
-  <SelectItem value="AN: Late Arrival (Denied)">AN: Late Arrival (Denied)</SelectItem>
-</SelectContent>
-              </Select>
-            </div>
-
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="fromDate">From Date</Label>
-              <Input
-                id="fromDate"
-                name="fromDate"
-                type="date"
-                value={filters.fromDate}
-                onChange={(e) => handleChange('fromDate', e.target.value)}
-                className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="flex-1 min-w-[200px]">
-              <Label htmlFor="toDate">To Date</Label>
-              <Input
-                id="toDate"
-                name="toDate"
-                type="date"
-                value={filters.toDate}
-                onChange={(e) => handleChange('toDate', e.target.value)}
-                className="mt-1 border-gray-300 focus:ring-blue-500 focus:border-blue-500"
-                disabled={loading}
-              />
-            </div>
-
-            <div className="flex gap-2 items-end">
-              <Button
-                onClick={handleFilter}
-                className="px-4 py-2 bg-blue-600 text-white"
-                disabled={loading}
-              >
-                Filter
-              </Button>
-            </div>
-          </motion.div>
-
-          {loading ? (
-            <p className="text-center py-4">Loading...</p>
-          ) : attendance.length === 0 ? (
-            <div className="text-center py-8 rounded-lg bg-gray-100">
-              <p className="text-lg font-semibold">No attendance records found.</p>
-            </div>
-          ) : (
-            <>
+              <Card className="overflow-hidden">
+        <CardContent className="p-0">
               <div className="overflow-x-auto">
                 <Table className="min-w-full">
                   <TableHeader>
-                    <TableRow className="border-b">
-                      <TableHead className="font-semibold">Employee ID</TableHead>
-                      <TableHead className="font-semibold">Name</TableHead>
+                    <TableRow className="bg-gray-50">
+                      <TableHead className="font-semibold">Employee</TableHead>
                       <TableHead className="font-semibold">Date</TableHead>
                       <TableHead className="font-semibold">Shift</TableHead>
                       <TableHead className="font-semibold">Time IN</TableHead>
                       <TableHead className="font-semibold">Time OUT</TableHead>
                       <TableHead className="font-semibold">Status</TableHead>
-                      <TableHead className="font-semibold">Total Time</TableHead>
-                      <TableHead className="font-semibold">OT</TableHead>
-                      {user?.loginType === 'Admin' && (
-                        <TableHead className="font-semibold">Action</TableHead>
-                      )}
-                      {(user?.loginType === 'HOD' || user?.loginType === 'Admin' || user?.loginType === 'CEO') && (
-                        <TableHead className="font-semibold">Late Arrival</TableHead>
+                      <TableHead className="font-semibold">Total</TableHead>
+                      {/* <TableHead className="font-semibold">OT</TableHead> */}
+                      {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
+                        <TableHead className="font-semibold">Actions</TableHead>
                       )}
                     </TableRow>
                   </TableHeader>
                 <TableBody>
-  {paginatedAttendance.map((a) => (
+  {displayedAttendance.map((a) => (
     <TableRow key={a._id} className="hover:bg-gray-50">
-      <TableCell>{a.employeeId}</TableCell>
-      <TableCell>{a.name}</TableCell>
-      <TableCell>{formatDateDisplay(a.logDate)}</TableCell>
-      <TableCell>
-        <span
-          className={`px-2 py-1 rounded text-xs font-medium ${
-            a.currentShift === 'General (09:00-17:30)'
-              ? 'bg-blue-100 text-blue-800'
-              : a.currentShift === 'Shift A (06:00-14:30)'
-              ? 'bg-green-100 text-green-800'
-              : a.currentShift === 'Shift B (14:00-22:30)'
-              ? 'bg-yellow-100 text-yellow-800'
-              : a.currentShift === 'Shift C (22:00-06:30)'
-              ? 'bg-purple-100 text-purple-800'
-              : 'bg-gray-100 text-gray-800'
-          }`}
-        >
-          {a.currentShift || 'General (09:00-17:30)'}
-        </span>
-      </TableCell>
-      <TableCell>{a.timeIn || '-'}</TableCell>
-      <TableCell>{a.timeOut || '-'}</TableCell>
-      <TableCell>
-        <div className="text-sm">
-          {a.status.split(' & ').map((part, index) => (
-            <div
-              key={index}
-              className={`mb-1 last:mb-0 ${
-                part.includes('Late Arrival') || part.includes('(LA)')
-                  ? part.includes('(Allowed)') || part.includes('(LA: Allowed)')
-                    ? 'text-green-600 font-semibold'
-                    : part.includes('(Denied)') || part.includes('(LA: Denied)')
-                    ? 'text-red-600 font-semibold'
-                    : part.includes('(Approval Pending)') || part.includes('(LA: Approval Pending)')
-                    ? 'text-yellow-600 font-semibold'
-                    : part.includes('[LA: Auto-Deducted]')
-                    ? 'text-red-700 font-bold'
-                    : part.includes('[HD Deducted]')
-                    ? 'text-red-800 font-bold'
-                    : part.includes('(LA)')
-                    ? 'text-orange-600 font-semibold'
-                    : 'text-orange-600'
-                  : 'text-gray-800'
-              }`}
-            >
-              {part.split(/(\s+)/).map((subPart, i) =>
-                subPart === 'FN:' || subPart === 'AN:' ? (
-                  <strong key={`${index}-${i}`} className="text-blue-600">
-                    {subPart}
-                  </strong>
-                ) : subPart === 'First' || subPart === 'Second' ? (
-                  <strong key={`${index}-${i}`} className="text-blue-700">
-                    {subPart}
-                  </strong>
-                ) : subPart === 'Half:' ? (
-                  <strong key={`${index}-${i}`} className="text-blue-600">
-                    {subPart}
-                  </strong>
-                ) : (
-                  subPart
-                )
-              )}
-            </div>
-          ))}
-          {a.halfDay ? ` (${a.halfDay})` : ''}
-        </div>
-      </TableCell>
-      <TableCell>{calculateTotalTime(a.timeIn, a.timeOut)}</TableCell>
-      <TableCell>
-        {a.otEligible ? formatTime(a.ot) : 'Not Eligible'}
-      </TableCell>
+                     <TableCell>
+  <div>
+    {(['Admin', 'HOD', 'CEO'].includes(user?.loginType) || (user?.loginType === 'Employee' && employees.length > 1)) ? (
+      <>
+        <div className="font-medium text-gray-900">{a.name}</div>
+        <div className="text-xs text-gray-500">{a.employeeId}</div>
+      </>
+    ) : (
+      <div className="font-medium text-gray-900">
+        {a.employeeId === user?.employeeId ? 'You' : 'Team Member'}
+      </div>
+    )}
+  </div>
+</TableCell>
+                        <TableCell className="text-sm">{formatDateDisplay(a.logDate)}</TableCell>
+                        <TableCell>
+                          <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                            a.currentShift === 'General (09:00-17:30)'
+                              ? 'bg-blue-100 text-blue-800'
+                              : a.currentShift === 'Shift A (06:00-14:30)'
+                              ? 'bg-green-100 text-green-800'
+                              : a.currentShift === 'Shift B (14:00-22:30)'
+                              ? 'bg-yellow-100 text-yellow-800'
+                              : a.currentShift === 'Shift C (22:00-06:30)'
+                              ? 'bg-purple-100 text-purple-800'
+                              : 'bg-gray-100 text-gray-800'
+                          }`}>
+                            {a.currentShift?.split(' ')[0] || 'General'}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-sm font-medium">{a.timeIn || '-'}</TableCell>
+                        <TableCell className="text-sm font-medium">{a.timeOut || '-'}</TableCell>
+                        <TableCell>
+                          <div className="space-y-1">
+                           <StatusBadge status={a.status} />
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-sm font-medium">
+                          {calculateTotalTime(a.timeIn, a.timeOut)}
+                        </TableCell>
+                        {/* <TableCell className="text-sm">
+                          {a.otEligible ? formatTime(a.ot) : 'N/A'}
+                        </TableCell> */}
+                        
+                        {/* Actions Column */}
+                        {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
+                          <TableCell>
+                            <div className="flex gap-2 flex-wrap">
+                              {user?.loginType === 'Admin' && absenceAlerts[a.employeeId] && (
+                                <>
+                                  {absenceAlerts[a.employeeId]?.days === 3 && (
+                                    <Button
+                                      onClick={() => handleSendNotification(a.employeeId, 'warning')}
+                                      className="bg-yellow-600 hover:bg-yellow-700 text-white text-xs py-1 h-7"
+                                    >
+                                      Warning
+                                    </Button>
+                                  )}
+                                  {absenceAlerts[a.employeeId]?.days === 5 && (
+                                    <Button
+                                      onClick={() => handleSendNotification(a.employeeId, 'termination')}
+                                      className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7"
+                                    >
+                                      Terminate
+                                    </Button>
+                                  )}
+                                </>
+                              )}
 
-      {/* Admin Action Buttons */}
-      {user?.loginType === 'Admin' && (
-        <TableCell>
-          {absenceAlerts[a.employeeId]?.days === 3 && (
-            <Button
-              onClick={() => handleSendNotification(a.employeeId, 'warning')}
-              className="bg-yellow-600 hover:bg-yellow-700 text-white"
-            >
-              Send Warning
-            </Button>
-          )}
-          {absenceAlerts[a.employeeId]?.days === 5 && (
-            <Button
-              onClick={() => handleSendNotification(a.employeeId, 'termination')}
-              className="bg-red-600 hover:bg-red-700 text-white"
-            >
-              Send Termination Notice
-            </Button>
-          )}
-        </TableCell>
-      )}
+                              {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
+                                <>
+                                  {((user?.loginType === 'HOD' &&
+                                    a.employeeId !== user.employeeId &&
+                                    a.laApproval === 'Pending') ||
+                                    (user?.loginType === 'Employee' &&
+                                      employees.some(emp => emp.employeeId === a.employeeId) &&
+                                      a.employeeId !== user.employeeId &&
+                                      a.laApproval === 'Pending') ||
+                                    (user?.loginType === 'CEO' &&
+                                      a.laApproval === 'Pending')) && (
+                                    <>
+                                      <Button
+                                        onClick={() => handleApproveClick(a)}
+                                        className="bg-green-600 hover:bg-green-700 text-white text-xs py-1 h-7"
+                                      >
+                                        Approve
+                                      </Button>
+                                      <Button
+                                        onClick={() => handleRejectClick(a)}
+                                        className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7"
+                                      >
+                                        Reject
+                                      </Button>
+                                    </>
+                                  )}
 
-      {/* 🔥 UPDATED: Approve/Reject Buttons - Exclude Read-Only Managers */}
-      {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
-        <>
-          {/* Show Approve/Reject buttons for: */}
-          {/* 1. HODs for their department employees */}
-          {/* 2. Managers for their direct subordinates (excluding read-only) */}
-          {/* 3. CEO for anyone */}
-          {(
-            (user?.loginType === 'HOD' &&
-              a.employeeId !== user.employeeId &&
-              a.laApproval === 'Pending') ||
-            (user?.loginType === 'Employee' &&
-              employees.some(emp => emp.employeeId === a.employeeId) &&
-              a.employeeId !== user.employeeId &&
-              a.laApproval === 'Pending') ||
-            (user?.loginType === 'CEO' &&
-              a.laApproval === 'Pending')
-          ) && (
-            <TableCell>
-              <div className="flex gap-2">
-                <Button
-                  onClick={() => handleApproveClick(a)}
-                  className="bg-green-600 hover:bg-green-700 text-white"
-                >
-                  Approve
-                </Button>
-                <Button
-                  onClick={() => handleRejectClick(a)}
-                  className="bg-red-600 hover:bg-red-700 text-white"
-                >
-                  Reject
-                </Button>
-              </div>
-            </TableCell>
-          )}
+                                  {(user?.loginType === 'HOD' ||
+                                    user?.loginType === 'Admin' ||
+                                    user?.loginType === 'Employee' ||
+                                    user?.loginType === 'CEO') &&
+                                    (a.laApproval === 'Allowed' ||
+                                      a.laApproval === 'Denied' ||
+                                      a.laApproval === 'Pending') && (
+                                      <Button
+                                        onClick={() => handleDetailsClick(a)}
+                                        className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
+                                      >
+                                        Details
+                                      </Button>
+                                    )}
+                                </>
+                              )}
 
-          {/* 🔥 UPDATED: View Details Button - Exclude Read-Only Managers */}
-          {(user?.loginType === 'HOD' ||
-            user?.loginType === 'Admin' ||
-            user?.loginType === 'Employee' ||
-            user?.loginType === 'CEO') &&
-            (a.laApproval === 'Allowed' ||
-              a.laApproval === 'Denied' ||
-              a.laApproval === 'Pending') && (
-              <TableCell>
-                <Button
-                  onClick={() => handleDetailsClick(a)}
-                  className="bg-blue-500 hover:bg-blue-600 text-white"
-                >
-                  View Details
-                </Button>
-              </TableCell>
-            )}
-        </>
-      )}
-
-      {/* Apologize Button (for own late arrival) */}
-      {['Employee', 'HOD'].includes(user?.loginType) &&
-        a.employeeId === user.employeeId &&
-        isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
-        (a.status.includes('First Half: Present (LA)') || 
-         a.status.includes('Second Half: Present (LA)') ||
-         a.status.includes('FN: Late Arrival') || 
-         a.status.includes('AN: Late Arrival')) &&
-        !a.status.includes('(LA: Approval Pending)') &&
-        !a.status.includes('(Approval Pending)') &&
-        !a.status.includes('(LA: Allowed)') &&
-        !a.status.includes('(Allowed)') &&
-        !a.status.includes('(LA: Denied)') &&
-        !a.status.includes('(Denied)') &&
-        !a.status.includes('[LA: Auto-Deducted]') &&
-        !a.status.includes('[HD Deducted]') &&
-        (apologyCounts[a.employeeId]?.count || 0) < 3 && (
-          <TableCell>
-            <Button
-              onClick={() => handleApologizeClick(a)}
-              className="bg-yellow-500 hover:bg-yellow-600 text-white"
-            >
-              Apologize
-            </Button>
-          </TableCell>
-        )}
-    </TableRow>
-  ))}
-</TableBody>
+          {['Employee', 'HOD'].includes(user?.loginType) &&
+  a.employeeId === user.employeeId &&
+  isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
+  (
+    // Check for any late arrival status variations
+    /Late Arrival|LA(?!\s*:)/.test(a.status) ||
+    a.status.includes('First Half: Present (LA)') || 
+    a.status.includes('Second Half: Present (LA)')
+  ) &&
+  // Exclude if already processed
+  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(a.status) &&
+  (apologyCounts[a.employeeId]?.count || 0) < 3 && (
+    <Button
+      onClick={() => handleApologizeClick(a)}
+      className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7"
+    >
+      Apologize
+    </Button>
+  )}
+                            </div>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
                 </Table>
               </div>
-
-              <div className="mt-4 flex justify-end gap-2">
+              </CardContent>
+              </Card>
+            </div>
+          
+            {/* Footer Actions */}
+            <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mt-4">
+              <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
                 <Button
                   onClick={handleDownload}
-                  className="bg-green-600 hover:bg-green-700 text-white"
+                  className="w-full sm:w-auto bg-green-600 hover:bg-green-700 text-white"
                 >
-                  Download Attendance
+                  Download Excel
                 </Button>
-              </div>
 
-              <Pagination
-                currentPage={currentPage}
-                itemsPerPage={itemsPerPage}
-                totalItems={total}
-                onPageChange={setCurrentPage}
-                onPageSizeChange={(size) => {
-                  setItemsPerPage(size);
-                  setCurrentPage(1);
-                }}
+                <Pagination
+                  currentPage={currentPage}
+                  itemsPerPage={itemsPerPage}
+                  totalItems={total}
+                  onPageChange={setCurrentPage}
+                  onPageSizeChange={(size) => {
+                    setItemsPerPage(size);
+                    setCurrentPage(1);
+                  }}
+                />
+              </div>
+            </div>
+     </>
+        )}
+
+        {/* Dialog Components */}
+        <Dialog open={apologizeOpen} onOpenChange={setApologizeOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Submit Late Arrival Reason</DialogTitle>
+            </DialogHeader>
+            <div className="py-4">
+              <Label htmlFor="reason">Reason (Required)</Label>
+              <Input
+                id="reason"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                placeholder="Enter reason for late arrival"
+                className="mt-1"
               />
-            </>
-          )}
+            </div>
+            <DialogFooter>
+              <Button onClick={() => setApologizeOpen(false)} className="mr-2">
+                Cancel
+              </Button>
+              <Button
+                onClick={handleApologizeSubmit}
+                className="bg-blue-600 text-white"
+                disabled={loading}
+              >
+                Submit
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-          {/* Dialog Components */}
-          <Dialog open={apologizeOpen} onOpenChange={setApologizeOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Reason for Late Arrival</DialogTitle>
-              </DialogHeader>
-              <div className="py-4">
-                <Label htmlFor="reason">Reason (Required)</Label>
-                <Input
-                  id="reason"
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Enter reason for late arrival"
-                  className="mt-1"
-                />
-                {error && <p className="text-red-500 text-sm mt-1">{error}</p>}
-              </div>
-              <DialogFooter>
-                <Button onClick={() => setApologizeOpen(false)} className="mr-2">
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleApologizeSubmit}
-                  className="bg-blue-600 text-white"
-                  disabled={loading}
-                >
-                  Submit
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
+        <Dialog open={approvalOpen} onOpenChange={setApprovalOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Approve Late Arrival</DialogTitle>
+            </DialogHeader>
+            <div className="py-4">
+              <Label htmlFor="approvalReason">Reason for Approval (Required)</Label>
+              <Input
+                id="approvalReason"
+                value={approvalReason}
+                onChange={(e) => setApprovalReason(e.target.value)}
+                placeholder="Enter reason for approval"
+                className="mt-1"
+              />
+            </div>
+            <DialogFooter>
+              <Button onClick={() => setApprovalOpen(false)} className="mr-2">
+                Cancel
+              </Button>
+              <Button
+                onClick={handleApproveSubmit}
+                className="bg-green-600 text-white"
+              >
+                Approve
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-          <Dialog open={approvalOpen} onOpenChange={setApprovalOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Approve Late Arrival</DialogTitle>
-              </DialogHeader>
-              <div className="py-4">
-                <Label htmlFor="approvalReason">Reason for Approval (Required)</Label>
-                <Input
-                  id="approvalReason"
-                  value={approvalReason}
-                  onChange={(e) => setApprovalReason(e.target.value)}
-                  placeholder="Enter reason for approval"
-                  className="mt-1"
-                />
-                {error && <p className="text-red-500 text-sm mt-1">{error}</p>}
-              </div>
-              <DialogFooter  >
-                <Button
-                  onClick={() => setApprovalOpen(false)}
-                  className="mr-2"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleApproveSubmit}
-                  className="bg-green-600 text-white"
-                >
-                  Approve
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-          <Dialog open={rejectionOpen} onOpenChange={setRejectionOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Reason for Rejection</DialogTitle>
-              </DialogHeader>
-              <div className="py-4">
-                <Label htmlFor="rejectionReason">Reason (Required)</Label>
-                <Input
-                  id="rejectionReason"
-                  value={rejectionReason}
-                  onChange={(e) => setRejectionReason(e.target.value)}
-                  placeholder="Enter reason for rejection"
-                  className="mt-1"
-                />
-                {error && <p className="text-red-500 text-sm mt-1">{error}</p>}
-              </div>
-              <DialogFooter>
-                <Button
-                  onClick={() => setRejectionOpen(false)}
-                  className="mr-2"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  onClick={handleRejectSubmit}
-                  className="bg-red-600 text-white"
-                >
-                  Reject
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-          <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Late Arrival Details</DialogTitle>
-              </DialogHeader>
-              <div className="py-4">
-                <div className="mb-4">
-                  <Label className="font-semibold">Employee Reason</Label>
-                  <p>{selectedRecord?.laReason || "No reason provided"}</p>
-                </div>
-                <div>
-                  <Label className="font-semibold">HOD Reason</Label>
-                  <p>{(selectedRecord?.approvalReason || selectedRecord?.rejectionReason) || "No reason provided"}</p>
-                </div>
-              </div>
-              <DialogFooter>
-                <Button
-                  onClick={() => setDetailsOpen(false)}
-                  className="bg-blue-600 text-white"
-                >
-                  Close
-                </Button>
-              </DialogFooter>
-            </DialogContent>
-          </Dialog>
-        </CardContent>
-      </Card>
+        <Dialog open={rejectionOpen} onOpenChange={setRejectionOpen}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Reject Late Arrival</DialogTitle>
+            </DialogHeader>
+            <div className="py-4">
+              <Label htmlFor="rejectionReason">Reason for Rejection (Required)</Label>
+              <Input
+                id="rejectionReason"
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="Enter reason for rejection"
+                className="mt-1"
+              />
+            </div>
+            <DialogFooter>
+              <Button onClick={() => setRejectionOpen(false)} className="mr-2">
+                Cancel
+              </Button>
+              <Button
+                onClick={handleRejectSubmit}
+                className="bg-red-600 text-white"
+              >
+                Reject
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
+   <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
+  <DialogContent>
+    <DialogHeader>
+      <DialogTitle>Late Arrival Details</DialogTitle>
+    </DialogHeader>
+    <div className="py-4 space-y-4">
+      <div>
+        <Label className="font-semibold text-gray-900">Employee Reason</Label>
+        <p className="mt-1 text-gray-700 bg-gray-50 p-3 rounded-md border border-gray-200">
+          {selectedRecord?.laReason || "No reason provided"}
+        </p>
+      </div>
+      <div>
+        <Label className="font-semibold text-gray-900">Manager Response</Label>
+        <p className="mt-1 text-gray-700 bg-gray-50 p-3 rounded-md border border-gray-200">
+          {selectedRecord?.approvalReason || selectedRecord?.rejectionReason || "No response yet"}
+        </p>
+      </div>
+      
+      {/* ✅ ADD STATUS INFO */}
+      <div>
+        <Label className="font-semibold text-gray-900">Status</Label>
+        <div className="mt-1">
+          <StatusBadge status={selectedRecord?.laApproval || 'Pending'} />
+        </div>
+      </div>
+    </div>
+    <DialogFooter>
+      <Button
+        onClick={() => setDetailsOpen(false)}
+        className="bg-blue-600 text-white"
+      >
+        Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+        </>
+        )}
+      </div>
     </ContentLayout>
   );
 }
 
 export default Attendance;
+

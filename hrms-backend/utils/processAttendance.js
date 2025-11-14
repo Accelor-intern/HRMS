@@ -6,6 +6,19 @@ import OD from '../models/OD.js';
 import Employee from '../models/Employee.js';
 import ApologyCount from '../models/ApologyCount.js';
 
+// Add this near the top with other helpers
+const isShiftBOutPunch = (logTime, currentShift) => {
+  if (currentShift !== 'Shift B (14:00-22:30)') return false;
+  
+  const [hours, minutes] = logTime.split(':').map(Number);
+  const totalMins = hours * 60 + minutes;
+  
+  // Consider as OUT if:
+  // 1. After 22:00 (likely end of shift)
+  // 2. OR early morning 00:00 - 01:00 (overtime/late punch)
+  return totalMins >= (22 * 60) || totalMins <= (1 * 60);
+};
+
 async function processShiftCAttendance(employee, todayStart, yesterdayStart, allLogs, isOTEligible) {
   const currentShift = 'Shift C (22:00-06:30)';
   
@@ -496,18 +509,45 @@ async function processPunchLogAttendance() {
         await processShiftCAttendance(employee, todayStart, yesterdayStart, allLogs, isOTEligible);
         continue; // Move to next employee
       }
+// === STANDARD SHIFT PROCESSING (General, A, B) ===
 
-      // === STANDARD SHIFT PROCESSING (General, A, B) ===
-      const logs = allLogs.filter(log => {
-        const logDate = new Date(log.LogDate);
-        return logDate >= todayStart && logDate <= todayEnd;
-      });
+// ✅ FIX: For Shift B, also check TOMORROW's early morning punches (00:00 - 01:00)
+let logs = allLogs.filter(log => {
+  const logDate = new Date(log.LogDate);
+  return logDate >= todayStart && logDate <= todayEnd;
+});
 
-      if (logs.length > 0 || !await Attendance.exists({ employeeId: employee.employeeId, logDate: todayStart })) {
-        console.log(`\nProcessing employee ${employee.employeeId} (${employee.name}) with ${logs.length} unprocessed logs`);
-      } else {
-        continue;
-      }
+// ✅ NEW: If Shift B, fetch early morning punches from TOMORROW (00:00 - 01:00)
+if (currentShift === 'Shift B (14:00-22:30)') {
+  const tomorrowStart = new Date(todayStart);
+  tomorrowStart.setUTCDate(tomorrowStart.getUTCDate() + 1);
+  
+  const tomorrowEnd = new Date(tomorrowStart);
+  tomorrowEnd.setUTCHours(1, 0, 0, 0); // Only check until 01:00 next day
+
+  const tomorrowEarlyLogs = await RawPunchlog.find({
+    UserID: userId,
+    LogDate: { $gte: tomorrowStart, $lte: tomorrowEnd },
+    processed: false
+  });
+
+  // Filter for early morning punches (00:00 - 01:00)
+  const earlyMorningLogs = tomorrowEarlyLogs.filter(log => {
+    const [hours] = log.LogTime.split(':').map(Number);
+    return hours >= 0 && hours < 1; // 00:00 to 00:59
+  });
+
+  if (earlyMorningLogs.length > 0) {
+    console.log(`  Found ${earlyMorningLogs.length} early morning punches for Shift B from TOMORROW`);
+    logs = [...logs, ...earlyMorningLogs]; // Merge with today's logs
+  }
+}
+
+if (logs.length > 0 || !await Attendance.exists({ employeeId: employee.employeeId, logDate: todayStart })) {
+  console.log(`\nProcessing employee ${employee.employeeId} (${employee.name}) with ${logs.length} unprocessed logs`);
+} else {
+  continue;
+}
 
       const shiftConfig = SHIFT_CONFIG[currentShift] || SHIFT_CONFIG['General (09:00-17:30)'];
       const [shiftStartHours, shiftStartMinutes] = shiftConfig.shiftStart.split(':').map(Number);
@@ -543,17 +583,52 @@ async function processPunchLogAttendance() {
           console.log(`    - ${log.LogTime} [${log.Direction}]`);
         });
 
-        const inPunches = uniqueLogs.filter(log => 
-          log.Direction && log.Direction.toLowerCase() === 'in'
-        );
-        const outPunches = uniqueLogs.filter(log => 
-          log.Direction && log.Direction.toLowerCase() === 'out'
-        );
+      const inPunches = uniqueLogs.filter(log => 
+  log.Direction && log.Direction.toLowerCase() === 'in'
+);
 
-        timeIn = inPunches.length > 0 ? inPunches[0].LogTime : null;
-        timeOut = outPunches.length > 0 ? outPunches[outPunches.length - 1].LogTime : null;
+// ✅ FIX: For Shift B, prioritize OUT punches near/after 22:30
+let outPunches = uniqueLogs.filter(log => 
+  log.Direction && log.Direction.toLowerCase() === 'out'
+);
 
-        console.log(`  Extracted times: IN=${timeIn}, OUT=${timeOut}`);
+// ✅ NEW: For Shift B, if no OUT punch found in normal range, check early morning
+if (currentShift === 'Shift B (14:00-22:30)' && outPunches.length === 0) {
+  console.log(`  No OUT punch found for Shift B in normal range, checking early morning logs`);
+  
+  // Check if there are any logs after 22:00 that might be OUT
+  const lateEveningLogs = uniqueLogs.filter(log => {
+    const [hours] = log.LogTime.split(':').map(Number);
+    return hours >= 22; // After 22:00
+  });
+  
+  if (lateEveningLogs.length > 0) {
+    // Treat the LAST late evening log as OUT (even if Direction is missing/wrong)
+    outPunches = [lateEveningLogs[lateEveningLogs.length - 1]];
+    console.log(`  Using late evening punch as OUT: ${outPunches[0].LogTime}`);
+  }
+}
+
+timeIn = inPunches.length > 0 ? inPunches[0].LogTime : null;
+timeOut = outPunches.length > 0 ? outPunches[outPunches.length - 1].LogTime : null;
+    console.log(`  Extracted times: IN=${timeIn}, OUT=${timeOut}`);
+
+// ✅ NEW: Shift B specific validation
+if (currentShift === 'Shift B (14:00-22:30)' && timeIn && !timeOut) {
+  console.warn(`  ⚠️ Shift B: IN punch found but no OUT punch. Checking if shift is still ongoing...`);
+  
+  // Check if current time is past shift end (22:30)
+  const nowIST = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const [currentHours, currentMinutes] = [nowIST.getHours(), nowIST.getMinutes()];
+  const currentTotalMins = currentHours * 60 + currentMinutes;
+  const shiftEndMins = 22 * 60 + 30; // 22:30
+  
+  if (currentTotalMins < shiftEndMins) {
+    console.log(`  Current time (${currentHours}:${currentMinutes}) is before shift end. Shift still ongoing.`);
+  } else {
+    console.warn(`  ⚠️ Current time is past shift end but no OUT punch found. May need manual intervention.`);
+  }
+}
 
         if (timeIn && !/^\d{2}:\d{2}:\d{2}$/.test(timeIn)) {
           console.warn(`  Invalid timeIn format: ${timeIn}. Ignoring.`);
@@ -867,12 +942,16 @@ async function updateAttendanceWithLeaves() {
     // Set date to midnight UTC for the current day
     const today = new Date();
     today.setUTCHours(0, 0, 0, 0);
+    const startOfDay = new Date(today.getTime());
+    const endOfDay = new Date(today.getTime() + 24 * 60 * 60 * 1000 - 1);
+
+    console.log(`Today range: ${startOfDay.toISOString()} → ${endOfDay.toISOString()}`);
 
     // Query for absent records
     const absentAttendances = await Attendance.find({
       logDate: {
-        $gte: today,
-        $lt: new Date(today.getTime() + 24 * 60 * 60 * 1000),
+        $gte: startOfDay,
+        $lt: new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000),
       },
       status: 'AWI',
       $or: [
@@ -891,8 +970,8 @@ async function updateAttendanceWithLeaves() {
       console.log('No absent records found to update.');
       const allAttendance = await Attendance.find({
         logDate: {
-          $gte: today,
-          $lt: new Date(today.getTime() + 24 * 60 * 60 * 1000),
+          $gte: startOfDay,
+          $lt: new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000),
         },
       }).lean();
       console.log(`Total attendance records for ${today.toISOString()}: ${allAttendance.length}`);
@@ -907,72 +986,60 @@ async function updateAttendanceWithLeaves() {
         continue;
       }
 
-      // Normalize logDate to start of day in UTC
-      const logDate = new Date(attendance.logDate);
-      logDate.setUTCHours(0, 0, 0, 0);
-      const startOfDay = new Date(logDate.getTime());
-      const endOfDay = new Date(logDate.getTime() + 24 * 60 * 60 * 1000 - 1);
+      console.log(`\n🔍 Processing attendance for employeeId: ${attendance.employeeId}`);
 
-      console.log(`Processing attendance for employeeId ${attendance.employeeId}, logDate: ${logDate.toISOString()}`);
-      console.log(`Querying leaves with startOfDay: ${startOfDay.toISOString()}, endOfDay: ${endOfDay.toISOString()}`);
-
-      // Query leave records, handling string dates with +00:00
+      // ✅ NEW QUERY: Look for leaves where fullDay.from falls within today
       const leave = await Leave.findOne({
         employeeId: attendance.employeeId,
-        leave_from: { $lte: endOfDay.toISOString().replace('Z', '+00:00') },
-        leave_to: { $gte: startOfDay.toISOString().replace('Z', '+00:00') },
-        'status.ceo': { $in: ['Approved', 'Pending'] },
+        'fullDay.from': {
+          $gte: startOfDay,
+          $lt: new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000)
+        },
+        status: { $in: ['Approved', 'Pending'] } // ← status is STRING at root level
       }).lean();
 
       if (leave) {
-        // Validate status.ceo field
-        if (!leave.status || !leave.status.ceo) {
-          console.warn(`Invalid status field for leave record: ${JSON.stringify(leave)}`);
-          continue;
-        }
+        console.log(`✅ Found matching leave for ${attendance.employeeId}:`, {
+          from: leave.fullDay?.from,
+          leaveType: leave.leaveType,
+          status: leave.status
+        });
 
-        // Determine new status
-        const status = leave.status.ceo === 'Approved' && leave.status.admin=== 'Acknowledged'
+        // 🚨 NO NEED TO CHECK status.admin — your schema doesn't have it!
+        const statusText = leave.status === 'Approved'
           ? `Leave (${leave.leaveType}) (Approval Done)`
           : `Leave (${leave.leaveType}) (Approval Pending)`;
 
         // Update attendance record
         const result = await Attendance.updateOne(
           { _id: attendance._id },
-          { $set: { status, halfDay: null } }
+          { $set: { status: statusText, halfDay: null } }
         );
 
         if (result.modifiedCount > 0) {
-          console.log(`Updated attendance for employeeId ${attendance.employeeId} to status: ${status}`);
+          console.log(`🟢 Updated attendance for ${attendance.employeeId} → ${statusText}`);
         } else {
-          console.warn(`Failed to update attendance for employeeId ${attendance.employeeId}`);
+          console.warn(`🟡 Failed to update attendance for ${attendance.employeeId} (no modification)`);
         }
       } else {
-        console.log(`No leave found for employeeId ${attendance.employeeId} on ${logDate.toISOString()}`);
-        // Debug: Log all leaves for this employee
+        console.log(`❌ No leave found for employeeId ${attendance.employeeId} on ${startOfDay.toISOString()}`);
+
+        // Debug: Show ALL leaves for this employee with actual date fields
         const allLeaves = await Leave.find({ employeeId: attendance.employeeId }).lean();
-        console.log(`All leaves for employeeId ${attendance.employeeId}: ${JSON.stringify(allLeaves.map(l => ({
-          leave_from: l.leave_from,
-          leave_to: l.leave_to,
+        console.log(`📋 All leaves for ${attendance.employeeId}:`, allLeaves.map(l => ({
+          fullDay_from: l.fullDay?.from,
           leaveType: l.leaveType,
           status: l.status,
-        })))}`);
-        // Debug: Test leave query manually
-        const testLeave = await Leave.find({
-          employeeId: attendance.employeeId,
-          leave_from: { $lte: endOfDay.toISOString().replace('Z', '+00:00') },
-          leave_to: { $gte: startOfDay.toISOString().replace('Z', '+00:00') },
-        }).lean();
-        console.log(`Test leave query result: ${JSON.stringify(testLeave)}`);
+          _id: l._id
+        })));
       }
     }
 
-    console.log('updateAttendanceWithLeaves completed.');
+    console.log('\n✅ updateAttendanceWithLeaves completed successfully.');
   } catch (err) {
-    console.error('Error updating attendance with leaves:', err);
+    console.error('❌ Error updating attendance with leaves:', err);
   }
 }
-
 async function updateAttendanceWithOD() {
   try {
     const today = new Date();
@@ -1241,4 +1308,3 @@ async function updateAttendanceWithShift() {
 }
 
 export {updateAttendanceWithShift, updateAttendanceWithLeaves, updateAttendanceWithOD, processLateArrivalStatus, processPunchLogAttendance, processPunchLogOD};
-

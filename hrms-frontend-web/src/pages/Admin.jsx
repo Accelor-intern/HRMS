@@ -17,6 +17,10 @@ import ODFlowSetup from '../components/ODFlowSetup';
 import ODApprovals from '../components/ODApprovals';
 import ApprovalPage from '../components/ApprovalPage';
 import SetGeneralApprovals from '../components/SetGeneralApprovals';
+import DailyAttendanceDashboard from '../components/DailyAttendanceDashboard';
+import ShiftViewer from '../components/ShiftViewer';
+import HRLeaveEntry from '../components/HRLeaveEntry';
+import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
 
 function Admin() {
   return (
@@ -40,6 +44,13 @@ function Admin() {
           <Route path="/od-approval-page" element={<ODApprovals />} />
           <Route path="/approval-page" element={<ApprovalPage />} />
           <Route path="/general-approval" element={<SetGeneralApprovals />} />
+          <Route path="/daily-attendance" element={<DailyAttendanceDashboard />} />
+          <Route path="/shift-viewer" element={<ShiftViewer/>} />
+          <Route path="/hr-leave-entry" element={<HRLeaveEntry/>} />
+          <Route path="/compensatory-list" element={<CompensatoryClaimsList/>} />
+          
+
+
         </Routes>
       </div>
     </div>

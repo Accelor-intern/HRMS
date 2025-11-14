@@ -103,8 +103,10 @@ const employeeSchema = new mongoose.Schema({
   compensatoryAvailable: [{
     date: { type: Date, required: true },
     hours: { type: Number, enum: [5, 8], required: true },
-    status: { type: String, enum: ['Available', 'Claimed'], default: 'Available' }
-  }],
+    status: { type: String, enum: ['Pending', 'Claimed', 'Used','Available'], default: 'Pending' },
+usedInLeave: { type: mongoose.Schema.Types.ObjectId, ref: 'Leave' },
+  usedAt: Date
+}],
   lastCompensatoryReset: { type: Date },
   lastLeaveReset: { type: Date },
   lastMedicalReset: { type: Date },
@@ -128,6 +130,20 @@ const employeeSchema = new mongoose.Schema({
   validUpto: { type: Date },
   createdAt: { type: Date, default: Date.now }
 }],
+
+// 🆕 ADD ONLY THESE 3 FIELDS AT THE END
+  fcmToken: {
+    type: String,
+    default: null
+  },
+  fcmTokenPlatform: {
+    type: String,
+    default: 'android'
+  },
+  fcmTokenUpdatedAt: {
+    type: Date,
+    default: null
+  },
 
 // 🆕 ADD THIS FIELD
   managerId: { 

@@ -18,6 +18,8 @@ import HodMyLeaveList from '../components/HodMyLeaveList';
 import HodOdList from '../components/HodOdList';
 import ApprovalPage from '../components/ApprovalPage';
 import ODApprovals from '../components/ODApprovals';
+import ShiftViewer from '../components/ShiftViewer';
+import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
 
 
 
@@ -46,6 +48,8 @@ function HOD() {
           <Route path="/approval-page" element={<ApprovalPage />} />
           <Route path="/od-approval-page" element={<ODApprovals />} />
           <Route path="/od-list" element={<ODList />} />
+          <Route path="/shift-viewer" element={<ShiftViewer />} />
+          <Route path="/compensatory-list" element={<CompensatoryClaimsList />} />
         </Routes>
       </div>
     </div>

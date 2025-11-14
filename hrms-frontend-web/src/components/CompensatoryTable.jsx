@@ -43,6 +43,14 @@ function CompensatoryTable({ unclaimedCompRecords, claimedCompRecords, onClaimSu
     return () => clearInterval(interval);
   }, [unclaimedCompRecords]);
 
+  // In CompensatoryTable.jsx, add at the top of the component
+useEffect(() => {
+  console.log('Unclaimed records received:', unclaimedCompRecords);
+  unclaimedCompRecords.forEach(r => {
+    console.log(`Record: date=${r.date}, formatted=${new Date(r.date).toLocaleDateString()}`);
+  });
+}, [unclaimedCompRecords]);
+
   const isClaimed = (record) => {
     return claimedCompRecords.some(
       (claimed) =>

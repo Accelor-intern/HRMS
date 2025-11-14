@@ -14,6 +14,7 @@ const attendanceSchema = new mongoose.Schema({
       'Shift A (06:00-14:30)', 
       'Shift B (14:00-22:30)', 
       'Shift C (22:00-06:30)', 
+      'Shift C (22:30-06:00)',
       'Regular',
       'C Shift', 
       'A Shift', 
@@ -26,9 +27,19 @@ const attendanceSchema = new mongoose.Schema({
     enum: [
       // Basic statuses
       'Present', 
+      'Week Off',
       'Absent', 
       'Half Day', 
       'AWI',
+      'Shift B (14:00-22:30) & Second Half: AWI',
+      'First Half: Present (LA: Allowed) & Second Half: Late Arrival',
+      'Shift B (14:00-22:30) & Second Half: Late Arrival',
+      'Shift A (06:00-14:30) & Second Half: AWI',
+      'First Half: Present (LA: Approval Pending) & Second Half: AWI',
+      'First Half: Present (LA) & Second Half: AWI',
+      'First Half: Late Arrival [HD Deducted] & Second Half: AWI',
+      'First Half: Present (LA: Allowed) & Second Half: AWI',
+      'Shift C (22:00-06:30)',
       
       // First Half statuses
       'First Half: Present',
@@ -42,6 +53,7 @@ const attendanceSchema = new mongoose.Schema({
       'First Half: AWI',
       
       // Second Half statuses
+      'FN: Late Arrival (Pending)',
       'Second Half: Present',
       'Second Half: Present (LA)',
       'Second Half: Present (LA: Approval Pending)',
@@ -66,6 +78,9 @@ const attendanceSchema = new mongoose.Schema({
       'First Half: AWI & Second Half: Present',
       'First Half: Present & Second Half: AWI',
       'First Half: AWI & Second Half: AWI',
+      'First Half: Late Arrival & Second Half: Present',
+      'First Half: Late Arrival & Second Half: AWI',
+      'First Half: Present & Second Half: Late Arrival',
       
       // Leave statuses
       'Leave (Approved)', 
@@ -74,6 +89,10 @@ const attendanceSchema = new mongoose.Schema({
       'Leave (Approved) & Second Half: Present',
       'Leave (Approval Pending) & First Half: Present',
       'Leave (Approval Pending) & Second Half: Present',
+      'First Half: Late Arrival [HD Deducted] & Second Half: Present',
+      'Present (Newly added punch) & Second Half: Present',
+      'First Half: Present (LA) & Second Half: Late Arrival',
+      'Shift B (14:00-22:30) & Second Half: Present',
       
       // OD statuses
       'OD: Full Day',
@@ -81,6 +100,8 @@ const attendanceSchema = new mongoose.Schema({
       'OD: Second Half',
       'First Half: Present & OD: Second Half',
       'OD: First Half & Second Half: Present',
+      'First Half: Late Arrival (Denied) (Denied)',
+      'First Half: Late Arrival (Denied)',
       
       // Legacy statuses (for backward compatibility)
       'FN: Present',

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "445071639867",
+    "project_id": "hrms-bc50f",
+    "storage_bucket": "hrms-bc50f.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:445071639867:android:83e84e15671102e11a231e",
+        "android_client_info": {
+          "package_name": "com.accelormicrosystems.hrms"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBBOkano0XkJnpCfukdyaYNLYUxYFx0pyc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

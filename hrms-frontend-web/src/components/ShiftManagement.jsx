@@ -173,46 +173,92 @@ const getMinDate = () => {
   return new Date().toISOString().split('T')[0];
 };
 
-  useEffect(() => {
-    const fetchEmployees = async () => {
-      setLoading(true);
-      try {
-        let allEmployees = [];
-        if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
-          // Fetch employees from multiple departments
-          for (const dep of user.department) {
-            const depId = typeof dep === 'object' ? dep._id : dep;
-            if (depId) {
-              const res = await api.get(`/employees/by-department/${depId}`);
-              if (Array.isArray(res.data)) {
-                allEmployees = [...allEmployees, ...res.data];
-              }
+useEffect(() => {
+  const fetchEmployees = async () => {
+    setLoading(true);
+    try {
+      let allEmployees = [];
+      
+      // Fetch current user's details to get their employeeId
+      const currentUserRes = await api.get(`/employees/${user.id}`);
+      const currentUser = currentUserRes.data;
+      
+      if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
+        // HOD logic (existing)
+        for (const dep of user.department) {
+          const depId = typeof dep === 'object' ? dep._id : dep;
+          if (depId) {
+            const res = await api.get(`/employees/by-department/${depId}`);
+            if (Array.isArray(res.data)) {
+              allEmployees = [...allEmployees, ...res.data];
             }
           }
-          // Remove duplicates if any (based on _id)
-          allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
-        } else {
-          const res = await api.get('/employees');
-          allEmployees = Array.isArray(res.data) ? res.data : [];
         }
-        const filtered = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
-        setEmployees(filtered);
-        const enriched = await fetchShiftDetails(filtered);
-        fetchTodayShifts(enriched);
-        const allAllocations = await fetchAllShiftAllocations();
-        setViewAllocations(allAllocations);
-      } catch (err) {
-        console.error('❌ Error fetching employees:', err?.response?.data || err.message);
-        alert('Failed to load employees');
-      } finally {
-        setLoading(false);
+        // Remove duplicates
+        allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
+      } 
+      else if (user?.loginType === 'Employee') {
+        // Check if this employee is a manager (has managerId field populated)
+        const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
+        
+        if (managerialIds.includes(currentUser.employeeId)) {
+          // Fetch employees managed by this manager
+          const res = await api.get(`/employees/managed-by/${currentUser.employeeId}`);
+          allEmployees = Array.isArray(res.data) ? res.data : [];
+          console.log(`✅ Manager ${currentUser.employeeId} fetched ${allEmployees.length} subordinates`);
+        } else {
+          // Regular employee - no access to shift management
+          alert('You do not have permission to manage shifts');
+          setLoading(false);
+          return;
+        }
       }
-    };
-
-    if (user) {
-      fetchEmployees();
+      else {
+        // Admin/CEO logic (existing)
+        const res = await api.get('/employees');
+        allEmployees = Array.isArray(res.data) ? res.data : [];
+      }
+      
+      const filtered = allEmployees.filter((emp) => emp.employeeId !== user?.employeeId);
+      setEmployees(filtered);
+      const enriched = await fetchShiftDetails(filtered);
+      fetchTodayShifts(enriched);
+      const allAllocations = await fetchAllShiftAllocations();
+      setViewAllocations(allAllocations);
+    } catch (err) {
+      console.error('❌ Error fetching employees:', err?.response?.data || err.message);
+      alert('Failed to load employees: ' + (err?.response?.data?.message || err.message));
+    } finally {
+      setLoading(false);
     }
-  }, [user]);
+  };
+
+  if (user) {
+    fetchEmployees();
+  }
+}, [user]);
+
+
+// Initialize allocations when employees change
+  useEffect(() => {
+    if (employees.length > 0) {
+      const initialAllocations = employees.map(emp => {
+        const existing = allocations.find(a => a._id === emp._id);
+        if (existing) return existing;
+        
+        return {
+          _id: emp._id,
+          name: emp.name,
+          assignedShift: emp.shift || '',
+          effectiveFrom: new Date().toISOString().split('T')[0],
+          noOfDays: 0,
+          validUpto: null,
+          upcomingShiftsCount: emp.upcomingShiftsCount || 0
+        };
+      });
+      setAllocations(initialAllocations);
+    }
+  }, [employees]);
 
   const fetchTodayShifts = (empList) => {
     const today = new Date().toISOString().split('T')[0];
@@ -263,6 +309,11 @@ const fetchShiftDetails = async (employeeList) => {
 const fetchAllShiftAllocations = async () => {
   try {
     let allEmployees = [];
+    
+    // Fetch current user details
+    const currentUserRes = await api.get(`/employees/${user.id}`);
+    const currentUser = currentUserRes.data;
+    
     if (user?.loginType === 'HOD' && Array.isArray(user?.department) && user.department.length > 0) {
       for (const dep of user.department) {
         const depId = typeof dep === 'object' ? dep._id : dep;
@@ -274,7 +325,21 @@ const fetchAllShiftAllocations = async () => {
         }
       }
       allEmployees = Array.from(new Map(allEmployees.map(emp => [emp._id, emp])).values());
-    } else {
+    } 
+    else if (user?.loginType === 'Employee') {
+      // ✅ FIX: Fetch managed employees for this manager
+      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
+      
+      if (managerialIds.includes(currentUser.employeeId)) {
+        const res = await api.get(`/employees/managed-by/${currentUser.employeeId}`);
+        allEmployees = Array.isArray(res.data) ? res.data : [];
+        console.log(`✅ Manager ${currentUser.employeeId} fetched ${allEmployees.length} subordinates for allocations`);
+      } else {
+        return [];
+      }
+    }
+    else {
+      // Admin/CEO can access all employees
       const res = await api.get('/employees');
       allEmployees = Array.isArray(res.data) ? res.data : [];
     }
@@ -284,7 +349,7 @@ const fetchAllShiftAllocations = async () => {
       filteredEmployees.map(async (emp) => {
         try {
           const res = await api.get(`/employees/${emp._id}/shift`);
-          const upcomingShifts = await fetchUpcomingShifts(emp._id); // ✅ Fetch upcoming shifts
+          const upcomingShifts = await fetchUpcomingShifts(emp._id);
           
           return {
             employeeId: emp.employeeId,
@@ -297,9 +362,10 @@ const fetchAllShiftAllocations = async () => {
               ? new Date(res.data.validUpto).toISOString().split('T')[0]
               : '-',
             _id: emp._id,
-            upcomingShiftsCount: upcomingShifts.length // ✅ Add count
+            upcomingShiftsCount: upcomingShifts.length
           };
         } catch (err) {
+          console.error(`Error fetching shift for ${emp.employeeId}:`, err);
           return {
             employeeId: emp.employeeId,
             name: emp.name,
@@ -375,6 +441,8 @@ const fetchAllShiftAllocations = async () => {
   };
 
 const handleAllocationSubmit = async (index) => {
+
+  
   const allocation = allocations.find((a) => a._id === employees[index]._id);
   if (!allocation?.assignedShift || allocation.assignedShift === '') {
     alert('Please select a shift to assign');
@@ -555,7 +623,7 @@ const handleSaveEdit = async (allocation) => {
   }
 };
 
-  const handleChangeViewAllocation = (e, allocation) => {
+ const handleChangeViewAllocation = (e, allocation) => {
     const { name, value } = e.target;
     setViewAllocations(
       viewAllocations.map((a) =>

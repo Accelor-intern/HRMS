@@ -1,4 +1,5 @@
 import React, { useEffect, useContext, useCallback, useState } from 'react';
+import { useNavigate } from "react-router-dom";
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/card';
 import { Button } from '../components/ui/button';
 import { Calendar, Clock, User, Briefcase } from 'lucide-react';
@@ -8,7 +9,9 @@ import ContentLayout from './ContentLayout';
 import io from 'socket.io-client';
 import OTTable from './OTTable';
 import CompensatoryTable from './CompensatoryTable';
-
+import DepartmentLeaderboard from './DepartmentLeaderboard';
+import { Trophy } from 'lucide-react' ;
+ 
 function EmployeeDashboard() {
   const { user } = useContext(AuthContext);
   const [data, setData] = useState({
@@ -70,7 +73,21 @@ function EmployeeDashboard() {
   const [isEligible, setIsEligible] = useState(false);
   const [greeting, setGreeting] = useState('');
   const [quote, setQuote] = useState('');
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+   const navigate = useNavigate();
+   // Helper: Convert compensatoryAvailable hours → days
+// ✅ UPDATED: Correct conversion - 5 hours = 0.5 days (not 1 day)
+const calculateCompensatoryDays = (hours = 0) => {
+  if (hours <= 0) return 0;
 
+  const fullDays = Math.floor(hours / 8);
+  const remainingHours = hours % 8;
+  
+  // ✅ CRITICAL: 5-7.9 hours = 0.5 day (half day)
+  const halfDays = remainingHours >= 5 ? 0.5 : 0;
+
+  return fullDays + halfDays;
+};
  useEffect(() => {
   const interval = setInterval(() => {
     // Get current IST time correctly using timeZone option
@@ -100,7 +117,7 @@ function EmployeeDashboard() {
   // Set up WebSocket connection
   useEffect(() => {
     if (user?.employeeId) {
-      const socketInstance = io(import.meta.env.VITE_APP_API_URL || 'http://localhost:5000', {
+      const socketInstance = io(import.meta.env.VITE_APP_API_URL || 'http://52.66.243.94', {
         query: { employeeId: user.employeeId },
         transports: ['websocket', 'polling'],
         withCredentials: true,
@@ -281,6 +298,8 @@ function EmployeeDashboard() {
       const claimedCompRecords = claimedCompRes.data.compClaims || [];
       const statsData = statsRes.data || {};
 
+  
+
       // Log attendance data for debugging
       console.log('Attendance Data Received:', attendanceData);
       console.log('Shift Data Received:', shiftData);
@@ -365,14 +384,16 @@ setIsEligible(isEligibleEmployee);
           medicalLeave: employeeInfo.medicalLeaves || 0,
           restrictedHolidays: employeeInfo.restrictedHolidays || 0,
           lwp: employeeInfo.unpaidLeavesTaken || 0,
-          compensatory: employeeInfo.compensatoryLeaves || 0,
-        },
+        // ✅ Convert available hours to days using corrected function
+    compensatory: calculateCompensatoryDays(employeeInfo.compensatoryAvailableHours || 0),
+  },
         paidLeavesRemaining: employeeInfo.paidLeaves || 0,
         unpaidLeavesTaken: employeeInfo.unpaidLeavesTaken || 0,
         restrictedHolidays: employeeInfo.restrictedHolidays || 0,
         medicalLeaves: employeeInfo.medicalLeaves || 0,
         compensatoryLeaves: employeeInfo.compensatoryLeaves || 0,
-        compensatoryAvailable: employeeInfo.compensatoryAvailable || [],
+    compensatoryAvailableHours: employeeInfo.compensatoryAvailableHours || 0,
+compensatoryAvailable: employeeInfo.compensatoryAvailable || [], // keep if needed for table
         leaveRecords,
         overtimeHours: statsData.overtimeHours || 0,
         otClaimRecords,
@@ -438,14 +459,44 @@ setIsEligible(isEligibleEmployee);
 
   const isConfirmedEmployee = data.employee.employeeType === 'Confirmed';
 
+  const handleClick = () => {
+    navigate("/employee/department-leaderboard");
+  };
+
   return (
     <ContentLayout>
       <div className="min-h-screen bg-gradient-to-br from-blue-50 via-white to-purple-50 p-4 md:p-6 lg:p-8">
         <div className="max-w-7xl mx-auto space-y-6">
           <div className="space-y-2">
-            <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-blue-600 to-blue-800 bg-clip-text text-transparent">
-              {greeting}, {data.employee.name}!
-            </h1>
+              <div className="flex justify-between items-center">
+  <div>
+    <h1 className="text-3xl md:text-4xl font-bold bg-gradient-to-r from-blue-600 to-blue-800 bg-clip-text text-transparent">
+      {greeting}, {data.employee.name}!
+    </h1>
+  </div>
+
+     
+  
+    {/* <Button 
+      onClick={handleClick}
+      className="bg-gradient-to-r from-yellow-500 to-orange-500 hover:from-yellow-600 hover:to-orange-600 text-white font-semibold shadow-lg hover:shadow-xl transition-all duration-300 flex items-center gap-2"
+    >
+      <Trophy className="h-5 w-5" />
+      View Leaderboard
+    </Button> */}
+  
+</div>
+
+{/* 
+{showLeaderboard && (
+  <div className="animate-in fade-in duration-500">
+    <DepartmentLeaderboard 
+      userDepartment={data.employee.department}
+      employeeId={data.employee.employeeId}
+    />
+  </div>
+)} */}
+
             {quote && (
               <blockquote className="text-lg italic text-gray-700 bg-white/60 backdrop-blur-sm rounded-lg p-4 border-l-4 border-green-800 shadow-sm">
                 <span className="text-blue-600 text-xl">❝</span> {quote} <span className="text-blue-600 text-xl">❞</span>
@@ -455,6 +506,9 @@ setIsEligible(isEligibleEmployee);
               {currentTime.toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
             </p>
           </div>
+
+        
+
 
           {(data.birthdayMessage || data.workAnniversaryMessage) && (
             <div className="grid grid-cols-1 gap-4">
@@ -589,7 +643,7 @@ setIsEligible(isEligibleEmployee);
                   <div className="flex items-center gap-2 mt-2">
                     <Briefcase className="h-4 w-4 text-gray-500" />
                     <span className="text-sm font-medium text-gray-700">
-                      {data.employee.designation || 'N/A'} • {data.employee.department || 'N/A'}
+                      {data.employee.designation || 'N/A'}  {data.employee.department }
                     </span>
                   </div>
                 </div>
@@ -668,20 +722,35 @@ setIsEligible(isEligibleEmployee);
                 </CardContent>
               </Card>
 
-              <Card className="bg-gradient-to-br from-purple-50 to-purple-100 border-0 shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 border border-purple-200">
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-semibold text-purple-700 flex items-center gap-2">
-                    <span className="w-2 h-2 bg-purple-500 rounded-full"></span>
-                    Compensatory Leave
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-3xl font-bold text-purple-600">
-                    {data.leaveBalances.compensatory}
-                  </p>
-                  <p className="text-sm text-purple-800 mt-1 font-medium">Days available</p>
-                </CardContent>
-              </Card>
+      <Card className="bg-gradient-to-br from-purple-50 to-purple-100 border-0 shadow-md hover:shadow-lg transition-all duration-300 transform hover:-translate-y-1 border border-purple-200">
+  <CardHeader className="pb-3">
+    <CardTitle className="text-base font-semibold text-purple-700 flex items-center gap-2">
+      <span className="w-2 h-2 bg-purple-500 rounded-full"></span>
+      Compensatory Leave
+    </CardTitle>
+  </CardHeader>
+  <CardContent>
+    {/* ✅ Display days calculated from hours */}
+    <p className="text-3xl font-bold text-purple-600">
+      {calculateCompensatoryDays(data.compensatoryAvailableHours)}
+    </p>
+    <p className="text-sm text-purple-800 mt-1 font-medium">
+      Days available
+    </p>
+    
+    {/* ✅ Show hours breakdown for clarity */}
+    {data.compensatoryAvailableHours > 0 && (
+      <div className="mt-3 pt-3 border-t border-purple-200">
+        <p className="text-xs text-purple-700 text-center">
+          {data.compensatoryAvailableHours} hours total
+        </p>
+        <p className="text-xs text-purple-600 mt-1 text-center">
+          💡 8 hrs = 1 day, 5 hrs = 0.5 day
+        </p>
+      </div>
+    )}
+  </CardContent>
+</Card>
             </div>
           </div>
 

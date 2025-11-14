@@ -25,7 +25,9 @@ const notificationSchema = new mongoose.Schema({
       'late_arrival_approved',     // 🆕 HOD approves LA
       'late_arrival_rejected',     // 🆕 HOD rejects LA
       'late_arrival_auto_deducted', // 🆕 Exceeded 3 apologies
-      'general'
+      'general',
+      'ot_available',
+      'compensatory_available'
     ],
     default: 'general'
   },

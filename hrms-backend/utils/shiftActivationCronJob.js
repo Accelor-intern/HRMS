@@ -9,7 +9,7 @@ import Audit from '../models/Audit.js';
  */
 export const startShiftActivationCron = () => {
   // Run at 12:01 AM every day (1 minute past midnight)
-  cron.schedule('35 03 * * *', async () => {
+  cron.schedule('39 09 * * *', async () => {
     console.log('🕐 Running shift activation cron job...');
     
     try {

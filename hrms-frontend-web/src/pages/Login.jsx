@@ -6,7 +6,7 @@ import { RetroGrid } from '../components/magicui/RetroGrid';
 import { TypingAnimation } from '../components/magicui/TypingAnimation';
 import { ShineBorder } from '../components/magicui/ShineBorder';
 import GlareCard from '../components/magicui/GlareCard';
-import { cn } from '../components/lib/utils';
+import { cn } from '../lib/utils';
 import { motion } from 'framer-motion';
 import { EyeIcon, EyeSlashIcon } from '@heroicons/react/24/solid';
 
@@ -99,7 +99,7 @@ const handleSubmit = async (e) => {
     }
 
     try {
-      const response = await fetch('http://localhost:5000/api/employees/change-password', {
+      const response = await fetch('http://52.66.243.94/api/employees/change-password', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: changeEmail, oldPassword, newPassword }),
