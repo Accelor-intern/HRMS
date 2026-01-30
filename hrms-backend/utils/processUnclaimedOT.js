@@ -200,8 +200,6 @@ async function processUnclaimedOT() {
 }
 
 // Keep your existing processOTBatch function — no changes needed
-
-// Reusable batch processor for OT calculation
 async function processOTBatch(
   records,
   targetDateUTC,
@@ -213,11 +211,10 @@ async function processOTBatch(
   sundayOnlyEligibleIds,
   shifts,
   calculateOT,
-  hasDeadlinePassed
+  hasDeadlinePassed // ⚠️ This parameter is now unused, can be removed later
 ) {
   for (const record of records) {
     try {
-      // Fetch employee with populated department
       const employee = await Employee.findOne({ 
         employeeId: record.employeeId 
       }).populate('department');
@@ -227,11 +224,9 @@ async function processOTBatch(
         continue;
       }
       
-      // Log employee info for debugging
       const deptNames = employee.department?.map(d => d.name).join(', ') || 'None';
       console.log(`\n📝 Processing employee ${record.employeeId} - Designation: "${employee.designation}", Departments: [${deptNames}]`);
 
-      // Skip if OT already claimed
       const existingClaim = await OTClaim.findOne({
         employeeId: record.employeeId,
         date: targetDateUTC
@@ -242,7 +237,6 @@ async function processOTBatch(
         continue;
       }
       
-      // Determine eligibility
       let isEligible = false;
       
       if (specialEligibleIds.includes(record.employeeId)) {
@@ -254,7 +248,6 @@ async function processOTBatch(
         console.log(`📆 Employee ${record.employeeId} - Sunday/Holiday only. Is eligible: ${isEligible}`);
       }
       else {
-        // Check department eligibility (handles array of departments)
         const isDeptEligible = employee.department && 
           employee.department.some(dept => 
             eligibleDeptIds.some(eligibleId => eligibleId.equals(dept._id))
@@ -271,14 +264,12 @@ async function processOTBatch(
         continue;
       }
       
-      // Validate shift
       const shiftInfo = shifts[record.currentShift];
       if (!shiftInfo) {
         console.log(`❓ Unknown shift type: "${record.currentShift}" for employee ${record.employeeId}`);
         continue;
       }
       
-      // Calculate OT
       const otMinutes = calculateOT(
         record.timeOut, 
         shiftInfo.end, 
@@ -291,53 +282,48 @@ async function processOTBatch(
         record.otEligible = true;
         await record.save();
 
-
-        if (otMinutes > 0 && !existingClaim && !hasDeadlinePassed) {
-  const otHours = otMinutes / 60;
-
-  // ---- IN-APP NOTIFICATION ----
-  await Notification.create({
-    userId: employee.employeeId,
-    message: `OT of ${otHours.toFixed(1)} h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}. Claim before deadline!`,
-    alertType: 'ot_available',
-    relatedId: record._id,
-  });
-
-  // ---- SOCKET ----
-  if (global._io) {
-    global._io.to(employee.employeeId).emit('notification', {
-      message: `OT of ${otHours.toFixed(1)} h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}.`,
-      type: 'ot_available',
-      timestamp: new Date(),
-    });
-  }
-
-  // ---- FCM PUSH ----
-  if (employee.fcmToken) {
-    await sendPushNotification(
-      employee.fcmToken,
-      'OT Available to Claim',
-      `${otHours.toFixed(1)} OT hours for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}`,
-      {
-        type: 'ot_available',
-        attendanceId: record._id.toString(),
-        employeeId: employee.employeeId,
-        date: targetDateUTC.toISOString(),
-        hours: otHours.toString(),
-        action: 'claim',
-      }
-    );
-  }
-}
         const otHours = otMinutes / 60;
         console.log(`💰 Calculated ${otMinutes} minutes (${otHours}h) OT for employee ${record.employeeId}`);
         
-        // If deadline passed, waste the OT
-        if (hasDeadlinePassed) {
-          record.ot = 0;
-          record.otEligible = false;
-          await record.save();
-          console.log(`🗑️ Wasted ${otHours.toFixed(2)}h unclaimed OT for employee ${record.employeeId} on ${targetDateUTC.toISOString()}`);
+        // ✅ NEW: Send notification WITHOUT deadline restriction
+        if (!existingClaim) {
+          // ---- IN-APP NOTIFICATION ----
+          await Notification.create({
+            userId: employee.employeeId,
+            message: `OT of ${otHours.toFixed(1)}h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}. You can claim it anytime within 30 days.`,
+            alertType: 'ot_available',
+            relatedId: record._id,
+          });
+
+          // ---- SOCKET ----
+          if (global._io) {
+            global._io.to(employee.employeeId).emit('notification', {
+              message: `OT of ${otHours.toFixed(1)}h available for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}.`,
+              type: 'ot_available',
+              timestamp: new Date(),
+            });
+          }
+
+          // ---- FCM PUSH ----
+          if (employee.fcmToken) {
+            try {
+              await sendPushNotification(
+                employee.fcmToken,
+                'OT Available to Claim',
+                `${otHours.toFixed(1)} OT hours for ${new Date(targetDateUTC).toLocaleDateString('en-GB')}`,
+                {
+                  type: 'ot_available',
+                  attendanceId: record._id.toString(),
+                  employeeId: employee.employeeId,
+                  date: targetDateUTC.toISOString(),
+                  hours: otHours.toString(),
+                  action: 'claim',
+                }
+              );
+            } catch (fcmError) {
+              console.warn(`⚠️ FCM notification failed for ${employee.employeeId}:`, fcmError.message);
+            }
+          }
         }
       } else {
         console.log(`⏱️ No OT calculated for employee ${record.employeeId} (left on time or early)`);
@@ -348,5 +334,4 @@ async function processOTBatch(
     }
   }
 }
-
 export { processUnclaimedOT };

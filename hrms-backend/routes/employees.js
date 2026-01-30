@@ -21,6 +21,7 @@ import numberToWords from 'number-to-words';
 import moment from 'moment';
 import PasswordChangeCount from '../models/PasswordChangeCount.js';
 import { sendPushNotification } from '../utils/fcmHelper.js';
+import Attendance from '../models/Attendance.js';
 
 dotenv.config();
 
@@ -411,6 +412,240 @@ router.get('/departments', auth, role(['Admin', 'CEO']), async (req, res) => {
     res.json(departments);
   } catch (err) {
     console.error('Error fetching departments:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Fetch genuine AWI (Absent Without Information) employees
+router.get('/awi-list', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+  try {
+    const { departmentId } = req.query;
+    
+    // ✅ EXCLUDED EMPLOYEE IDs (MD/CEO/Special Roles)
+    const EXCLUDED_EMPLOYEE_IDS = [
+      '10001', '23005', '23006', '123456', '23009', 
+      '24011', '24022', 'PE25013', 'T25004'
+    ];
+    
+    // Validate user access
+    const user = await Employee.findById(req.user.id).select('employeeId name loginType department');
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    // Build department filter based on user role
+    let departmentFilter = null;
+    if (req.user.loginType === 'HOD') {
+      const userDepts = Array.isArray(user.department) 
+        ? user.department.map(d => d.toString()) 
+        : [user.department.toString()];
+      departmentFilter = { $in: userDepts };
+    } else if (departmentId && mongoose.Types.ObjectId.isValid(departmentId)) {
+      departmentFilter = departmentId;
+    }
+
+    // ✅ Get current date in IST properly
+    const now = new Date();
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const istNow = new Date(now.getTime() + istOffset);
+    const currentDateStr = istNow.toISOString().split('T')[0];
+    const currentTime = istNow.toTimeString().split(' ')[0];
+
+    console.log(`\n${'='.repeat(60)}`);
+    console.log(`📅 AWI LIST REQUEST`);
+    console.log(`${'='.repeat(60)}`);
+    console.log(`UTC Now: ${now.toISOString()}`);
+    console.log(`IST Date: ${currentDateStr}`);
+    console.log(`IST Time: ${currentTime}`);
+
+    // ✅ Create date range for logDate query
+    const targetDate = new Date(currentDateStr + 'T00:00:00.000Z');
+    
+    console.log(`\n🔍 Querying Attendance for logDate: ${targetDate.toISOString()}`);
+
+    // ✅ Query attendance with exact date match
+    const awiAttendances = await Attendance.find({
+      logDate: targetDate,
+      status: 'AWI'
+    }).lean();
+
+    console.log(`📋 Found ${awiAttendances.length} AWI attendance records`);
+
+    if (awiAttendances.length === 0) {
+      console.log(`⚠️ No AWI records found for ${currentDateStr}`);
+      
+      return res.json({ 
+        date: currentDateStr,
+        currentTime: currentTime,
+        genuineAWI: [],
+        totalAWI: 0,
+        filteredOut: 0,
+        departments: await Department.find({}).select('_id name')
+      });
+    }
+
+    // ✅ Extract employee IDs and EXCLUDE special IDs
+    const allEmployeeIds = awiAttendances.map(a => a.employeeId);
+    const employeeIds = allEmployeeIds.filter(id => !EXCLUDED_EMPLOYEE_IDS.includes(id));
+    
+    console.log(`\n👥 Employee IDs from AWI attendance (after exclusion):`);
+    console.log(`   Total in attendance: ${allEmployeeIds.length}`);
+    console.log(`   After excluding MD/CEO: ${employeeIds.length}`);
+    console.log(`   Excluded: ${allEmployeeIds.length - employeeIds.length}`);
+
+    // ✅ Create attendance map for quick lookup
+    const attendanceMap = new Map();
+    awiAttendances.forEach(att => {
+      if (!EXCLUDED_EMPLOYEE_IDS.includes(att.employeeId)) {
+        attendanceMap.set(att.employeeId, att);
+      }
+    });
+
+    // Build query
+    let query = { 
+      employeeId: { $in: employeeIds }
+    };
+    
+    if (departmentFilter) {
+      query.department = departmentFilter;
+    }
+
+    console.log(`\n🔍 Employee query:`, JSON.stringify(query, null, 2));
+
+    const employees = await Employee.find(query)
+      .select('employeeId name designation department shift shiftEffectiveFrom shiftValidUpto upcomingShifts status')
+      .populate('department', 'name')
+      .lean();
+
+    console.log(`✅ Found ${employees.length} employees from Employee collection`);
+
+    // ✅ If no employees found, use attendance data directly
+    if (employees.length === 0) {
+      console.log(`\n⚠️ No employees found in Employee collection, using Attendance data directly`);
+      
+      const genuineAWI = [];
+      
+      for (const att of awiAttendances) {
+        // Skip excluded IDs
+        if (EXCLUDED_EMPLOYEE_IDS.includes(att.employeeId)) {
+          continue;
+        }
+        
+        const shiftStr = att.currentShift || 'Not Assigned';
+        
+        let shiftStarted = true;
+        const match = shiftStr.match(/\((\d{2}:\d{2})-/);
+        if (match) {
+          const shiftStartTime = match[1] + ':00';
+          shiftStarted = currentTime >= shiftStartTime;
+        }
+
+        if (shiftStarted) {
+          genuineAWI.push({
+            employeeId: att.employeeId,
+            name: att.name || att.employeeId,
+            designation: att.designation || 'N/A',
+            department: null,
+            shift: shiftStr,
+            shiftStarted: true
+          });
+        }
+      }
+
+      console.log(`✅ Built ${genuineAWI.length} genuine AWI from attendance records`);
+
+      return res.json({
+        date: currentDateStr,
+        currentTime: currentTime,
+        genuineAWI: genuineAWI,
+        totalAWI: awiAttendances.length - EXCLUDED_EMPLOYEE_IDS.filter(id => allEmployeeIds.includes(id)).length,
+        filteredOut: awiAttendances.length - genuineAWI.length,
+        departments: await Department.find({}).select('_id name')
+      });
+    }
+
+    // ✅ Process employees and check shift timing
+    const genuineAWI = [];
+    const filteredOut = [];
+
+    for (const emp of employees) {
+      const attendanceRecord = attendanceMap.get(emp.employeeId);
+      
+      // ✅ FIX DEPARTMENT: Handle array of departments properly
+      let department = null;
+      if (emp.department) {
+        if (Array.isArray(emp.department) && emp.department.length > 0) {
+          // Department is array - take first element
+          const firstDept = emp.department[0];
+          department = {
+            _id: firstDept._id ? firstDept._id.toString() : null,
+            name: firstDept.name || 'Unknown'
+          };
+        } else if (emp.department._id) {
+          // Department is single object (already populated)
+          department = {
+            _id: emp.department._id.toString(),
+            name: emp.department.name || 'Unknown'
+          };
+        }
+      }
+      
+      // Get shift from attendance record first (more accurate for today)
+      const activeShift = attendanceRecord?.currentShift || emp.shift || 'Not Assigned';
+      
+      // Check if shift has started
+      let shiftStarted = true;
+      const match = activeShift.match(/\((\d{2}:\d{2})-/);
+      
+      if (match) {
+        const shiftStartTime = match[1] + ':00';
+        shiftStarted = currentTime >= shiftStartTime;
+        
+        console.log(`   ${emp.employeeId}: Shift "${activeShift}" starts at ${match[1]}, current: ${currentTime.substring(0,5)} → ${shiftStarted ? '✅ Started' : '⏳ Not yet'}`);
+      }
+
+      if (shiftStarted) {
+        genuineAWI.push({
+          employeeId: emp.employeeId,
+          name: emp.name,
+          designation: emp.designation || 'N/A',
+          department: department,
+          shift: activeShift,
+          shiftStarted: true
+        });
+      } else {
+        filteredOut.push({
+          employeeId: emp.employeeId,
+          name: emp.name,
+          shift: activeShift
+        });
+      }
+    }
+
+    // ✅ Calculate excluded count
+    const excludedCount = EXCLUDED_EMPLOYEE_IDS.filter(id => allEmployeeIds.includes(id)).length;
+
+    console.log(`\n${'='.repeat(60)}`);
+    console.log(`📊 FINAL SUMMARY`);
+    console.log(`${'='.repeat(60)}`);
+    console.log(`   Total AWI in Attendance: ${awiAttendances.length}`);
+    console.log(`   Excluded (MD/CEO): ${excludedCount}`);
+    console.log(`   Employees matched: ${employees.length}`);
+    console.log(`   Genuine AWI (shift started): ${genuineAWI.length}`);
+    console.log(`   Filtered out (shift not started): ${filteredOut.length}`);
+    console.log(`${'='.repeat(60)}\n`);
+
+    res.json({
+      date: currentDateStr,
+      currentTime: currentTime,
+      genuineAWI: genuineAWI,
+      totalAWI: awiAttendances.length - excludedCount,
+      filteredOut: filteredOut.length,
+      departments: await Department.find({}).select('_id name')
+    });
+
+  } catch (err) {
+    console.error('❌ Error fetching AWI list:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
@@ -2585,6 +2820,441 @@ router.get('/shift-viewer/date-summary/:date', auth, async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
+// ==================== LEAVE BALANCE MANAGEMENT ROUTES ====================
+// Add these routes to your employees.js file
+
+// GET: Fetch all employees with leave balances (optimized for leave management)
+router.get('/leave-balances', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+  try {
+    const { search, departmentId } = req.query;
+    
+    let query = { status: 'Working' };
+    
+    // Department filter
+    if (departmentId && mongoose.Types.ObjectId.isValid(departmentId)) {
+      query.department = departmentId;
+    }
+    
+    // Search filter
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { employeeId: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } }
+      ];
+    }
+    
+    const employees = await Employee.find(query)
+      .select('employeeId name email designation department employeeType paidLeaves medicalLeaves unpaidLeavesTaken restrictedHolidays compensatoryLeaves maternityClaims paternityClaims')
+      .populate('department', 'name')
+      .lean();
+    
+    // Format department (handle array)
+    const formattedEmployees = employees.map(emp => ({
+      ...emp,
+      departmentName: Array.isArray(emp.department) && emp.department.length > 0
+        ? emp.department[0].name
+        : emp.department?.name || 'No Department'
+    }));
+    
+    console.log(`✅ Fetched ${formattedEmployees.length} employees for leave balance management`);
+    res.json(formattedEmployees);
+  } catch (err) {
+    console.error('Error fetching leave balances:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Update leave balances for a single employee
+router.patch('/:id/leave-balances', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { paidLeaves, medicalLeaves, restrictedHolidays, compensatoryLeaves, unpaidLeavesTaken } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Authorization check for HOD
+    if (req.user.loginType === 'HOD') {
+      const user = await Employee.findById(req.user.id).select('department').lean();
+      if (!user || !user.department) {
+        return res.status(400).json({ message: 'HOD department not found' });
+      }
+      const userDepts = Array.isArray(user.department) 
+        ? user.department.map(d => d.toString()) 
+        : [user.department.toString()];
+      const empDept = employee.department ? employee.department.toString() : null;
+      if (!empDept || !userDepts.includes(empDept)) {
+        return res.status(403).json({ message: 'Not authorized to update leave balances for this employee' });
+      }
+    }
+
+    // Update only provided fields with validation
+    if (paidLeaves !== undefined) {
+      employee.paidLeaves = Math.max(0, Number(paidLeaves));
+    }
+    if (medicalLeaves !== undefined) {
+      employee.medicalLeaves = Math.max(0, Number(medicalLeaves));
+    }
+    if (restrictedHolidays !== undefined) {
+      employee.restrictedHolidays = Math.max(0, Number(restrictedHolidays));
+    }
+    if (compensatoryLeaves !== undefined) {
+      employee.compensatoryLeaves = Math.max(0, Number(compensatoryLeaves));
+    }
+    if (unpaidLeavesTaken !== undefined) {
+      employee.unpaidLeavesTaken = Math.max(0, Number(unpaidLeavesTaken));
+    }
+
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_leave_balances',
+        user: req.user.id,
+        details: `Updated leave balances for employee ${employee.employeeId} - CL: ${employee.paidLeaves}, ML: ${employee.medicalLeaves}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Updated leave balances for employee ${employee.employeeId}`);
+    
+    const updatedEmployee = await Employee.findById(id)
+      .select('employeeId name email designation department employeeType paidLeaves medicalLeaves unpaidLeavesTaken restrictedHolidays compensatoryLeaves')
+      .populate('department', 'name')
+      .lean();
+
+    res.json(updatedEmployee);
+  } catch (err) {
+    console.error('Error updating leave balances:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// POST: Bulk update leave balances
+router.post('/leave-balances/bulk-update', auth, role(['Admin', 'CEO']), async (req, res) => {
+  try {
+    const { employeeIds, updates } = req.body;
+
+    if (!Array.isArray(employeeIds) || employeeIds.length === 0) {
+      return res.status(400).json({ message: 'Employee IDs array is required' });
+    }
+
+    if (!updates || typeof updates !== 'object') {
+      return res.status(400).json({ message: 'Updates object is required' });
+    }
+
+    // Validate all employee IDs
+    const invalidIds = employeeIds.filter(id => !mongoose.Types.ObjectId.isValid(id));
+    if (invalidIds.length > 0) {
+      return res.status(400).json({ message: `Invalid employee IDs: ${invalidIds.join(', ')}` });
+    }
+
+    const results = {
+      success: [],
+      failed: []
+    };
+
+    for (const empId of employeeIds) {
+      try {
+        const employee = await Employee.findById(empId);
+        if (!employee) {
+          results.failed.push({ employeeId: empId, reason: 'Employee not found' });
+          continue;
+        }
+
+        // Apply updates (additive)
+        if (updates.paidLeaves !== undefined && updates.paidLeaves !== 0) {
+          employee.paidLeaves = Math.max(0, (employee.paidLeaves || 0) + Number(updates.paidLeaves));
+        }
+        if (updates.medicalLeaves !== undefined && updates.medicalLeaves !== 0) {
+          employee.medicalLeaves = Math.max(0, (employee.medicalLeaves || 0) + Number(updates.medicalLeaves));
+        }
+        if (updates.restrictedHolidays !== undefined && updates.restrictedHolidays !== 0) {
+          employee.restrictedHolidays = Math.max(0, (employee.restrictedHolidays || 0) + Number(updates.restrictedHolidays));
+        }
+        if (updates.compensatoryLeaves !== undefined && updates.compensatoryLeaves !== 0) {
+          employee.compensatoryLeaves = Math.max(0, (employee.compensatoryLeaves || 0) + Number(updates.compensatoryLeaves));
+        }
+
+        await employee.save();
+        results.success.push({
+          employeeId: employee.employeeId,
+          name: employee.name,
+          newBalances: {
+            paidLeaves: employee.paidLeaves,
+            medicalLeaves: employee.medicalLeaves,
+            restrictedHolidays: employee.restrictedHolidays,
+            compensatoryLeaves: employee.compensatoryLeaves
+          }
+        });
+
+        // Audit logging
+        try {
+          await Audit.create({
+            action: 'bulk_update_leave_balances',
+            user: req.user.id,
+            details: `Bulk updated leave balances for employee ${employee.employeeId}`,
+          });
+        } catch (auditErr) {
+          console.warn('Audit logging failed:', auditErr.message);
+        }
+      } catch (err) {
+        results.failed.push({ 
+          employeeId: empId, 
+          reason: err.message 
+        });
+      }
+    }
+
+    console.log(`✅ Bulk update completed: ${results.success.length} success, ${results.failed.length} failed`);
+    
+    res.json({
+      message: 'Bulk update completed',
+      totalProcessed: employeeIds.length,
+      successCount: results.success.length,
+      failedCount: results.failed.length,
+      results
+    });
+  } catch (err) {
+    console.error('Error in bulk update:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Export leave balances to CSV/JSON
+router.get('/leave-balances/export', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+  try {
+    const { format = 'json', departmentId } = req.query;
+    
+    let query = { status: 'Working' };
+    
+    if (departmentId && mongoose.Types.ObjectId.isValid(departmentId)) {
+      query.department = departmentId;
+    }
+    
+    const employees = await Employee.find(query)
+      .select('employeeId name email designation department employeeType paidLeaves medicalLeaves unpaidLeavesTaken restrictedHolidays compensatoryLeaves maternityClaims paternityClaims')
+      .populate('department', 'name')
+      .sort({ name: 1 })
+      .lean();
+    
+    // Format data
+    const formattedData = employees.map(emp => ({
+      employeeId: emp.employeeId || 'N/A',
+      name: emp.name || 'N/A',
+      email: emp.email || 'N/A',
+      designation: emp.designation || 'N/A',
+      department: Array.isArray(emp.department) && emp.department.length > 0
+        ? emp.department[0].name
+        : emp.department?.name || 'No Department',
+      employeeType: emp.employeeType || 'N/A',
+      paidLeaves: emp.paidLeaves || 0,
+      medicalLeaves: emp.medicalLeaves || 0,
+      unpaidLeavesTaken: emp.unpaidLeavesTaken || 0,
+      restrictedHolidays: emp.restrictedHolidays || 0,
+      compensatoryLeaves: emp.compensatoryLeaves || 0,
+      maternityClaims: emp.maternityClaims || 0,
+      paternityClaims: emp.paternityClaims || 0
+    }));
+
+    if (format === 'csv') {
+      // Generate CSV
+      const headers = [
+        'Employee ID', 'Name', 'Email', 'Designation', 'Department', 
+        'Employee Type', 'Paid Leaves (CL)', 'Medical Leaves', 
+        'Unpaid Leaves', 'Restricted Holidays', 'Compensatory Leaves',
+        'Maternity Claims', 'Paternity Claims'
+      ];
+      
+      const csvRows = [
+        headers.join(','),
+        ...formattedData.map(emp => [
+          emp.employeeId,
+          `"${emp.name}"`,
+          emp.email,
+          `"${emp.designation}"`,
+          `"${emp.department}"`,
+          emp.employeeType,
+          emp.paidLeaves,
+          emp.medicalLeaves,
+          emp.unpaidLeavesTaken,
+          emp.restrictedHolidays,
+          emp.compensatoryLeaves,
+          emp.maternityClaims,
+          emp.paternityClaims
+        ].join(','))
+      ];
+      
+      const csv = csvRows.join('\n');
+      
+      res.setHeader('Content-Type', 'text/csv');
+      res.setHeader('Content-Disposition', `attachment; filename=leave_balances_${new Date().toISOString().split('T')[0]}.csv`);
+      return res.send(csv);
+    }
+    
+    // Default JSON response
+    res.json({
+      exportDate: new Date().toISOString(),
+      totalEmployees: formattedData.length,
+      data: formattedData
+    });
+  } catch (err) {
+    console.error('Error exporting leave balances:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Leave balance summary/statistics
+router.get('/leave-balances/summary', auth, role(['Admin', 'HOD', 'CEO']), async (req, res) => {
+  try {
+    const { departmentId } = req.query;
+    
+    let query = { status: 'Working' };
+    
+    if (departmentId && mongoose.Types.ObjectId.isValid(departmentId)) {
+      query.department = departmentId;
+    }
+    
+    const employees = await Employee.find(query)
+      .select('paidLeaves medicalLeaves unpaidLeavesTaken restrictedHolidays compensatoryLeaves employeeType')
+      .lean();
+    
+    const summary = {
+      totalEmployees: employees.length,
+      byEmployeeType: {},
+      totalLeaves: {
+        paidLeaves: 0,
+        medicalLeaves: 0,
+        unpaidLeavesTaken: 0,
+        restrictedHolidays: 0,
+        compensatoryLeaves: 0
+      },
+      averages: {
+        paidLeaves: 0,
+        medicalLeaves: 0,
+        unpaidLeavesTaken: 0,
+        restrictedHolidays: 0,
+        compensatoryLeaves: 0
+      }
+    };
+    
+    employees.forEach(emp => {
+      // By employee type
+      if (!summary.byEmployeeType[emp.employeeType]) {
+        summary.byEmployeeType[emp.employeeType] = {
+          count: 0,
+          totalPaidLeaves: 0,
+          totalMedicalLeaves: 0
+        };
+      }
+      summary.byEmployeeType[emp.employeeType].count++;
+      summary.byEmployeeType[emp.employeeType].totalPaidLeaves += emp.paidLeaves || 0;
+      summary.byEmployeeType[emp.employeeType].totalMedicalLeaves += emp.medicalLeaves || 0;
+      
+      // Total leaves
+      summary.totalLeaves.paidLeaves += emp.paidLeaves || 0;
+      summary.totalLeaves.medicalLeaves += emp.medicalLeaves || 0;
+      summary.totalLeaves.unpaidLeavesTaken += emp.unpaidLeavesTaken || 0;
+      summary.totalLeaves.restrictedHolidays += emp.restrictedHolidays || 0;
+      summary.totalLeaves.compensatoryLeaves += emp.compensatoryLeaves || 0;
+    });
+    
+    // Calculate averages
+    if (employees.length > 0) {
+      summary.averages.paidLeaves = (summary.totalLeaves.paidLeaves / employees.length).toFixed(2);
+      summary.averages.medicalLeaves = (summary.totalLeaves.medicalLeaves / employees.length).toFixed(2);
+      summary.averages.unpaidLeavesTaken = (summary.totalLeaves.unpaidLeavesTaken / employees.length).toFixed(2);
+      summary.averages.restrictedHolidays = (summary.totalLeaves.restrictedHolidays / employees.length).toFixed(2);
+      summary.averages.compensatoryLeaves = (summary.totalLeaves.compensatoryLeaves / employees.length).toFixed(2);
+    }
+    
+    res.json(summary);
+  } catch (err) {
+    console.error('Error generating leave balance summary:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// POST: Reset leave balances (Admin only - for yearly reset)
+router.post('/leave-balances/reset', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { resetType, employeeIds } = req.body;
+    
+    if (!['paidLeaves', 'medicalLeaves', 'restrictedHolidays', 'all'].includes(resetType)) {
+      return res.status(400).json({ message: 'Invalid reset type' });
+    }
+    
+    let query = { status: 'Working' };
+    
+    if (employeeIds && Array.isArray(employeeIds) && employeeIds.length > 0) {
+      query._id = { $in: employeeIds };
+    }
+    
+    const updateFields = {};
+    
+    switch (resetType) {
+      case 'paidLeaves':
+        updateFields.paidLeaves = 12; // Default annual allocation
+        updateFields.lastLeaveReset = new Date();
+        break;
+      case 'medicalLeaves':
+        updateFields.medicalLeaves = 7; // Default annual allocation
+        updateFields.lastMedicalReset = new Date();
+        break;
+      case 'restrictedHolidays':
+        updateFields.restrictedHolidays = 1; // Default annual allocation
+        updateFields.lastRestrictedHolidayReset = new Date();
+        break;
+      case 'all':
+        updateFields.paidLeaves = 12;
+        updateFields.medicalLeaves = 7;
+        updateFields.restrictedHolidays = 1;
+        updateFields.unpaidLeavesTaken = 0;
+        updateFields.lastLeaveReset = new Date();
+        updateFields.lastMedicalReset = new Date();
+        updateFields.lastRestrictedHolidayReset = new Date();
+        break;
+    }
+    
+    const result = await Employee.updateMany(query, { $set: updateFields });
+    
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'reset_leave_balances',
+        user: req.user.id,
+        details: `Reset ${resetType} for ${result.modifiedCount} employees`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+    
+    console.log(`✅ Reset ${resetType} for ${result.modifiedCount} employees`);
+    
+    res.json({
+      message: 'Leave balances reset successfully',
+      resetType,
+      employeesAffected: result.modifiedCount
+    });
+  } catch (err) {
+    console.error('Error resetting leave balances:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
+
+
 
 
 export default router;

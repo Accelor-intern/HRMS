@@ -319,12 +319,29 @@ if (segment.fullDay.to) {
             throw new Error("Leave start date cannot be after end date");
           }
 
-          if (segment.isEmergency && leaveStart.toISOString().split("T")[0] !== todayStr) {
-            throw new Error("Emergency leave must be for the current date only");
-          }
-          if (!segment.isEmergency && leaveStart < today) {
-            throw new Error("From date must be today or in the future for non-Emergency leave");
-          }
+         // ============================================
+// EMERGENCY VS NON-EMERGENCY DATE VALIDATION
+// ============================================
+if (segment.isEmergency || segment.leaveType === "Emergency") {
+  // Emergency leave: must be for today's date only
+  const fromDateStr = segment.fullDay.from;
+  const todayStr = nowIst.toISOString().split('T')[0];
+  
+  if (fromDateStr !== todayStr) {
+    throw new Error("Emergency leave can only be applied for today's date.");
+  }
+  
+  // Check if emergency leave toggle is enabled by HOD
+  const employeeForEmergency = await Employee.findById(user._id);
+  if (!employeeForEmergency.canApplyEmergencyLeave) {
+    throw new Error("Emergency leave not enabled. Please contact your HOD.");
+  }
+} else {
+  // For non-emergency leaves, past dates not allowed
+  if (leaveStart < today) {
+    throw new Error("From date must be today or in the future for non-emergency leave");
+  }
+}
 
           if (segmentDays === 0 && !["Medical", "Restricted Holidays"].includes(segment.leaveType)) {
             throw new Error("Cannot apply leave on non-working days (Sundays or Yearly Holidays), Refer for YH List below.");

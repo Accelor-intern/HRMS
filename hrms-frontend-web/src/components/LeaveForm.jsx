@@ -620,45 +620,27 @@ const validateLeaveDates = (segments) => {
     }
 
     // Validate emergency leave timing constraints
-    if (segment.isEmergency || segment.leaveType === "Emergency") {
-      const fromDateStr = segment.fullDay.from;
-      const todayStr = getToday().format('YYYY-MM-DD');
-      
-      if (fromDateStr !== todayStr) {
-        errors.push({
-          segmentIndex: index,
-          message: "Emergency leave can only be applied for today's date."
-        });
-      }
+   if (segment.isEmergency || segment.leaveType === "Emergency") {
+  const fromDateStr = segment.fullDay.from;
+  const todayStr = getToday().format('YYYY-MM-DD');
+  
+  if (fromDateStr !== todayStr) {
+    errors.push({
+      segmentIndex: index,
+      message: "Emergency leave can only be applied for today's date."
+    });
+  }
 
-      if (!canApplyEmergencyLeaveNow(segment.fullDay.fromDuration, segment.fullDay.fromSession)) {
-        const durationType = segment.fullDay.fromDuration;
-        const session = segment.fullDay.fromSession;
-        let timeLimit = "";
-        
-        if (durationType === "full" || (durationType === "half" && session === "forenoon") || 
-            (durationType === "short" && session === "morning")) {
-          timeLimit = "7:00 AM";
-        } else if ((durationType === "half" && session === "afternoon") || 
-                   (durationType === "short" && session === "evening")) {
-          timeLimit = "1:00 PM";
-        }
-        
-        errors.push({
-          segmentIndex: index,
-          message: `Emergency leave for ${durationType} ${session ? '(' + session + ')' : ''} must be applied before ${timeLimit}.`
-        });
-      }
+  // REMOVED: Time constraint validation - now allowed anytime
 
-      // Emergency leave cannot be combined with other leaves
-      if (segments.length > 1) {
-        errors.push({
-          segmentIndex: index,
-          message: "Emergency leave cannot be combined with other leave types."
-        });
-      }
-    }
-
+  // Emergency leave cannot be combined with other leaves
+  if (segments.length > 1) {
+    errors.push({
+      segmentIndex: index,
+      message: "Emergency leave cannot be combined with other leave types."
+    });
+  }
+}
     let current = fromDate.clone();
     let workingDays = 0;
     let totalDays = 0;
@@ -1486,74 +1468,69 @@ if (window.confirm(successMessage)) {
 </Dialog>
 
 
-        <Dialog open={isEmergencyModal} onOpenChange={setIsEmergencyModal}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>Select Unplanned Leave Type</DialogTitle>
-            </DialogHeader>
-            <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                Unplanned leave is only for today's date. Select the type based on your timing:
-              </p>
-              <div className="grid grid-cols-1 gap-3">
-                <Button 
-                  onClick={() => handleEmergencyLeaveType("full")}
-                  disabled={!canApplyEmergencyLeaveNow("full", "")}
-                  className="justify-start text-left"
-                >
-                  <div>
-                    <div className="font-medium">Full Day</div>
-                    <div className="text-xs text-muted-foreground">Must apply before 2 hours of commencement of shift</div>
-                  </div>
-                </Button>
-                <Button 
-                  onClick={() => handleEmergencyLeaveType("half-morning")}
-                  disabled={!canApplyEmergencyLeaveNow("half", "forenoon")}
-                  className="justify-start text-left"
-                >
-                  <div>
-                    <div className="font-medium">Half Day - Morning Session</div>
-                    <div className="text-xs text-muted-foreground">Must apply before 2 hours of commencement of shift</div>
-                  </div>
-                </Button>
-                <Button 
-                  onClick={() => handleEmergencyLeaveType("half-afternoon")}
-                  disabled={!canApplyEmergencyLeaveNow("half", "afternoon")}
-                  className="justify-start text-left"
-                >
-                  <div>
-                    <div className="font-medium">Half Day - Afternoon Session</div>
-                    <div className="text-xs text-muted-foreground">Must apply before first half of the ongoing shift</div>
-                  </div>
-                </Button>
-                {canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD')) && (
-                  <>
-                    <Button 
-                      onClick={() => handleEmergencyLeaveType("short-morning")}
-                      disabled={!canApplyEmergencyLeaveNow("short", "morning")}
-                      className="justify-start text-left"
-                    >
-                      <div>
-                        <div className="font-medium">Short Leave - Morning Session</div>
-                        <div className="text-xs text-muted-foreground">Must apply before 7:00 AM</div>
-                      </div>
-                    </Button>
-                    <Button 
-                      onClick={() => handleEmergencyLeaveType("short-evening")}
-                      disabled={!canApplyEmergencyLeaveNow("short", "evening")}
-                      className="justify-start text-left"
-                    >
-                      <div>
-                        <div className="font-medium">Short Leave - Evening Session</div>
-                        <div className="text-xs text-muted-foreground">Must apply before 1:00 PM</div>
-                      </div>
-                    </Button>
-                  </>
-                )}
+     <Dialog open={isEmergencyModal} onOpenChange={setIsEmergencyModal}>
+  <DialogContent>
+    <DialogHeader>
+      <DialogTitle>Select Unplanned Leave Type</DialogTitle>
+    </DialogHeader>
+    <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Unplanned leave is only for today's date. Select the type:
+      </p>
+      <div className="grid grid-cols-1 gap-3">
+        <Button 
+          onClick={() => handleEmergencyLeaveType("full")}
+          className="justify-start text-left"
+        >
+          <div>
+            <div className="font-medium">Full Day</div>
+            <div className="text-xs text-muted-foreground">Available anytime on the same day</div>
+          </div>
+        </Button>
+        <Button 
+          onClick={() => handleEmergencyLeaveType("half-morning")}
+          className="justify-start text-left"
+        >
+          <div>
+            <div className="font-medium">Half Day - Morning Session</div>
+            <div className="text-xs text-muted-foreground">Available anytime on the same day</div>
+          </div>
+        </Button>
+        <Button 
+          onClick={() => handleEmergencyLeaveType("half-afternoon")}
+          className="justify-start text-left"
+        >
+          <div>
+            <div className="font-medium">Half Day - Afternoon Session</div>
+            <div className="text-xs text-muted-foreground">Available anytime on the same day</div>
+          </div>
+        </Button>
+        {canApplyShortLeaveForDate(getToday().format('YYYY-MM-DD')) && (
+          <>
+            <Button 
+              onClick={() => handleEmergencyLeaveType("short-morning")}
+              className="justify-start text-left"
+            >
+              <div>
+                <div className="font-medium">Short Leave - Morning Session</div>
+                <div className="text-xs text-muted-foreground">Available anytime on the same day</div>
               </div>
-            </div>
-          </DialogContent>
-        </Dialog>
+            </Button>
+            <Button 
+              onClick={() => handleEmergencyLeaveType("short-evening")}
+              className="justify-start text-left"
+            >
+              <div>
+                <div className="font-medium">Short Leave - Evening Session</div>
+                <div className="text-xs text-muted-foreground">Available anytime on the same day</div>
+              </div>
+            </Button>
+          </>
+        )}
+      </div>
+    </div>
+  </DialogContent>
+</Dialog>
 
         <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
           <div className="xl:col-span-3">
@@ -2234,7 +2211,7 @@ if (window.confirm(successMessage)) {
                       <span className="font-medium">{leaveBalances.unpaidLeavesTaken}</span>
                     </div>
                     <div className="flex justify-between">
-                      <span>Emergency Leave Enabled:</span>
+                      <span>Unplanned Leave Enabled:</span>
                       <span className={`font-medium ${canApplyEmergencyLeave ? 'text-green-600' : 'text-red-600'}`}>
                         {canApplyEmergencyLeave ? 'Yes' : 'No'}
                       </span>
@@ -2282,11 +2259,10 @@ if (window.confirm(successMessage)) {
                         <p>4. Leave deductions: Short (0.25), Half (0.5), Full (1.0) from available balance.</p>
                         <p>5. Insufficient paid leaves are counted as unpaid (LWP).</p>
                         
-                        <p><strong>Emergency Leave:</strong></p>
-                        <p>6. Only for current date, must be enabled by HOD.</p>
-                        <p>7. Full/Half-morning/Short-morning: Apply before 7:00 AM</p>
-                        <p>8. Half-afternoon/Short-evening: Apply before 1:00 PM</p>
-                        
+                     <p><strong>Unplanned Leave:</strong></p>
+<p>6. Only for current date, must be enabled by HOD.</p>
+<p>7. Can be applied anytime on the same day (no time restrictions).</p>
+<p>8. Balance will be deducted based on leave type selected.</p>
                         <p><strong>Shift-based Rules:</strong></p>
                         <p>9. Short leave (0.25 day) only available during General shift periods.</p>
                         <p>10. Half day sessions vary by shift timings.</p>

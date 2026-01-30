@@ -20,7 +20,7 @@ function Navbar() {
     Admin: [
       { text: "Admin Panel", path: "/admin/dashboard" },
       { text: "Daily Attendance Update", path: "/admin/daily-attendance" },
-
+      { text: "AWI List", path: "/admin/awi-list" },
       {
         text: "New Joiner SetUp",
         subItems: [
@@ -37,7 +37,9 @@ function Navbar() {
  { text: "Employees", path: "/admin/employees" },
       { text: "Attendance", path: "/admin/attendance" },
       { text: "Shift Viewer", path: "/admin/shift-viewer" },
+      { text: "Leave Balance Updations", path: "/admin/leave-count" },
       { text: "Leave Management", path: "/admin/hr-leave-entry" },
+      { text: "Attendance Compilation", path: "/admin/salary-compilation" },
          
         ],
 
@@ -161,7 +163,7 @@ Employee: [
       user?.designation &&
       ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
         ? [{ text: "Applied OT", path: "/employee/approve-ot" },
-       
+        { text: "Manual OT Addition", path: "/employee/manual-ot-page" },
 
         ]
         : []),

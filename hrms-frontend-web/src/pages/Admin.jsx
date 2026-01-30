@@ -21,6 +21,9 @@ import DailyAttendanceDashboard from '../components/DailyAttendanceDashboard';
 import ShiftViewer from '../components/ShiftViewer';
 import HRLeaveEntry from '../components/HRLeaveEntry';
 import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
+import SalaryCompilation from '../components/SalaryCompilation';
+import AWIList from '../components/AWIList';
+import LeaveCount from '../components/LeaveBalanceManager';
 
 function Admin() {
   return (
@@ -48,6 +51,9 @@ function Admin() {
           <Route path="/shift-viewer" element={<ShiftViewer/>} />
           <Route path="/hr-leave-entry" element={<HRLeaveEntry/>} />
           <Route path="/compensatory-list" element={<CompensatoryClaimsList/>} />
+          <Route path="/salary-compilation" element={<SalaryCompilation/>} />
+          <Route path="/awi-list" element={<AWIList/>} />
+          <Route path="/leave-count" element={<LeaveCount/>} />
           
 
 

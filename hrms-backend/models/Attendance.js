@@ -128,8 +128,27 @@ const attendanceSchema = new mongoose.Schema({
     enum: ['First Half', 'Second Half', null, ""], 
     default: null 
   },
+
+//✅ NEW FIELDS FOR ENHANCED TRACKING
+  isManualEntry: { type: Boolean, default: false },
+  manualEntryBy: { type: String }, // HR Employee ID
+  manualEntryAt: { type: Date },
+  hrRemarks: { type: String }, // HR can add custom remarks
+  
+  // Short Leave Tracking
+  shortLeaveMinutes: { type: Number, default: 0 },
+  shortLeaveReason: { type: String },
+  
+  // Half Day Details
+  halfDayType: { 
+    type: String, 
+    enum: ['First Half Absent', 'Second Half Absent', null],
+    default: null 
+  },
+
   ot: { type: Number, default: 0 },
   otEligible: { type: Boolean, default: false },
+  otCalculatedAt: { type: Date },
   od: {
     timeIn: { type: String },
     timeOut: { type: String },
@@ -146,5 +165,32 @@ const attendanceSchema = new mongoose.Schema({
 
 // Add unique index to prevent duplicate attendance records
 attendanceSchema.index({ employeeId: 1, logDate: 1 }, { unique: true });
+
+// ✅ NEW: Virtual field for display status with color coding
+attendanceSchema.virtual('displayStatus').get(function() {
+  let status = this.status;
+  let colorCode = 'default';
+  
+  if (this.shortLeaveMinutes > 0) {
+    colorCode = 'pink';
+    status += ` [SL: ${Math.floor(this.shortLeaveMinutes / 60)}h ${this.shortLeaveMinutes % 60}m]`;
+  }
+  
+  if (this.halfDayType) {
+    colorCode = 'yellow';
+  }
+  
+  if (status.includes('Late Arrival')) {
+    colorCode = 'orange';
+  }
+  
+  if (this.isManualEntry) {
+    status += ' [Manual Entry]';
+  }
+  
+  return { text: status, color: colorCode };
+});
+
+
 
 export default mongoose.models.Attendance || mongoose.model('Attendance', attendanceSchema);

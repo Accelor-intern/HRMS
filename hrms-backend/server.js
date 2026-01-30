@@ -7,6 +7,23 @@ import { Server } from 'socket.io';
 import cron from 'node-cron';
 import axios from 'axios';
 import xml2js from 'xml2js';
+// Routes
+import authRoutes from './routes/auth.js';
+import dashboardRoutes from './routes/dashboard.js';
+import employeeRoutes from './routes/employees.js';
+import departmentRoutes from './routes/departments.js';
+import attendanceRoutes from './routes/attendance.js';
+import leaveRoutes from './routes/leaves.js';
+import notificationRoutes from './routes/notifications.js';
+import otRouter from './routes/ot.js';
+import odRouter from './routes/od.js';
+import punchMissedRouter from './routes/punchMissed.js';
+import payrollRouter from './routes/payroll.js';
+import holidaysRouter from './routes/holidays.js';
+import compensatoryRouter from './routes/compensatory.js';
+import dailyAttendanceRouter from './routes/dailyattendancedashboard.js';
+import hrLeaveRoutes from './routes/hr-leaves.js';
+import salaryRoutes from './routes/salarycompilation.js';
 import { gfsReady } from './utils/gridfs.js';
 import RawPunchlog from './models/RawPunchlog.js';
 import RawESSLData from './models/RawESSLData.js';
@@ -21,6 +38,9 @@ import { processUnclaimedCompensatory } from './utils/processUnclaimedCompensato
 import { processPunchLogOD } from './utils/processAttendance.js'
 import { startShiftActivationCron, triggerShiftActivationNow } from './utils/shiftActivationCronJob.js';
 import { initializeFirebase } from './utils/fcmHelper.js';
+
+// ✅ Now you can log AFTER imports
+console.log('🔍 salaryRoutes loaded:', typeof salaryRoutes === 'function' ? '✅ Router' : '❌ Not a router');
 
 
 dotenv.config();
@@ -79,6 +99,7 @@ app.use(cors({
   credentials: true, // ✅ MUST be true for cookies/auth headers
 }));
 
+
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
@@ -97,22 +118,7 @@ const io = new Server(server, {
 
 global._io = io;
 
-// Routes
-import authRoutes from './routes/auth.js';
-import dashboardRoutes from './routes/dashboard.js';
-import employeeRoutes from './routes/employees.js';
-import departmentRoutes from './routes/departments.js';
-import attendanceRoutes from './routes/attendance.js';
-import leaveRoutes from './routes/leaves.js';
-import notificationRoutes from './routes/notifications.js';
-import otRouter from './routes/ot.js';
-import odRouter from './routes/od.js';
-import punchMissedRouter from './routes/punchMissed.js';
-import payrollRouter from './routes/payroll.js';
-import holidaysRouter from './routes/holidays.js';
-import compensatoryRouter from './routes/compensatory.js';
-import dailyAttendanceRouter from './routes/dailyattendancedashboard.js';
-import hrLeaveRoutes from './routes/hr-leaves.js';
+
 
 app.use('/api/auth', authRoutes);
 
@@ -130,6 +136,12 @@ app.use('/api/holidays', holidaysRouter);
 app.use('/api/compensatory' , compensatoryRouter);
 app.use('/api/dailyattendancedashboard' , dailyAttendanceRouter);
 app.use('/api/hr/leaves', hrLeaveRoutes);
+app.use('/api/salary-compilation', salaryRoutes);
+
+// ✅ Add a test route to verify salary-compilation is mounted
+app.get('/api/salary-compilation/test', (req, res) => {
+  res.json({ message: 'Salary compilation routes are working!' });
+});
 
 // Reusable ESSL sync function
 async function syncESSLAttendance() {
@@ -359,8 +371,8 @@ mongoose.connect(process.env.MONGO_URI)
         console.log('GridFS initialized successfully');
 
         // Schedule ESSL attendance sync
-        cron.schedule('43 10 * * *', async () => {
-          console.log('Running ESSL attendance sync at every 1 hour', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+       cron.schedule('*/30 * * * *', async () => {
+          console.log('Running ESSL attendance sync at every 30 min in an hour', new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
           try {
             await syncESSLAttendance(); 
           } catch (error) {
@@ -384,14 +396,14 @@ mongoose.connect(process.env.MONGO_URI)
   });
 
   
-  cron.schedule('59 10 * * *', async () => {
+ cron.schedule('*/30 * * * *', async () => {
           console.log('Running processPunchLogAttendance at 11:52 AM...');
           await processPunchLogAttendance();
           console.log('processPunchLogAttendance at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('28 09 * * *', async () => {
+        cron.schedule('07 16 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
@@ -406,7 +418,7 @@ mongoose.connect(process.env.MONGO_URI)
 
         
 
-         cron.schedule('29 09 * * *', async () => {
+         cron.schedule('15 09 * * *', async () => {
           console.log('Running  updateAttendanceWithLeaves at 11:52 AM...');
           await  updateAttendanceWithLeaves();
           console.log(' updateAttendanceWithLeaves at 11:52 AM completed.');
@@ -414,14 +426,14 @@ mongoose.connect(process.env.MONGO_URI)
 
        
 
-         cron.schedule('30 09 * * *', async () => {
+         cron.schedule('15 16 * * *', async () => {
           console.log('Running   processUnclaimedOT at 11:52 AM...');
           await   processUnclaimedOT();
           console.log('  processUnclaimedOT at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
         
-         cron.schedule('03 09 * * *', async () => {
+         cron.schedule('30 08 * * *', async () => {
           console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
           await   processUnclaimedCompensatory();
           console.log('  processUnclaimedCompensatory at 11:52 AM completed.');

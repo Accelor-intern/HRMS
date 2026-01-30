@@ -1,5 +1,4 @@
-
-import React, { useState, useEffect, useContext } from 'react';
+import React, { useState, useEffect, useContext, useMemo } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
@@ -30,8 +29,94 @@ const SetApprovalChain = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [searchTerm, setSearchTerm] = useState(''); // For overall employee search
-const [approverSearch, setApproverSearch] = useState([]);// For approver search in dialog
+  const [searchTerm, setSearchTerm] = useState('');
+  const [approverSearch, setApproverSearch] = useState([]);
+  
+  // ✅ NEW: Batch operation states
+  const [isBatchMode, setIsBatchMode] = useState(false);
+  const [selectedEmployees, setSelectedEmployees] = useState(new Set());
+
+  const visibleEmployees = useMemo(() => {
+  return employees.filter(emp => 
+    !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
+    !(emp.name === "HR" && emp.employeeId === "123456")
+  );
+}, [employees]);
+
+// ✅ ADD THIS: Visible employees with search filter applied
+const filteredVisibleEmployees = useMemo(() => {
+  return visibleEmployees.filter(emp => 
+    (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
+    (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
+  );
+}, [visibleEmployees, searchTerm]);
+
+// ✅ HELPER: Group employees by department (with pre-filtering)
+const groupByDepartment = () => {
+  const grouped = {};
+  
+  // Use already-filtered employees
+  filteredVisibleEmployees.forEach(emp => {
+    const deptId = emp.department?._id || 'no-department';
+    const deptName = emp.department?.name || 'No Department';
+    
+    if (!grouped[deptId]) {
+      grouped[deptId] = {
+        departmentId: deptId,
+        departmentName: deptName,
+        employees: []
+      };
+    }
+    
+    grouped[deptId].employees.push(emp);
+  });
+  
+  return Object.values(grouped);
+};
+
+const getVisibleDeptEmployees = (deptId) => {
+  return filteredVisibleEmployees.filter(emp => emp.department?._id === deptId);
+};
+
+ // ✅ FIXED: Toggle employee selection for batch
+const toggleEmployeeSelection = (employeeId) => {
+  setSelectedEmployees(prev => {
+    const newSet = new Set(prev);
+    if (newSet.has(employeeId)) {
+      newSet.delete(employeeId);
+    } else {
+      newSet.add(employeeId);
+    }
+    return newSet;
+  });
+};
+
+ const selectAllInDepartment = (deptId) => {
+  const deptEmployees = getVisibleDeptEmployees(deptId);
+  
+  setSelectedEmployees(prev => {
+    const newSet = new Set(prev);
+    deptEmployees.forEach(emp => newSet.add(emp._id));
+    return newSet;
+  });
+};
+
+ // ✅ FIXED: Deselect all VISIBLE employees in department
+const deselectAllInDepartment = (deptId) => {
+  const deptEmployees = getVisibleDeptEmployees(deptId);
+  
+  setSelectedEmployees(prev => {
+    const newSet = new Set(prev);
+    deptEmployees.forEach(emp => newSet.delete(emp._id));
+    return newSet;
+  });
+};
+
+ const isAllSelectedInDepartment = (deptId) => {
+  const deptEmployees = getVisibleDeptEmployees(deptId);
+  if (deptEmployees.length === 0) return false;
+  return deptEmployees.every(emp => selectedEmployees.has(emp._id));
+};
 
   useEffect(() => {
     const fetchEmployees = async () => {
@@ -52,8 +137,16 @@ const [approverSearch, setApproverSearch] = useState([]);// For approver search 
         const response = await axios.get(`${import.meta.env.VITE_APP_API_URL}/employees`, {
           headers: { Authorization: `Bearer ${token}` },
         });
+
         if (Array.isArray(response.data)) {
-          setEmployees(response.data);
+          // ✅ FIX: Normalize department field (array → single object)
+          const normalizedEmployees = response.data.map(emp => ({
+            ...emp,
+            department: Array.isArray(emp.department) && emp.department.length > 0
+              ? emp.department[0]
+              : emp.department
+          }));
+          setEmployees(normalizedEmployees);
         } else {
           console.error('API response is not an array:', response.data);
           setEmployees([]);
@@ -114,11 +207,14 @@ const [approverSearch, setApproverSearch] = useState([]);// For approver search 
     }
     return true;
   };
-const getAvailableEmployees = (index) => {
-  return employees
+
+ const getAvailableEmployees = (index) => {
+  return visibleEmployees
     .filter(emp => {
-      if (emp._id === selectedEmployee) return false; // No self-approval
-      return !approvers.slice(0, index).includes(emp._id); // No duplicates
+      // Exclude the employee being edited (unless batch mode)
+      if (selectedEmployee !== 'batch' && emp._id === selectedEmployee) return false;
+      // Exclude already selected approvers at previous levels
+      return !approvers.slice(0, index).includes(emp._id);
     })
     .filter(emp => 
       (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
@@ -145,10 +241,20 @@ const getAvailableEmployees = (index) => {
         headers: { Authorization: `Bearer ${token}` },
       });
       toast.success('Approval chain updated successfully!');
+      
+      // Refresh employee list
       const response = await axios.get(`${import.meta.env.VITE_APP_API_URL}/employees`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      setEmployees(response.data);
+      
+      const normalizedEmployees = response.data.map(emp => ({
+        ...emp,
+        department: Array.isArray(emp.department) && emp.department.length > 0
+          ? emp.department[0]
+          : emp.department
+      }));
+      setEmployees(normalizedEmployees);
+      
       setSelectedEmployee(null);
       setNumApprovals(1);
       setApprovers([]);
@@ -156,6 +262,89 @@ const getAvailableEmployees = (index) => {
     } catch (err) {
       setError(err.response?.data?.message || 'Error updating approval chain');
       toast.error(err.response?.data?.message || 'Error updating approval chain');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ✅ NEW: Handle batch approval chain update
+  const handleBatchUpdate = async (e) => {
+    e.preventDefault();
+    
+    if (selectedEmployees.size === 0) {
+      setError('No employees selected for batch update');
+      toast.error('No employees selected for batch update');
+      return;
+    }
+
+    if (approvers.some(a => !a) || !isSequential()) {
+      setError('Please fill all approvers in sequential order without duplicates or self-approval.');
+      return;
+    }
+
+    const approvalChain = approvers.map((approverId, index) => ({
+      level: index + 1,
+      approver: approverId,
+    }));
+
+    setSaving(true);
+    const results = { success: [], failed: [] };
+
+    try {
+      const token = localStorage.getItem('token');
+      
+      // ✅ BATCH OPERATION: Update all selected employees
+      for (const employeeId of selectedEmployees) {
+        try {
+          await axios.put(
+            `${import.meta.env.VITE_APP_API_URL}/employees/${employeeId}/approval-chain`,
+            { approvalChain },
+            { headers: { Authorization: `Bearer ${token}` } }
+          );
+          
+          const emp = employees.find(e => e._id === employeeId);
+          results.success.push(emp?.name || employeeId);
+        } catch (err) {
+          const emp = employees.find(e => e._id === employeeId);
+          results.failed.push({
+            name: emp?.name || employeeId,
+            error: err.response?.data?.message || 'Update failed'
+          });
+        }
+      }
+
+      // Show results
+      if (results.success.length > 0) {
+        toast.success(`✅ Updated ${results.success.length} employees successfully!`);
+      }
+      if (results.failed.length > 0) {
+        toast.error(`❌ Failed to update ${results.failed.length} employees`);
+        console.error('Failed updates:', results.failed);
+      }
+
+      // Refresh employee list
+      const response = await axios.get(`${import.meta.env.VITE_APP_API_URL}/employees`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      
+      const normalizedEmployees = response.data.map(emp => ({
+        ...emp,
+        department: Array.isArray(emp.department) && emp.department.length > 0
+          ? emp.department[0]
+          : emp.department
+      }));
+      setEmployees(normalizedEmployees);
+
+      // Reset batch mode
+      setSelectedEmployee(null);
+      setSelectedEmployees(new Set());
+      setNumApprovals(1);
+      setApprovers([]);
+      setError('');
+
+    } catch (err) {
+      setError('Batch update failed');
+      toast.error('Batch update failed');
     } finally {
       setSaving(false);
     }
@@ -184,6 +373,49 @@ const getAvailableEmployees = (index) => {
             transition={{ duration: 0.5 }}
             className="space-y-6"
           >
+            {/* ✅ BATCH MODE CONTROLS */}
+            <div className="flex items-center justify-between mb-4 p-4 bg-gray-50 rounded-lg">
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <input
+                    id="batchMode"
+                    type="checkbox"
+                    checked={isBatchMode}
+                    onChange={(e) => {
+                      setIsBatchMode(e.target.checked);
+                      if (!e.target.checked) {
+                        setSelectedEmployees(new Set());
+                      }
+                    }}
+                    className="h-5 w-5 cursor-pointer"
+                  />
+                  <Label htmlFor="batchMode" className="cursor-pointer font-semibold">
+                    Bulk Updation Mode {isBatchMode && selectedEmployees.size > 0 && `(${selectedEmployees.size} selected)`}
+                  </Label>
+                </div>
+              </div>
+              
+              {isBatchMode && selectedEmployees.size > 0 && (
+                <div className="flex gap-2">
+                  <Button
+                    onClick={() => setSelectedEmployees(new Set())}
+                    variant="outline"
+                    size="sm"
+                  >
+                    Clear Selection
+                  </Button>
+                  <Button
+                    onClick={() => setSelectedEmployee('batch')}
+                    className="bg-green-600 text-white hover:bg-green-700"
+                    size="sm"
+                  >
+                    Update {selectedEmployees.size} Selected
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            {/* ✅ SEARCH */}
             <div className="mb-4">
               <Label htmlFor="employeeSearch">Search Employees</Label>
               <Input
@@ -195,80 +427,181 @@ const getAvailableEmployees = (index) => {
                 className="mt-1"
               />
             </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>Employee ID</TableHead>
-                  <TableHead>Approval Chain</TableHead>
-                  <TableHead>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-         <TableBody>
-  {employees
-    .filter(emp => 
-      !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
-      !(emp.name === "HR" && emp.employeeId === "123456")
-    )
-    .filter(emp => 
-      (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
-      (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
-    )
-    .map(emp => (
-      <TableRow key={emp._id}>
-        <TableCell>{emp.name || 'N/A'}</TableCell>
-        <TableCell>{emp.employeeId || 'N/A'}</TableCell>
-        <TableCell>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Level</TableHead>
-                <TableHead>Name</TableHead>
-                <TableHead>Employee ID</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {emp.approvalChain && emp.approvalChain.length > 0 ? (
-                emp.approvalChain
-                  .sort((a, b) => a.level - b.level)
-                  .map((c, index) => (
-                    <TableRow key={index}>
-                      <TableCell>{c.level}</TableCell>
-                      <TableCell>{c.approver.name || 'N/A'}</TableCell>
-                      <TableCell>{c.approver.employeeId || 'N/A'}</TableCell>
-                    </TableRow>
-                  ))
-              ) : (
-                <TableRow>
-                  <TableCell colSpan={3}>Not set</TableCell>
-                </TableRow>
-              )}
-            </TableBody>
-          </Table>
-        </TableCell>
-     <TableCell>
-  <Button 
-    onClick={() => handleEdit(emp)} 
-    className="bg-blue-800 text-white hover:bg-blue-900"
-  >
-    Edit
-  </Button>
-</TableCell>
 
-      </TableRow>
-    ))}
-</TableBody>
-            </Table>
+            {/* ✅ CONDITIONAL RENDERING: Batch Mode vs Normal Mode */}
+            {isBatchMode ? (
+              // ========== BATCH MODE: GROUPED BY DEPARTMENT ==========
+              <div className="space-y-6">
+                {groupByDepartment().map(group => {
+                  const allSelected = isAllSelectedInDepartment(group.departmentId);
+                  
+                  return (
+                    <div key={group.departmentId} className="border rounded-lg overflow-hidden">
+                      {/* Department Header */}
+                      <div className="flex items-center justify-between bg-gradient-to-r from-blue-100 to-blue-50 p-4 border-b">
+                        <h3 className="font-bold text-lg text-blue-900">
+                          {group.departmentName} ({group.employees.length} employees)
+                        </h3>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            if (allSelected) {
+                              deselectAllInDepartment(group.departmentId);
+                            } else {
+                              selectAllInDepartment(group.departmentId);
+                            }
+                          }}
+                          className={allSelected ? 'bg-blue-600 text-white hover:bg-blue-700' : ''}
+                        >
+                          {allSelected ? '✓ All Selected' : 'Select All'}
+                        </Button>
+                      </div>
+                      
+                      {/* Department Employees Table */}
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead className="w-12">
+                              <input 
+                                type="checkbox" 
+                                className="h-4 w-4" 
+                                checked={allSelected}
+                                onChange={() => {
+                                  if (allSelected) {
+                                    deselectAllInDepartment(group.departmentId);
+                                  } else {
+                                    selectAllInDepartment(group.departmentId);
+                                  }
+                                }}
+                              />
+                            </TableHead>
+                            <TableHead>Name</TableHead>
+                            <TableHead>Employee ID</TableHead>
+                            <TableHead>Current Approval Chain</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {group.employees.map(emp => (
+                            <TableRow 
+                              key={emp._id}
+                              className={selectedEmployees.has(emp._id) ? 'bg-blue-50' : ''}
+                            >
+                              <TableCell>
+                                <input
+                                  type="checkbox"
+                                  checked={selectedEmployees.has(emp._id)}
+                                  onChange={() => toggleEmployeeSelection(emp._id)}
+                                  className="h-4 w-4 cursor-pointer"
+                                />
+                              </TableCell>
+                              <TableCell className="font-medium">{emp.name || 'N/A'}</TableCell>
+                              <TableCell>{emp.employeeId || 'N/A'}</TableCell>
+                              <TableCell>
+                                {emp.approvalChain && emp.approvalChain.length > 0 ? (
+                                  <div className="space-y-1">
+                                    {emp.approvalChain
+                                      .sort((a, b) => a.level - b.level)
+                                      .map((c, idx) => (
+                                        <div key={idx} className="text-sm">
+                                          <span className="font-semibold">L{c.level}:</span> {c.approver.name} ({c.approver.employeeId})
+                                        </div>
+                                      ))}
+                                  </div>
+                                ) : (
+                                  <span className="text-gray-400 italic">Not set</span>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              // ========== NORMAL MODE: FLAT LIST ==========
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Employee ID</TableHead>
+                    <TableHead>Approval Chain</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {employees
+                    .filter(emp => 
+                      !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
+                      !(emp.name === "HR" && emp.employeeId === "123456")
+                    )
+                    .filter(emp => 
+                      (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
+                      (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
+                    )
+                    .map(emp => (
+                      <TableRow key={emp._id}>
+                        <TableCell>{emp.name || 'N/A'}</TableCell>
+                        <TableCell>{emp.employeeId || 'N/A'}</TableCell>
+                        <TableCell>
+                          <Table>
+                            <TableHeader>
+                              <TableRow>
+                                <TableHead>Level</TableHead>
+                                <TableHead>Name</TableHead>
+                                <TableHead>Employee ID</TableHead>
+                              </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                              {emp.approvalChain && emp.approvalChain.length > 0 ? (
+                                emp.approvalChain
+                                  .sort((a, b) => a.level - b.level)
+                                  .map((c, index) => (
+                                    <TableRow key={index}>
+                                      <TableCell>{c.level}</TableCell>
+                                      <TableCell>{c.approver.name || 'N/A'}</TableCell>
+                                      <TableCell>{c.approver.employeeId || 'N/A'}</TableCell>
+                                    </TableRow>
+                                  ))
+                              ) : (
+                                <TableRow>
+                                  <TableCell colSpan={3}>Not set</TableCell>
+                                </TableRow>
+                              )}
+                            </TableBody>
+                          </Table>
+                        </TableCell>
+                        <TableCell>
+                          <Button 
+                            onClick={() => handleEdit(emp)} 
+                            className="bg-blue-800 text-white hover:bg-blue-900"
+                          >
+                            Edit
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                </TableBody>
+              </Table>
+            )}
           </motion.div>
         )}
+
+        {/* ✅ DIALOG: Single Edit or Batch Update */}
         <Dialog open={!!selectedEmployee} onOpenChange={(open) => !open && setSelectedEmployee(null)}>
-          <DialogContent>
+          <DialogContent className="max-w-2xl">
             <DialogHeader>
               <DialogTitle>
-                Editing Approval Chain for {employees.find(e => e._id === selectedEmployee)?.name}
+                {selectedEmployee === 'batch' 
+                  ? `Batch Update for ${selectedEmployees.size} Employees`
+                  : `Editing Approval Chain for ${employees.find(e => e._id === selectedEmployee)?.name}`
+                }
               </DialogTitle>
             </DialogHeader>
-            <form onSubmit={handleSubmit} className="space-y-4">
+            
+            <form onSubmit={selectedEmployee === 'batch' ? handleBatchUpdate : handleSubmit} className="space-y-4">
               <div>
                 <Label htmlFor="numApprovals">Number of Approvals (1-5)</Label>
                 <Input
@@ -282,65 +615,68 @@ const getAvailableEmployees = (index) => {
                   className="mt-1"
                 />
               </div>
-              {/* <div className="mb-2">
-                <Label htmlFor="approverSearch">Search Approvers</Label>
-                <Input
-                  id="approverSearch"
-                  type="text"
-                  value={approverSearch}
-                  onChange={(e) => setApproverSearch(e.target.value)}
-                  placeholder="Search by name or ID..."
-                  className="mt-1"
-                />
-              </div> */}
-{Array.from({ length: numApprovals }).map((_, index) => (
-  <div key={index}>
-    <Label htmlFor={`approver${index + 1}`}>{`Approver ${index + 1}`}</Label>
-    <Select
-      value={approvers[index] || ''}
-      onValueChange={(value) => handleApproverChange(index, value)}
-      disabled={index > 0 && !approvers[index - 1]}
-      required
-    >
-      <SelectTrigger id={`approver${index + 1}`} className="mt-1">
-        <SelectValue placeholder="Select an approver" />
-      </SelectTrigger>
-      <SelectContent>
-        <div className="p-2">
-          <Input
-            type="text"
-            placeholder="Search..."
-            className="w-full mb-2"
-            onChange={(e) => {
-              const searchTerm = e.target.value;
-              setApproverSearch(prev => {
-                const newSearch = [...(prev || [])];
-                newSearch[index] = searchTerm;
-                return newSearch;
-              });
-            }}
-            value={approverSearch[index] || ''}
-          />
-        </div>
-        {getAvailableEmployees(index)
-          .filter(emp => 
-            (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
-            (emp.employeeId?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || ''))
-          )
-          .map(emp => (
-            <SelectItem key={emp._id} value={emp._id}>
-              {emp.name} ({emp.employeeId})
-            </SelectItem>
-          ))}
-      </SelectContent>
-    </Select>
-  </div>
-))}
-              <div className="flex space-x-4">
-                <Button type="submit" disabled={saving || approvers.some(a => !a) || !isSequential()}>
-                  {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null} Save Approval Chain
+
+              {Array.from({ length: numApprovals }).map((_, index) => (
+                <div key={index}>
+                  <Label htmlFor={`approver${index + 1}`}>{`Approver ${index + 1}`}</Label>
+                  <Select
+                    value={approvers[index] || ''}
+                    onValueChange={(value) => handleApproverChange(index, value)}
+                    disabled={index > 0 && !approvers[index - 1]}
+                    required
+                  >
+                    <SelectTrigger id={`approver${index + 1}`} className="mt-1">
+                      <SelectValue placeholder="Select an approver" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <div className="p-2">
+                        <Input
+                          type="text"
+                          placeholder="Search..."
+                          className="w-full mb-2"
+                          onChange={(e) => {
+                            const searchTerm = e.target.value;
+                            setApproverSearch(prev => {
+                              const newSearch = [...(prev || [])];
+                              newSearch[index] = searchTerm;
+                              return newSearch;
+                            });
+                          }}
+                          value={approverSearch[index] || ''}
+                        />
+                      </div>
+                      {getAvailableEmployees(index)
+                        .filter(emp => 
+                          (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
+                          (emp.employeeId?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || ''))
+                        )
+                        .map(emp => (
+                          <SelectItem key={emp._id} value={emp._id}>
+                            {emp.name} ({emp.employeeId})
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              ))}
+
+              <div className="flex space-x-4 pt-4">
+                <Button 
+                  type="submit" 
+                  disabled={saving || approvers.some(a => !a) || !isSequential()}
+                  className="flex-1"
+                >
+                  {saving ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                  {selectedEmployee === 'batch' 
+                    ? `Update ${selectedEmployees.size} Employees` 
+                    : 'Save Approval Chain'
+                  }
                 </Button>
-                <Button type="button" variant="outline" onClick={() => setSelectedEmployee(null)}>
+                <Button 
+                  type="button" 
+                  variant="outline" 
+                  onClick={() => setSelectedEmployee(null)}
+                >
                   Cancel
                 </Button>
               </div>
@@ -348,6 +684,40 @@ const getAvailableEmployees = (index) => {
           </DialogContent>
         </Dialog>
       </div>
+      {/* ✅ FLOATING UPDATE BUTTON - Appears when employees are selected in batch mode */}
+{isBatchMode && selectedEmployees.size > 0 && (
+  <motion.div
+    initial={{ scale: 0, opacity: 0 }}
+    animate={{ scale: 1, opacity: 1 }}
+    exit={{ scale: 0, opacity: 0 }}
+    className="fixed bottom-8 right-8 z-50 flex flex-col gap-2 items-end"
+  >
+    {/* Info Badge */}
+    <div className="bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg font-semibold">
+      {selectedEmployees.size} employee{selectedEmployees.size > 1 ? 's' : ''} selected
+    </div>
+    
+    {/* Action Buttons */}
+    <div className="flex gap-2">
+      <Button
+        onClick={() => setSelectedEmployees(new Set())}
+        variant="outline"
+        className="shadow-lg hover:shadow-xl bg-white"
+        size="lg"
+      >
+        Clear Selection
+      </Button>
+      <Button
+        onClick={() => setSelectedEmployee('batch')}
+        className="bg-green-600 text-white hover:bg-green-700 shadow-lg hover:shadow-xl"
+        size="lg"
+      >
+        <span className="mr-2">✓</span>
+        Update {selectedEmployees.size} Selected
+      </Button>
+    </div>
+  </motion.div>
+)}
     </ContentLayout>
   );
 };

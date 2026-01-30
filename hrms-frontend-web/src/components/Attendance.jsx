@@ -38,9 +38,17 @@ import {
   X,
   Clock,
   User,
-  Building
+  Building,
+   PlusCircle , // ADD THIS
+   AlertCircle
 } from 'lucide-react';
 import { debounce } from 'lodash';
+import { Capacitor } from '@capacitor/core';
+import { Filesystem, Directory } from '@capacitor/filesystem';
+
+import OTSummaryDialog from './OTSummaryDialog';
+import EnhancedStatusBadge from './EnhancedStatusBadge';
+import SmartManualEntryDialog from './SmartManualEntryDialog';
 
 
 // Replace the normalizeDepartment function
@@ -279,7 +287,10 @@ const filteredEmployees = useMemo(() => {
   const [apologyCounts, setApologyCounts] = useState({});
   const [isManager, setIsManager] = useState(false);
   const [managerSearchQuery, setManagerSearchQuery] = useState('');
-
+  const [manualEntryOpen, setManualEntryOpen] = useState(false);
+const [otSummaryOpen, setOtSummaryOpen] = useState(false);
+const [selectedEmployeeForOT, setSelectedEmployeeForOT] = useState(null);
+const [selectedRecordForPunch, setSelectedRecordForPunch] = useState(null);
 
 
   const formatDateDisplay = (dateStr) => {
@@ -291,6 +302,21 @@ const filteredEmployees = useMemo(() => {
       year: 'numeric',
     });
   };
+
+  const hasMissingPunch = (record) => {
+  return !record.timeIn || !record.timeOut;
+};
+
+const shouldShowOTButton = (record) => {
+  // Must have BOTH punches to calculate OT
+  if (!record.timeIn || !record.timeOut) return false;
+  
+  // Must be OT eligible
+  if (!record.otEligible) return false;
+  
+  // Must have OT hours > 0
+  return record.ot > 0;
+};
 
   const fetchAttendance = useCallback(async (filterParams) => {
     setLoading(true);
@@ -556,61 +582,103 @@ const clearFilters = () => {
   setEmployeeSearchOpen(false);
   fetchAttendance(clearedFilters);
 };
+
 const handleDownload = async () => {
   try {
     const params = new URLSearchParams();
-    
-    // Format dates properly for backend
+
     if (filters.fromDate) {
-      const fromDate = new Date(filters.fromDate);
-      params.set('fromDate', fromDate.toISOString().split('T')[0]);
+      params.set('fromDate', new Date(filters.fromDate).toISOString().split('T')[0]);
     }
     if (filters.toDate) {
-      const toDate = new Date(filters.toDate);
-      params.set('toDate', toDate.toISOString().split('T')[0]);
+      params.set('toDate', new Date(filters.toDate).toISOString().split('T')[0]);
     }
     if (filters.departmentId && filters.departmentId !== 'all')
       params.set('departmentId', filters.departmentId);
-    if (filters.status && filters.status !== 'all') 
+    if (filters.status && filters.status !== 'all')
       params.set('status', filters.status);
-    if (filters.employeeId?.trim()) 
-      params.set('employeeId', filters.employeeId.trim());
-    if (filters.name?.trim()) 
-      params.set('name', filters.name.trim());
+    if (filters.employeeId?.trim()) params.set('employeeId', filters.employeeId.trim());
+    if (filters.name?.trim()) params.set('name', filters.name.trim());
 
-    // Use fetch with full URL including base URL
-    const baseURL = api.defaults.baseURL || 'http://localhost:5173';
-    const url = `${baseURL}/attendance/download?${params.toString()}`;
-    
-    const res = await fetch(url, {
+    const token = localStorage.getItem('token') || '';
+
+    const response = await fetch(`/attendance/download?${params.toString()}`, {
       method: 'GET',
-      credentials: 'include',
       headers: {
-        'Authorization': `Bearer ${localStorage.getItem('token') || ''}`
-      }
+        'Authorization': `Bearer ${token}`,
+      },
     });
 
-    if (!res.ok) {
-      throw new Error(`Download failed with status ${res.status}`);
+    if (!response.ok) {
+      const err = await response.text();
+      throw new Error(err || 'Download failed');
     }
 
-    const blob = await res.blob();
-    const downloadUrl = window.URL.createObjectURL(blob);
+    const blob = await response.blob();
+    const fileName = `Attendance_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+    // ✅ CAPACITOR (Android/iOS)
+    if (Capacitor.isNativePlatform()) {
+      console.log('Converting blob to base64...'); // Debug log
+      const base64 = await blobToBase64(blob);
+      
+      console.log('Base64 length:', base64.length); // Debug log
+      console.log('First 100 chars:', base64.substring(0, 100)); // Debug log
+
+      // Write to cache directory
+      const result = await Filesystem.writeFile({
+        path: fileName,
+        data: base64,
+        directory: Directory.Cache,
+      });
+
+      console.log('File written to:', result.uri); // Debug log
+
+      // ✅ Share the file
+      if (Capacitor.getPlatform() === 'android') {
+        const { Share } = await import('@capacitor/share');
+        await Share.share({
+          title: 'Download Attendance Report',
+          text: `Attendance report for ${new Date().toISOString().slice(0, 10)}`,
+          url: result.uri,
+          dialogTitle: 'Save Attendance File'
+        });
+        
+        alert(`File ready to share: ${fileName}`);
+      } else {
+        // iOS
+        alert(`File saved successfully!\n\nFile: ${fileName}\n\nLocation: ${result.uri}`);
+      }
+
+      return;
+    }
+
+    // ✅ WEB BROWSER (fallback)
+    const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = downloadUrl;
-    a.download = `Attendance_${new Date().toISOString().slice(0, 10)}.xlsx`;
+    a.href = url;
+    a.download = fileName;
     document.body.appendChild(a);
     a.click();
-    window.URL.revokeObjectURL(downloadUrl);
+    window.URL.revokeObjectURL(url);
     document.body.removeChild(a);
     
-    setError(null);
   } catch (e) {
     console.error('Download error:', e);
-    setError(`Failed to download file: ${e.message}`);
+    setError(`Download failed: ${e.message}`);
   }
 };
 
+// ✅ BETTER: Convert Blob → Base64 using ArrayBuffer
+const blobToBase64 = async (blob) => {
+  const arrayBuffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(arrayBuffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+};
   const formatTime = (minutes) => {
     if (!minutes) return '00:00';
     const hours = Math.floor(minutes / 60);
@@ -936,6 +1004,57 @@ return within24Hours && (isFirstHalfLate || isSecondHalfLate);
   itemsPerPage
 ]);
 
+const handleManualEntrySubmit = async (formData) => {
+  try {
+    setLoading(true);
+    setError(null);
+    
+    console.log('📝 Submitting punch update:', formData);
+    
+    // ✅ Use PUT endpoint to update existing record
+    if (formData.attendanceId) {
+      const response = await api.put(
+        `/attendance/${formData.attendanceId}/add-punch`, 
+        {
+          timeIn: formData.timeIn,
+          timeOut: formData.timeOut,
+          remarks: formData.remarks
+        }
+      );
+      
+      console.log('✅ Punch added:', response.data);
+      alert('✅ Missing punch added successfully!');
+    } else {
+      // Create new manual entry
+      const response = await api.post('/attendance/manual-entry', formData);
+      console.log('✅ Manual entry created:', response.data);
+      alert('✅ Manual entry created successfully!');
+    }
+    
+    setSelectedRecordForPunch(null);
+    
+    // Refresh the attendance data
+    await fetchAttendance(filters);
+    
+  } catch (err) {
+    console.error('❌ Punch update error:', err);
+    const errorMsg = err.response?.data?.message || 'Failed to update punch';
+    setError(errorMsg);
+    alert(`❌ Error: ${errorMsg}`);
+  } finally {
+    setLoading(false);
+  }
+};
+
+
+const handleViewOTSummary = (record) => {
+  setSelectedEmployeeForOT({
+    employeeId: record.employeeId,
+    name: record.name,
+    month: new Date(record.logDate).toISOString().slice(0, 7)
+  });
+  setOtSummaryOpen(true);
+};
 
   const handleSendNotification = async (employeeId, alertType) => {
     try {
@@ -956,74 +1075,141 @@ return within24Hours && (isFirstHalfLate || isSecondHalfLate);
     }
   };
 
-  // Render compact mobile card view
-  const renderMobileCard = (record) => {
-    const isOwnRecord = record.employeeId === user?.employeeId;
+const renderMobileCard = (record) => {
+  const isOwnRecord = record.employeeId === user?.employeeId;
+  const showMissingPunch = ['Admin', 'HR'].includes(user?.loginType) && hasMissingPunch(record);
+  const showOT = shouldShowOTButton(record);
 
-    return (
+  return (
     <motion.div
       key={record._id}
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       className="bg-white rounded-lg shadow-sm border border-gray-200 p-3 sm:p-4 mb-3"
     >
+      {/* Header */}
       <div className="flex items-start justify-between mb-3">
         <div className="flex-1">
-     {!isOwnRecord && (
-  <>
-    {(['Admin', 'HOD', 'CEO'].includes(user?.loginType) || (user?.loginType === 'Employee' && employees.length > 1)) ? (
-      <>
-        <div className="flex items-center gap-2 mb-1">
-          <User className="w-4 h-4 text-gray-500" />
-          <span className="font-semibold text-gray-900 text-sm sm:text-base">{record.name}</span>
+          {!isOwnRecord && (
+            <>
+              {(['Admin', 'HOD', 'CEO'].includes(user?.loginType) || 
+                (user?.loginType === 'Employee' && employees.length > 1)) ? (
+                <>
+                  <div className="flex items-center gap-2 mb-1">
+                    <User className="w-4 h-4 text-gray-500" />
+                    <span className="font-semibold text-gray-900 text-sm sm:text-base">
+                      {record.name}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-600">{record.employeeId}</div>
+                </>
+              ) : (
+                <div className="flex items-center gap-2 mb-1">
+                  <User className="w-4 h-4 text-gray-500" />
+                  <span className="font-semibold text-gray-900 text-sm sm:text-base">
+                    {record.employeeId === user?.employeeId ? 'You' : 'Team Member'}
+                  </span>
+                </div>
+              )}
+            </>
+          )}
         </div>
-        <div className="text-xs text-gray-600">{record.employeeId}</div>
-      </>
-    ) : (
-      <div className="flex items-center gap-2 mb-1">
-        <User className="w-4 h-4 text-gray-500" />
-        <span className="font-semibold text-gray-900 text-sm sm:text-base">
-          {record.employeeId === user?.employeeId ? 'You' : 'Team Member'}
-        </span>
-      </div>
-    )}
-  </>
-)}
+        <div className="text-xs sm:text-sm text-gray-500">
+          {formatDateDisplay(record.logDate)}
         </div>
-        <div className="text-xs sm:text-sm text-gray-500">{formatDateDisplay(record.logDate)}</div>
       </div>
 
+      {/* Time Grid */}
       <div className="grid grid-cols-2 gap-3 mb-3">
         <div className="flex items-center gap-2">
           <Clock className="w-4 h-4 text-blue-500" />
           <div>
             <div className="text-xs text-gray-500">In</div>
-            <div className="text-sm font-medium">{record.timeIn || '-'}</div>
+            <div className="text-sm font-medium">
+              {record.timeIn || (
+                <span className="text-orange-600 italic flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3" />
+                  Missing
+                </span>
+              )}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <Clock className="w-4 h-4 text-red-500" />
           <div>
             <div className="text-xs text-gray-500">Out</div>
-            <div className="text-sm font-medium">{record.timeOut || '-'}</div>
+            <div className="text-sm font-medium">
+              {record.timeOut || (
+                <span className="text-orange-600 italic flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3" />
+                  Missing
+                </span>
+              )}
+            </div>
           </div>
         </div>
       </div>
 
+      {/* Status Badges */}
       <div className="flex flex-wrap gap-2 mb-3">
-        <StatusBadge status={record.status} />
+        <EnhancedStatusBadge 
+          status={record.status}
+          shortLeaveMinutes={record.shortLeaveMinutes}
+          halfDayType={record.halfDayType}
+          isManualEntry={record.isManualEntry}
+        />
         <span className="inline-block px-2 py-1 text-xs font-medium rounded-full bg-blue-100 text-blue-800 border border-blue-200">
           {record.currentShift || 'General'}
         </span>
       </div>
 
+      {/* Total Time */}
       <div className="flex items-center justify-between text-xs text-gray-600 mb-3">
         <span>Total: {calculateTotalTime(record.timeIn, record.timeOut)}</span>
-       {/* <span>OT: {record.otEligible ? formatTime(record.ot) : 'N/A'}</span> */}
       </div>
 
-      {/* Action Buttons */}
+      {/* ✅ SINGLE UNIFIED ACTION BUTTONS SECTION */}
       <div className="flex gap-2 flex-wrap">
+        {/* Missing Punch Button */}
+        {showMissingPunch && (
+          <Button
+            onClick={() => setSelectedRecordForPunch(record)}
+            className="flex-1 bg-orange-600 hover:bg-orange-700 text-white text-xs py-1 h-8"
+          >
+            <AlertCircle className="w-4 h-4 mr-1" />
+            {!record.timeIn && !record.timeOut 
+              ? 'Add Both Punches'
+              : !record.timeIn 
+              ? 'Add Time In'
+              : 'Add Time Out'
+            }
+          </Button>
+        )}
+
+        {/* OT Summary Button */}
+        {showOT && (
+          <Button
+            onClick={() => handleViewOTSummary(record)}
+            className="flex-1 bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-8"
+          >
+            <Clock className="w-4 h-4 mr-1" />
+            OT: {Math.floor(record.ot / 60)}h {record.ot % 60}m
+          </Button>
+        )}
+
+        {/* Manual Entry Button */}
+        {['Admin', 'HR'].includes(user?.loginType) && (
+          <Button
+            onClick={() => setManualEntryOpen(true)}
+            className="flex-1 bg-purple-600 hover:bg-purple-700 text-white text-xs py-1 h-8"
+          >
+            <PlusCircle className="w-4 h-4 mr-1" />
+            Manual Entry
+          </Button>
+        )}
+
+        {/* Admin Alert Buttons */}
         {user?.loginType === 'Admin' && absenceAlerts[record.employeeId] && (
           <>
             {absenceAlerts[record.employeeId]?.days === 3 && (
@@ -1045,6 +1231,7 @@ return within24Hours && (isFirstHalfLate || isSecondHalfLate);
           </>
         )}
 
+        {/* Approval Buttons */}
         {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
           <>
             {((user?.loginType === 'HOD' &&
@@ -1089,28 +1276,25 @@ return within24Hours && (isFirstHalfLate || isSecondHalfLate);
           </>
         )}
 
-   {['Employee', 'HOD'].includes(user?.loginType) &&
-  record.employeeId === user.employeeId &&
-  isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
-  (
-    // Check for any late arrival status variations
-    /Late Arrival|LA(?!\s*:)/.test(record.status) ||
-    record.status.includes('First Half: Present (LA)') || 
-    record.status.includes('Second Half: Present (LA)')
-  ) &&
-  // Exclude if already processed
-  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
-  (apologyCounts[record.employeeId]?.count || 0) < 3 && (
-    <Button
-      onClick={() => handleApologizeClick(record)}
-      className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
-    >
-      Apologize
-    </Button>
-  )}
+        {/* Apologize Button */}
+        {['Employee', 'HOD'].includes(user?.loginType) &&
+          record.employeeId === user.employeeId &&
+          isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
+          (/Late Arrival|LA(?!\s*:)/.test(record.status) ||
+            record.status.includes('First Half: Present (LA)') || 
+            record.status.includes('Second Half: Present (LA)')) &&
+          !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
+          (apologyCounts[record.employeeId]?.count || 0) < 3 && (
+            <Button
+              onClick={() => handleApologizeClick(record)}
+              className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
+            >
+              Apologize
+            </Button>
+          )}
       </div>
     </motion.div>
-     );
+  );
 };
 
 const CalendarView = ({ attendance }) => {
@@ -1458,6 +1642,46 @@ const ShiftLegend = () => {
   );
 };
 
+const ColorLegend = () => (
+  <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-4">
+    <h3 className="text-sm font-semibold text-gray-700 mb-3">Status Color Guide</h3>
+    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-pink-500"></div>
+        <span className="text-xs text-gray-700">Short Leave</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-yellow-500"></div>
+        <span className="text-xs text-gray-700">Half Day</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-orange-500"></div>
+        <span className="text-xs text-gray-700">Late Arrival</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-green-500"></div>
+        <span className="text-xs text-gray-700">Present</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-red-500"></div>
+        <span className="text-xs text-gray-700">Absent/AWI</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-purple-500"></div>
+        <span className="text-xs text-gray-700">Manual Entry</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-blue-500"></div>
+        <span className="text-xs text-gray-700">On Duty</span>
+      </div>
+      <div className="flex items-center gap-2">
+        <div className="w-3 h-3 rounded-full bg-gray-400"></div>
+        <span className="text-xs text-gray-700">Weekend/Holiday</span>
+      </div>
+    </div>
+  </div>
+);
+
 
   return (
     <ContentLayout title="Attendance">
@@ -1529,6 +1753,10 @@ const ShiftLegend = () => {
 
          {/* ✅ ADD SHIFT LEGEND HERE */}
       <ShiftLegend />
+
+      {/* ✅ ADD COLOR LEGEND HERE */}
+<ColorLegend />
+
 
         {/* Filters Panel */}
       {/* --------------------------------------------------------------
@@ -1764,7 +1992,11 @@ const ShiftLegend = () => {
                       <TableHead className="font-semibold">Time IN</TableHead>
                       <TableHead className="font-semibold">Time OUT</TableHead>
                       <TableHead className="font-semibold">Status</TableHead>
+                      <TableHead className="font-semibold">OT</TableHead>
                       <TableHead className="font-semibold">Total</TableHead>
+                      {['Admin', 'HR'].includes(user?.loginType) && (
+  <TableHead className="font-semibold">Remarks</TableHead>
+)}
                       {/* <TableHead className="font-semibold">OT</TableHead> */}
                       {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
                         <TableHead className="font-semibold">Actions</TableHead>
@@ -1811,17 +2043,90 @@ const ShiftLegend = () => {
                            <StatusBadge status={a.status} />
                           </div>
                         </TableCell>
+                       
+<TableCell>
+  {a.otEligible && a.ot > 0 ? (
+    <button
+      onClick={() => handleViewOTSummary(a)}
+      className="text-blue-600 hover:text-blue-800 font-medium text-sm underline"
+    >
+      {Math.floor(a.ot / 60)}h {a.ot % 60}m
+    </button>
+  ) : (
+    <span className="text-gray-400 text-sm">-</span>
+  )}
+</TableCell>
                         <TableCell className="text-sm font-medium">
                           {calculateTotalTime(a.timeIn, a.timeOut)}
                         </TableCell>
                         {/* <TableCell className="text-sm">
                           {a.otEligible ? formatTime(a.ot) : 'N/A'}
                         </TableCell> */}
-                        
+                       
+{['Admin', 'HR'].includes(user?.loginType) && (
+  <TableCell>
+    <div className="max-w-xs">
+      {a.hrRemarks && (
+        <p className="text-xs text-gray-600 italic">
+          💬 {a.hrRemarks}
+        </p>
+      )}
+      {a.isManualEntry && (
+        <p className="text-xs text-purple-600 font-medium mt-1">
+          ✍️ Manual Entry by {a.manualEntryBy}
+        </p>
+      )}
+    </div>
+  </TableCell>
+)}
                         {/* Actions Column */}
                         {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
                           <TableCell>
                             <div className="flex gap-2 flex-wrap">
+                               {/* ✅ NEW: Manual Entry Button for Admin/HR */}
+      {/* {['Admin', 'HR'].includes(user?.loginType) && (
+        <Button
+          onClick={() => {
+            // Pre-fill with current record's data
+            setSelectedRecord(a);
+            setManualEntryOpen(true);
+          }}
+          className="bg-purple-600 hover:bg-purple-700 text-white text-xs py-1 h-7"
+          title="Add manual punch"
+        >
+          <PlusCircle className="w-3 h-3 mr-1" />
+          Add Punch
+        </Button>
+      )} */}
+
+{['Admin', 'HR'].includes(user?.loginType) && hasMissingPunch(a) && (
+      <Button
+        onClick={() => setSelectedRecordForPunch(a)}
+        className="bg-orange-600 hover:bg-orange-700 text-white text-xs py-1 h-7"
+        title={`Add missing ${!a.timeIn ? 'Time In' : 'Time Out'}`}
+      >
+        <AlertCircle className="w-3 h-3 mr-1" />
+        {!a.timeIn && !a.timeOut 
+          ? 'Both'
+          : !a.timeIn 
+          ? 'In'
+          : 'Out'
+        }
+      </Button>
+    )}
+
+    {/* ✅ OT Summary Button */}
+    {shouldShowOTButton(a) && (
+      <Button
+        onClick={() => handleViewOTSummary(a)}
+        className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
+      >
+        <Clock className="w-3 h-3 mr-1" />
+        {Math.floor(a.ot / 60)}h
+      </Button>
+    )}
+
+{/*    
                               {user?.loginType === 'Admin' && absenceAlerts[a.employeeId] && (
                                 <>
                                   {absenceAlerts[a.employeeId]?.days === 3 && (
@@ -1841,7 +2146,7 @@ const ShiftLegend = () => {
                                     </Button>
                                   )}
                                 </>
-                              )}
+                              )} */}
 
                               {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
                                 <>
@@ -2031,6 +2336,23 @@ const ShiftLegend = () => {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+     
+<SmartManualEntryDialog
+  open={!!selectedRecordForPunch}
+  onClose={() => setSelectedRecordForPunch(null)}
+  onSubmit={handleManualEntrySubmit}
+  loading={loading}
+  prefilledData={selectedRecordForPunch}
+/>
+
+<OTSummaryDialog
+  open={otSummaryOpen}
+  onClose={() => setOtSummaryOpen(false)}
+  employeeId={selectedEmployeeForOT?.employeeId}
+  employeeName={selectedEmployeeForOT?.name}
+  currentMonth={selectedEmployeeForOT?.month}
+/>
 
    <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
   <DialogContent>

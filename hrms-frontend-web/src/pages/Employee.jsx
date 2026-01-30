@@ -17,6 +17,7 @@ import ODApprovals from '../components/ODApprovals';
 import ShiftManagement from '../components/ShiftManagement';
 import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
 import DepartmentLeaderboard from '../components/DepartmentLeaderboard';
+import ManualOTPage from '../components/ManualOTClaimSystem';
 function Employee() {
   return (
     <div className="flex flex-col min-h-screen">
@@ -39,6 +40,7 @@ function Employee() {
           <Route path="shift-management" element={<ShiftManagement />} />
           <Route path="compensatory-list" element={<CompensatoryClaimsList />} />
           <Route path="department-leaderboard" element={<DepartmentLeaderboard />} />
+          <Route path="manual-ot-page" element={<ManualOTPage />} />
         </Routes>
       </div>
     </div>
