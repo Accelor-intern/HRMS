@@ -1277,21 +1277,21 @@ const renderMobileCard = (record) => {
         )}
 
         {/* Apologize Button */}
-        {['Employee', 'HOD'].includes(user?.loginType) &&
-          record.employeeId === user.employeeId &&
-          isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
-          (/Late Arrival|LA(?!\s*:)/.test(record.status) ||
-            record.status.includes('First Half: Present (LA)') || 
-            record.status.includes('Second Half: Present (LA)')) &&
-          !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
-          (apologyCounts[record.employeeId]?.count || 0) < 3 && (
-            <Button
-              onClick={() => handleApologizeClick(record)}
-              className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
-            >
-              Apologize
-            </Button>
-          )}
+    {['Employee', 'HOD'].includes(user?.loginType) &&
+  record.employeeId === user.employeeId &&
+  isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
+  (/Late Arrival|LA(?!\s*:)/.test(record.status) ||
+    record.status.includes('First Half: Present (LA)') || 
+    record.status.includes('Second Half: Present (LA)')) &&
+  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
+  (apologyCounts[record.employeeId]?.count || 0) < 3 && (
+    <Button
+      onClick={() => handleApologizeClick(record)}
+      className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
+    >
+      Apologize
+    </Button>
+  )}
       </div>
     </motion.div>
   );
@@ -2191,22 +2191,18 @@ const ColorLegend = () => (
                                     )}
                                 </>
                               )}
-
-          {['Employee', 'HOD'].includes(user?.loginType) &&
+{/* ✅ FIXED Apologize Button - Desktop */}
+{['Employee', 'HOD'].includes(user?.loginType) &&
   a.employeeId === user.employeeId &&
+  a.timeIn &&  // ✅ Must have time in
   isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
-  (
-    // Check for any late arrival status variations
-    /Late Arrival|LA(?!\s*:)/.test(a.status) ||
-    a.status.includes('First Half: Present (LA)') || 
-    a.status.includes('Second Half: Present (LA)')
-  ) &&
-  // Exclude if already processed
+  isApologyEligibleStatus(a.status) &&  // ✅ Use helper function
   !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(a.status) &&
   (apologyCounts[a.employeeId]?.count || 0) < 3 && (
     <Button
       onClick={() => handleApologizeClick(a)}
-      className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7"
+      className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7 shrink-0"
+      title={`Apologize for late arrival (${apologyCounts[a.employeeId]?.count || 0}/3 used)`}
     >
       Apologize
     </Button>

@@ -1891,8 +1891,16 @@ router.get('/my-approvals', auth, async (req, res) => {
       return res.status(404).json({ message: 'User not found' });
     }
 
-    const { type = 'pending', employeeId, fromDate, toDate, page = 1, limit = 10 } = req.query;
-
+    const { type = 'pending', 
+  searchTerm, 
+  fromDate, 
+  toDate, 
+  month,           // ✅ ADD
+  year,            // ✅ ADD
+  sortOrder = 'newest',  // ✅ ADD with default
+  page = 1, 
+  limit = 10 
+} = req.query;
     const maxLevels = 5; // Adjust based on your typical max approval levels (from schema)
 
     let conditions = [];
@@ -1927,13 +1935,45 @@ router.get('/my-approvals', auth, async (req, res) => {
 
     let query = conditions.length > 0 ? { $or: conditions } : {};
 
-    // Apply additional filters
-    if (employeeId) {
-      if (!/^[A-Za-z0-9]+$/.test(employeeId)) {
-        return res.status(400).json({ message: 'Invalid Employee ID format' });
-      }
-      query.employeeId = employeeId;
-    }
+  if (searchTerm && searchTerm.trim()) {
+  const searchRegex = new RegExp(searchTerm.trim(), 'i'); // Case-insensitive search
+  query.$and = query.$and || [];
+  query.$and.push({
+    $or: [
+      { employeeId: searchRegex },
+      { name: searchRegex }
+    ]
+  });
+}
+
+// Add month filter
+if (month) {
+  const monthNum = parseInt(month);
+  if (!query.dateOut) query.dateOut = {};
+  
+  // Create date range for the specific month
+  const year = parseInt(req.query.year) || new Date().getFullYear();
+  const startDate = new Date(year, monthNum - 1, 1);
+  const endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+  
+  query.dateOut.$gte = startDate;
+  query.dateOut.$lte = endDate;
+}
+
+// Add year filter (if month not provided)
+if (year && !month) {
+  const yearNum = parseInt(year);
+  if (!query.dateOut) query.dateOut = {};
+  
+  const startDate = new Date(yearNum, 0, 1);
+  const endDate = new Date(yearNum, 11, 31, 23, 59, 59, 999);
+  
+  query.dateOut.$gte = startDate;
+  query.dateOut.$lte = endDate;
+}
+
+// Add sort order
+const sortDirection = sortOrder === 'oldest' ? 1 : -1;
 
     if (fromDate) {
       const startDate = new Date(fromDate);
@@ -1968,11 +2008,10 @@ router.get('/my-approvals', auth, async (req, res) => {
     path: 'statusHistory.changedBy',  // ADD THIS
     select: 'name employeeId'          // ADD THIS
   })
-      .sort({ createdAt: -1 })
+      .sort({ createdAt: sortDirection })
       .skip((page - 1) * limit)
       .limit(parseInt(limit))
-      .select('employeeId name designation department dateOut dateIn timeOut timeIn purpose placeUnitVisit odType subtype numberOfDays estimatedTime initialStatus status statusHistory actualPunchTimes');
-
+    .select('employeeId name designation department dateOut dateIn timeOut timeIn purpose placeUnitVisit odType subtype numberOfDays estimatedTime initialStatus status statusHistory actualPunchTimes createdAt');  // ✅
     res.json({ odRecords, total });
   } catch (err) {
     console.error('Fetch my OD approvals error:', err.stack);

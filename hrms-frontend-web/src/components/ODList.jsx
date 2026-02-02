@@ -713,21 +713,18 @@ const getCancelButtonInfo = (od) => {
           )}
         </div>
 
-        {/* Pagination */}
-        {!loading && !error && odRecords.length > 0 && (
-          <div className="flex justify-between items-center bg-white rounded-lg border border-gray-200 px-6 py-4">
-            <p className="text-sm text-gray-600">
-              Showing <span className="font-medium">{((currentPage - 1) * itemsPerPage) + 1}</span> to{" "}
-              <span className="font-medium">{Math.min(currentPage * itemsPerPage, total)}</span> of{" "}
-              <span className="font-medium">{total}</span> results
-            </p>
-            <Pagination
-              currentPage={currentPage}
-              totalPages={Math.ceil(total / itemsPerPage)}
-              onPageChange={setCurrentPage}
-            />
-          </div>
-        )}
+{/* Pagination - FIXED */}
+{!loading && !error && odRecords.length > 0 && total > 0 && (
+  <div className="flex justify-between items-center bg-white rounded-lg border border-gray-200 px-6 py-4">
+    <Pagination
+      currentPage={currentPage}
+      totalItems={total}
+      itemsPerPage={itemsPerPage}
+      onPageChange={setCurrentPage}
+      onPageSizeChange={setItemsPerPage}
+    />
+  </div>
+)}
 
         {/* OD Details Modal */}
         <Dialog open={!!selectedOD} onOpenChange={() => setSelectedOD(null)}>

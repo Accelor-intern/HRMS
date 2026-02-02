@@ -2590,5 +2590,236 @@ router.delete("/:id", auth, async (req, res) => {
   }
 });
 
+// ADD THIS ROUTE TO YOUR EXISTING leaves.js routes file
+
+// Same-day leave extension route
+router.put("/:id/extend", auth, role(["Employee", "HOD", "Admin"]), async (req, res) => {
+  try {
+    const leave = await Leave.findById(req.params.id)
+      .populate("employee chargeGivenTo");
+    
+    if (!leave) return res.status(404).json({ message: "Leave not found" });
+
+    const user = await Employee.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    // Only the employee who applied can extend
+    if (leave.employee._id.toString() !== user._id.toString()) {
+      return res.status(403).json({ message: "Not authorized to extend this leave" });
+    }
+
+    // Cannot extend if cancelled or rejected
+    if (leave.status === 'Cancelled') {
+      return res.status(400).json({ message: "Cannot extend a cancelled leave" });
+    }
+
+    const hasAnyRejection = leave.approvalChain.some(chain => 
+      chain.status === "Rejected"
+    );
+    if (hasAnyRejection) {
+      return res.status(400).json({ message: "Cannot extend a rejected leave" });
+    }
+
+    // Must be pending approval
+    const isPending = leave.approvalChain.some(chain => chain.status === 'Pending');
+    if (!isPending) {
+      return res.status(400).json({ message: "Can only extend pending leaves" });
+    }
+
+    // Must be for today only
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const leaveDate = new Date(leave.fullDay.from);
+    leaveDate.setHours(0, 0, 0, 0);
+    
+    if (leaveDate.getTime() !== today.getTime()) {
+      return res.status(400).json({ message: "Can only extend today's leave" });
+    }
+
+    // Must be single day
+    if (leave.fullDay.to) {
+      return res.status(400).json({ message: "Can only extend single-day leaves" });
+    }
+
+    const { newDuration, remarks } = req.body;
+    const currentDuration = leave.fullDay.fromDuration;
+    const currentSession = leave.fullDay.fromSession;
+
+    // Validation based on current duration
+    let additionalDays = 0;
+    let isValidExtension = false;
+
+    if (currentDuration === 'short') {
+      if (newDuration === 'half') {
+        additionalDays = 0.25;
+        isValidExtension = true;
+      } else if (newDuration === 'full') {
+        additionalDays = 0.75;
+        isValidExtension = true;
+      }
+    } else if (currentDuration === 'half' && currentSession === 'forenoon') {
+      if (newDuration === 'full') {
+        additionalDays = 0.5;
+        isValidExtension = true;
+      }
+    }
+
+    if (!isValidExtension) {
+      return res.status(400).json({ 
+        message: "Invalid extension type for current leave duration" 
+      });
+    }
+
+    // Calculate new balance breakdown
+    const employee = await Employee.findById(leave.employee._id);
+    const newBreakdown = {
+      clDays: 0,
+      lwpDays: 0,
+      totalDays: leave.leaveBalanceBreakdown.totalDays + additionalDays
+    };
+
+    // Deduct additional days from balance
+    if (leave.leaveType === "Casual or LWP" || leave.leaveType === "Emergency") {
+      const availableCL = employee.paidLeaves || 0;
+      if (availableCL >= additionalDays) {
+        // Deduct from CL
+        await employee.deductPaidLeaves(leaveDate, leaveDate, leave.leaveType, additionalDays);
+        newBreakdown.clDays = leave.leaveBalanceBreakdown.clDays + additionalDays;
+        newBreakdown.lwpDays = leave.leaveBalanceBreakdown.lwpDays;
+      } else {
+        // Partial CL, rest LWP
+        if (availableCL > 0) {
+          await employee.deductPaidLeaves(leaveDate, leaveDate, leave.leaveType, availableCL);
+          newBreakdown.clDays = leave.leaveBalanceBreakdown.clDays + availableCL;
+        }
+        const lwpDays = additionalDays - availableCL;
+        await employee.incrementUnpaidLeaves(leaveDate, leaveDate, "LWP", lwpDays);
+        newBreakdown.lwpDays = leave.leaveBalanceBreakdown.lwpDays + lwpDays;
+      }
+    } else {
+      return res.status(400).json({ 
+        message: "Only Casual/LWP and Emergency leaves can be extended" 
+      });
+    }
+
+    // Update leave record
+    leave.fullDay.fromDuration = newDuration;
+    if (newDuration === 'full') {
+      leave.fullDay.fromSession = '';
+      leave.genre = 'full';
+    } else if (newDuration === 'half') {
+      leave.genre = 'half';
+    }
+    
+    leave.leaveBalanceBreakdown = newBreakdown;
+
+    // Add extension history
+    if (!leave.extensionHistory) {
+      leave.extensionHistory = [];
+    }
+    leave.extensionHistory.push({
+      previousDuration: currentDuration,
+      previousSession: currentSession,
+      newDuration: newDuration,
+      additionalDays: additionalDays,
+      extendedAt: new Date(),
+      remarks: remarks || 'Leave extended by employee'
+    });
+
+    await leave.save();
+
+    // Notify approvers about extension
+    for (const chainItem of leave.approvalChain) {
+      if (chainItem.status === 'Pending') {
+        const approverEmployee = await Employee.findById(chainItem.approver).lean();
+        if (approverEmployee) {
+          await Notification.create({
+            userId: approverEmployee.employeeId || approverEmployee._id.toString(),
+            message: `${user.name} extended their leave from ${currentDuration} to ${newDuration}. Please review.`,
+          });
+
+          if (global._io) {
+            global._io.to(approverEmployee.employeeId || approverEmployee._id.toString()).emit("notification", {
+              message: `${user.name} extended their leave from ${currentDuration} to ${newDuration}. Please review.`,
+            });
+          }
+
+          // FCM notification
+          if (approverEmployee.fcmToken) {
+            await sendPushNotification(
+              approverEmployee.fcmToken,
+              "Leave Extended",
+              `${user.name} extended their leave to ${newDuration}. Please review.`,
+              {
+                type: "leave_extended",
+                leaveId: leave._id.toString(),
+                employeeName: user.name,
+                newDuration: newDuration
+              }
+            );
+          }
+        }
+      }
+    }
+
+    // Audit log
+    await Audit.create({
+      user: user.employeeId || user._id.toString(),
+      action: "Extended Leave",
+      details: `Extended leave from ${currentDuration} to ${newDuration}`,
+    });
+
+    res.status(200).json({ 
+      message: "Leave extended successfully",
+      updatedLeave: {
+        _id: leave._id,
+        duration: newDuration,
+        additionalDays: additionalDays,
+        newBalance: newBreakdown
+      }
+    });
+
+  } catch (err) {
+    console.error("Leave extension error:", err);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+});
+
+// NEW ROUTE: HR view of CEO's approval requests
+router.get("/ceo-panel-for-hr", auth, async (req, res) => {
+  try {
+    const user = await Employee.findById(req.user.id);
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    // Only HR can access this
+    if (user.employeeId !== "123456") {
+      return res.status(403).json({ message: "Only HR can access CEO panel view" });
+    }
+
+    // Find CEO
+    const ceo = await Employee.findOne({ loginType: 'CEO' });
+    if (!ceo) {
+      return res.status(404).json({ message: "CEO not found in system" });
+    }
+
+    console.log("CEO ID:", ceo._id);
+
+    // Find all leaves where CEO is in approval chain
+    const leaves = await Leave.find({
+      "approvalChain.approver": ceo._id
+    })
+      .populate("employee", "name employeeId")
+      .populate("chargeGivenTo", "name employeeId")
+      .populate("approvalChain.approver", "name employeeId level loginType")
+      .sort({ createdAt: -1 }); // Newest first
+
+    console.log(`Found ${leaves.length} leaves in CEO's approval chain`);
+
+    res.json({ leaves, ceoInfo: { name: ceo.name, employeeId: ceo.employeeId } });
+  } catch (err) {
+    console.error("Fetch CEO panel for HR error:", err.stack);
+    res.status(500).json({ message: "Server error", error: err.message });
+  }
+});
 
 export default router;
