@@ -91,7 +91,7 @@ const HRLeaveEntry = () => {
   const fetchEmployees = async () => {
     try {
       const token = localStorage.getItem('token');
-      const response = await fetch('http://52.66.243.94/api/employees', {
+      const response = await fetch('http://localhost:5000/api/employees', {
         headers: {
           'Authorization': `Bearer ${token}`
         }

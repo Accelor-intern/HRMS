@@ -40,7 +40,8 @@ import {
   User,
   Building,
    PlusCircle , // ADD THIS
-   AlertCircle
+   AlertCircle,
+   Edit
 } from 'lucide-react';
 import { debounce } from 'lodash';
 import { Capacitor } from '@capacitor/core';
@@ -49,6 +50,63 @@ import { Filesystem, Directory } from '@capacitor/filesystem';
 import OTSummaryDialog from './OTSummaryDialog';
 import EnhancedStatusBadge from './EnhancedStatusBadge';
 import SmartManualEntryDialog from './SmartManualEntryDialog';
+import { ToggleLeft, ToggleRight } from 'lucide-react';
+
+// Helper function to check if status is eligible for apology
+const isApologyEligibleStatus = (status) => {
+  return (
+    (/Late Arrival|LA(?!\s*:)/.test(status) ||
+      status.includes('First Half: Present (LA)') || 
+      status.includes('Second Half: Present (LA)')) &&
+    !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(status)
+  );
+};
+
+const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL', 'Testing', 'Inspection'];
+const ELIGIBLE_DESIGNATIONS = ['Technician', 'Sr. Technician', 'Junior Engineer'];
+
+const isOTEligible = (record, employeeData) => {
+  // Employee data should come from the backend or employee map
+  const department = employeeData?.department;
+  const designation = employeeData?.designation;
+  
+  return (
+    ELIGIBLE_DEPARTMENTS.includes(department) &&
+    ELIGIBLE_DESIGNATIONS.includes(designation)
+  );
+};
+
+const EmployeeStatusToggle = ({ value, onChange }) => {
+  return (
+    <div className="flex items-center gap-2 bg-gray-50 border border-gray-200 rounded-lg p-2">
+      <Label className="text-sm font-medium text-gray-700">Show:</Label>
+      <div className="flex gap-1">
+        <button
+          onClick={() => onChange('active')}
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors flex items-center gap-1 ${
+            value === 'active'
+              ? 'bg-green-600 text-white'
+              : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-300'
+          }`}
+        >
+          {value === 'active' ? <ToggleRight className="w-4 h-4" /> : <ToggleLeft className="w-4 h-4" />}
+          Active Employees
+        </button>
+        <button
+          onClick={() => onChange('resigned')}
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors flex items-center gap-1 ${
+            value === 'resigned'
+              ? 'bg-orange-600 text-white'
+              : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-300'
+          }`}
+        >
+          {value === 'resigned' ? <ToggleRight className="w-4 h-4" /> : <ToggleLeft className="w-4 h-4" />}
+          Resigned Employees
+        </button>
+      </div>
+    </div>
+  );
+};
 
 
 // Replace the normalizeDepartment function
@@ -212,16 +270,30 @@ function Attendance() {
     const [employees, setEmployees] = useState([]);
     const [employeeSearchQuery, setEmployeeSearchQuery] = useState('');
 const [employeeSearchOpen, setEmployeeSearchOpen] = useState(false);
+// ✅ ADD THIS - Create employeeMap from employees array
+const employeeMap = useMemo(() => {
+  return employees.reduce((acc, emp) => {
+    acc[emp.employeeId] = emp;
+    return acc;
+  }, {});
+}, [employees]);
 
 // Define initialFilters at the top
   const initialFilters = {
-    fromDate: new Date().toISOString().split('T')[0],
-    toDate: new Date().toISOString().split('T')[0],
-    departmentId: 'all',
-    status: 'all',
-    employeeId: '',
-    name: '',
-  };
+  fromDate: new Date().toISOString().split('T')[0],
+ toDate: new Date().toISOString().split('T')[0],
+  departmentId: 'all',
+  status: 'all',
+  employeeId: '',
+  name: '',
+  // ✅ NEW: Month/Year filters
+  filterMode: 'date', // 'date', 'month', 'year'
+  selectedMonth: new Date().toISOString().slice(0, 7), // YYYY-MM
+  selectedYear: new Date().getFullYear().toString(),
+  // ✅ NEW: Sorting
+  sortBy: 'logDate', // 'logDate', 'employeeId', 'name', 'timeIn'
+  sortOrder: 'desc' // 'asc', 'desc'
+};
 
   // NOW declare filters
   const [filters, setFilters] = useState(initialFilters);
@@ -291,6 +363,12 @@ const filteredEmployees = useMemo(() => {
 const [otSummaryOpen, setOtSummaryOpen] = useState(false);
 const [selectedEmployeeForOT, setSelectedEmployeeForOT] = useState(null);
 const [selectedRecordForPunch, setSelectedRecordForPunch] = useState(null);
+const [selectedRecordForEdit, setSelectedRecordForEdit] = useState(null);
+const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
+const [employeeStatusFilter, setEmployeeStatusFilter] = useState('active');
+
+
+
 
 
   const formatDateDisplay = (dateStr) => {
@@ -304,131 +382,262 @@ const [selectedRecordForPunch, setSelectedRecordForPunch] = useState(null);
   };
 
   const hasMissingPunch = (record) => {
-  return !record.timeIn || !record.timeOut;
+  // ✅ Get today's date (midnight)
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  
+  // ✅ Get record date (midnight)
+  const recordDate = new Date(record.logDate);
+  recordDate.setHours(0, 0, 0, 0);
+  
+  // ✅ Only show if record is for TODAY AND has missing punch
+  const isToday = recordDate.getTime() === today.getTime();
+  const hasMissing = !record.timeIn || !record.timeOut;
+  
+  return isToday && hasMissing;
 };
 
-const shouldShowOTButton = (record) => {
-  // Must have BOTH punches to calculate OT
-  if (!record.timeIn || !record.timeOut) return false;
-  
-  // Must be OT eligible
-  if (!record.otEligible) return false;
-  
-  // Must have OT hours > 0
-  return record.ot > 0;
-};
-
-  const fetchAttendance = useCallback(async (filterParams) => {
+const handleEditPunch = async (formData, isEditMode) => {
+  try {
     setLoading(true);
     setError(null);
     
-    try {
-      const normalizedFilters = { ...filterParams };
-      
-      if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
-        normalizedFilters.toDate = normalizedFilters.fromDate;
-      }
-      
-      if (
-        normalizedFilters.fromDate &&
-        normalizedFilters.toDate &&
-        new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
-      ) {
-        setError('To Date cannot be earlier than From Date.');
-        setLoading(false);
-        return;
-      }
-      
-      if (normalizedFilters.departmentId === 'all') {
-        delete normalizedFilters.departmentId;
-      }
-      if (normalizedFilters.status === 'all') {
-        delete normalizedFilters.status;
-      }
-      if (!normalizedFilters.employeeId || normalizedFilters.employeeId.trim() === '') {
-        delete normalizedFilters.employeeId;
-      }
-      if (!normalizedFilters.name || normalizedFilters.name.trim() === '') {
-        delete normalizedFilters.name;
-      }
-
-      const res = await api.get('/attendance', { params: normalizedFilters });
-      const attendanceData = res.data.attendance || [];
-      
-      setAttendance(attendanceData);
-      setTotal(res.data.total || 0);
-
-      if (user?.loginType === 'Employee') {
-        const uniqueStatuses = [
-          'all',
-          ...new Set(attendanceData.map((record) => record.status.split(' & ')[0])),
-        ];
-        setAvailableStatuses(uniqueStatuses);
-      }
-
-      if (user?.loginType === 'Admin') {
-        try {
-          const alertsRes = await api.get('/attendance/absence-alerts');
-          const alerts = alertsRes.data.reduce((acc, alert) => {
-            acc[alert.employeeId] = alert;
-            return acc;
-          }, {});
-          setAbsenceAlerts(alerts);
-        } catch (err) {
-          console.warn('Could not fetch absence alerts:', err.message);
+    console.log('📝 Submitting punch edit:', formData);
+    
+    if (isEditMode) {
+      // ✅ Use EDIT endpoint
+      const response = await api.put(
+        `/attendance/${formData.attendanceId}/edit-punch`,
+        {
+          timeIn: formData.timeIn,
+          timeOut: formData.timeOut,
+          remarks: formData.remarks
         }
-      }
+      );
+      
+      console.log('✅ Punch edited:', response.data);
+      alert('✅ Punch time edited successfully!');
+    } else {
+      // ✅ Use ADD endpoint (existing logic)
+      const response = await api.put(
+        `/attendance/${formData.attendanceId}/add-punch`,
+        {
+          timeIn: formData.timeIn,
+          timeOut: formData.timeOut,
+          remarks: formData.remarks
+        }
+      );
+      
+      console.log('✅ Punch added:', response.data);
+      alert('✅ Missing punch added successfully!');
+    }
+    
+    setSelectedRecordForEdit(null);
+    setIsEditDialogOpen(false);
+    
+    // Refresh the attendance data
+    await fetchAttendance(filters);
+    
+  } catch (err) {
+    console.error('❌ Punch edit error:', err);
+    const errorMsg = err.response?.data?.message || 'Failed to update punch';
+    setError(errorMsg);
+    alert(`❌ Error: ${errorMsg}`);
+  } finally {
+    setLoading(false);
+  }
+};
 
-      try {
-        const currentMonth = new Date().toISOString().slice(0, 7);
-        const countsRes = await api.get('/attendance/apology-counts', {
-          params: { month: currentMonth },
-        });
-        setApologyCounts(countsRes.data || {});
-      } catch (err) {
-        console.warn('Could not fetch apology counts:', err.message);
-        setApologyCounts({});
-      }
 
-      if (attendanceData.length === 0) {
-        setError('No attendance records found for the selected filters.');
-      } else {
-        setError(null);
+const shouldShowOTButton = (record) => {
+  return !!(record.otEligible && record.timeIn && record.timeOut && record.ot > 0);
+};
+
+  const fetchAttendance = useCallback(async (filterParams) => {
+  setLoading(true);
+  setError(null);
+  
+  try {
+    const normalizedFilters = { ...filterParams };
+
+    // ✅ ADD THIS LINE - Pass showResigned parameter to backend
+    normalizedFilters.showResigned = (employeeStatusFilter === 'resigned').toString();
+    
+    console.log('📤 Sending filters to backend:', {
+      showResigned: normalizedFilters.showResigned,
+      employeeId: normalizedFilters.employeeId,
+      name: normalizedFilters.name
+    });
+    // ✅ Handle different filter modes
+    if (normalizedFilters.filterMode === 'month') {
+      const [year, month] = normalizedFilters.selectedMonth.split('-');
+      normalizedFilters.fromDate = `${year}-${month}-01`;
+      const lastDay = new Date(parseInt(year), parseInt(month), 0).getDate();
+      normalizedFilters.toDate = `${year}-${month}-${lastDay}`;
+    } else if (normalizedFilters.filterMode === 'year') {
+      normalizedFilters.fromDate = `${normalizedFilters.selectedYear}-01-01`;
+      normalizedFilters.toDate = `${normalizedFilters.selectedYear}-12-31`;
+    }
+    
+    // Remove filter mode params before sending to API
+    delete normalizedFilters.filterMode;
+    delete normalizedFilters.selectedMonth;
+    delete normalizedFilters.selectedYear;
+    delete normalizedFilters.sortBy;
+    delete normalizedFilters.sortOrder;
+    
+    if (normalizedFilters.fromDate && !normalizedFilters.toDate) {
+      normalizedFilters.toDate = normalizedFilters.fromDate;
+    }
+    
+    if (
+      normalizedFilters.fromDate &&
+      normalizedFilters.toDate &&
+      new Date(normalizedFilters.toDate) < new Date(normalizedFilters.fromDate)
+    ) {
+      setError('To Date cannot be earlier than From Date.');
+      setLoading(false);
+      return;
+    }
+    
+    if (normalizedFilters.departmentId === 'all') {
+      delete normalizedFilters.departmentId;
+    }
+    if (normalizedFilters.status === 'all') {
+      delete normalizedFilters.status;
+    }
+    if (!normalizedFilters.employeeId || normalizedFilters.employeeId.trim() === '') {
+      delete normalizedFilters.employeeId;
+    }
+    if (!normalizedFilters.name || normalizedFilters.name.trim() === '') {
+      delete normalizedFilters.name;
+    }
+
+    const res = await api.get('/attendance', { params: normalizedFilters });
+    let attendanceData = res.data.attendance || [];
+    
+    // ✅ Apply client-side sorting
+    const sortBy = filterParams.sortBy || 'logDate';
+    const sortOrder = filterParams.sortOrder || 'desc';
+    
+    attendanceData.sort((a, b) => {
+      let aVal, bVal;
+      
+      switch(sortBy) {
+        case 'logDate':
+          aVal = new Date(a.logDate);
+          bVal = new Date(b.logDate);
+          break;
+        case 'employeeId':
+          aVal = a.employeeId;
+          bVal = b.employeeId;
+          break;
+        case 'name':
+          aVal = a.name.toLowerCase();
+          bVal = b.name.toLowerCase();
+          break;
+        case 'timeIn':
+          aVal = a.timeIn || '';
+          bVal = b.timeIn || '';
+          break;
+        default:
+          aVal = a.logDate;
+          bVal = b.logDate;
       }
       
-    } catch (err) {
-      console.error('Error fetching attendance:', err);
-      setError(err.response?.data?.message || 'Failed to fetch attendance data');
-    } finally {
-      setLoading(false);
-    }
-  }, [user?.loginType]);
+      if (sortOrder === 'asc') {
+        return aVal > bVal ? 1 : aVal < bVal ? -1 : 0;
+      } else {
+        return aVal < bVal ? 1 : aVal > bVal ? -1 : 0;
+      }
+    });
+    
+    setAttendance(attendanceData);
+    setTotal(res.data.total || 0);
 
-  const fetchEmployees = useCallback(async () => {
+    if (user?.loginType === 'Employee') {
+      const uniqueStatuses = [
+        'all',
+        ...new Set(attendanceData.map((record) => record.status.split(' & ')[0])),
+      ];
+      setAvailableStatuses(uniqueStatuses);
+    }
+
+    if (user?.loginType === 'Admin') {
+      try {
+        const alertsRes = await api.get('/attendance/absence-alerts');
+        const alerts = alertsRes.data.reduce((acc, alert) => {
+          acc[alert.employeeId] = alert;
+          return acc;
+        }, {});
+        setAbsenceAlerts(alerts);
+      } catch (err) {
+        console.warn('Could not fetch absence alerts:', err.message);
+      }
+    }
+
     try {
-      const res = await api.get(`/employees/by-department/${user?.department?._id}`);
-      setEmployees(res.data);
+      const currentMonth = new Date().toISOString().slice(0, 7);
+      const countsRes = await api.get('/attendance/apology-counts', {
+        params: { month: currentMonth },
+      });
+      setApologyCounts(countsRes.data || {});
     } catch (err) {
-      console.error('Error fetching employees:', err);
-      setError('Failed to load employees');
+      console.warn('Could not fetch apology counts:', err.message);
+      setApologyCounts({});
     }
-  }, [user?.department?._id]);
 
-  const fetchAllEmployees = useCallback(async () => {
-  if (!['HOD', 'CEO', 'Admin'].includes(user?.loginType)) return;
-  try {
-    const res = await api.get('/employees');
-    setEmployees(res.data);
+    if (attendanceData.length === 0) {
+      setError('No attendance records found for the selected filters.');
+    } else {
+      setError(null);
+    }
+    
   } catch (err) {
-    console.error('Failed to fetch all employees:', err);
+    console.error('Error fetching attendance:', err);
+    setError(err.response?.data?.message || 'Failed to fetch attendance data');
+  } finally {
+    setLoading(false);
   }
 }, [user?.loginType]);
 
+const fetchEmployees = useCallback(async () => {
+  try {
+    const res = await api.get(`/employees/by-department/${user?.department?._id}`);
+    // ✅ Filter based on toggle
+    const filtered = res.data.filter(emp => 
+      employeeStatusFilter === 'active' 
+        ? emp.status !== 'Resigned' 
+        : emp.status === 'Resigned'
+    );
+    setEmployees(filtered);
+  } catch (err) {
+    console.error('Error fetching employees:', err);
+    setError('Failed to load employees');
+  }
+}, [user?.department?._id, employeeStatusFilter]);
+
+const fetchAllEmployees = useCallback(async () => {
+  if (!['HOD', 'CEO', 'Admin'].includes(user?.loginType)) return;
+  try {
+    const res = await api.get('/employees');
+    // ✅ Filter based on toggle
+    const filtered = res.data.filter(emp => 
+      employeeStatusFilter === 'active' 
+        ? emp.status !== 'Resigned' 
+        : emp.status === 'Resigned'
+    );
+    setEmployees(filtered);
+  } catch (err) {
+    console.error('Failed to fetch all employees:', err);
+  }
+}, [user?.loginType, employeeStatusFilter]);
+
   useEffect(() => {
-    if (user?.loginType === 'HOD' && user?.department?._id) {
-      fetchEmployees();
-    }
-  }, [user, fetchEmployees]);
+  if (user?.loginType === 'HOD' && user?.department?._id) {
+    fetchEmployees();
+  }
+}, [user, fetchEmployees, employeeStatusFilter]); 
 
   useEffect(() => {
     const initializeData = async () => {
@@ -544,6 +753,27 @@ useEffect(() => {
   fetchAttendance({ fromDate: today, toDate: today });
 }, [user]);
 
+// ✅ Auto-refresh attendance when employee status toggle changes
+useEffect(() => {
+  if (!user) return;
+  
+  console.log('🔄 Employee status filter changed to:', employeeStatusFilter);
+  
+  // Clear any selected employee when switching tabs
+  setFilters(prev => ({
+    ...prev,
+    employeeId: '',
+    name: ''
+  }));
+  
+  // Fetch attendance with the new status filter
+  fetchAttendance({
+    ...initialFilters,
+    showResigned: employeeStatusFilter === 'resigned'
+  });
+  
+}, [employeeStatusFilter]); // Only triggers when toggle changes
+
 // Debounced version for every filter / view change
 const debouncedFetch = useCallback(
   debounce((params) => fetchAttendance(params), 400),
@@ -554,6 +784,7 @@ const debouncedFetch = useCallback(
   setFilters(prev => ({ ...prev, [name]: value }));
   // Don't fetch here - only update state
 };
+// UPDATE: Around line 450 in Attendance.jsx
 
 const handleFilter = () => {
   if (filters.employeeId && !/^[A-Za-z0-9]+$/.test(filters.employeeId)) {
@@ -561,8 +792,17 @@ const handleFilter = () => {
     return;
   }
   setCurrentPage(1);
-  setError(null); // Clear any previous errors
-  fetchAttendance(filters); // Only fetch when Apply is clicked
+  setError(null);
+  
+  // ✅ ADD showResigned parameter when applying filters
+  const searchFilters = {
+    ...filters,
+    showResigned: employeeStatusFilter === 'resigned'
+  };
+  
+  console.log('🔍 Applying filters:', searchFilters);
+  
+  fetchAttendance(searchFilters);
   setShowFilters(false);
 };
 
@@ -720,13 +960,17 @@ const blobToBase64 = async (blob) => {
     const secondHalfStartMins = toMinutes(config.secondHalfStart);
     const secondHalfLateMins = toMinutes(config.secondHalfLateWindow);
 
-    const now = new Date();
-    const currentIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
-    const logDateUTC = new Date(logDate);
-    const logDateIST = new Date(logDateUTC.getTime() + 5.5 * 60 * 60 * 1000);
-    const timeDiff = currentIST.getTime() - logDateIST.getTime();
-    const within24Hours = timeDiff >= 0 && timeDiff <= 24 * 60 * 60 * 1000;
+   const now = new Date();
+const currentIST = new Date(now.getTime() + 5.5 * 60 * 60 * 1000);
+const logDateUTC = new Date(logDate);
+const logDateIST = new Date(logDateUTC.getTime() + 5.5 * 60 * 60 * 1000);
 
+// Compare by DATE only (not exact 24h window) to avoid timezone edge cases
+// Allow apology for today and yesterday (IST)
+const currentDateIST = currentIST.toISOString().split('T')[0];
+const logDateISTStr = logDateIST.toISOString().split('T')[0];
+const diffDays = (new Date(currentDateIST) - new Date(logDateISTStr)) / (1000 * 60 * 60 * 24);
+const within24Hours = diffDays >= 0 && diffDays <= 1; // today or yesterday
    // First half: > 09:00 and <= 09:01 → i.e., 09:00:01 to 09:01:00
 const isFirstHalfLate = totalMins > firstHalfStartMins && totalMins <= firstHalfLateMins;
 
@@ -1209,7 +1453,21 @@ const renderMobileCard = (record) => {
           </Button>
         )}
 
-        {/* Admin Alert Buttons */}
+     {['Admin', 'HR'].includes(user?.loginType) && record.timeIn && record.timeOut && (
+  <Button
+    onClick={() => {
+      setSelectedRecordForEdit(record);  // ✅ Correct variable
+      setIsEditDialogOpen(true);
+    }}
+    className="bg-purple-600 hover:bg-purple-700 text-white text-xs py-1 h-7"
+    title="Edit existing punch times"
+  >
+    <Edit className="w-3 h-3 mr-1" />
+    Edit
+  </Button>
+
+         )}
+                {/* Admin Alert Buttons */}
         {user?.loginType === 'Admin' && absenceAlerts[record.employeeId] && (
           <>
             {absenceAlerts[record.employeeId]?.days === 3 && (
@@ -1277,17 +1535,18 @@ const renderMobileCard = (record) => {
         )}
 
         {/* Apologize Button */}
-    {['Employee', 'HOD'].includes(user?.loginType) &&
+ {/* Apologize Button - Desktop Table */}
+{/* Apologize Button */}
+{['Employee', 'HOD'].includes(user?.loginType) &&
   record.employeeId === user.employeeId &&
+  record.timeIn &&  // ✅ Must have time in
   isLateArrivalEligibleForShift(record.timeIn, record.logDate, record.currentShift) &&
-  (/Late Arrival|LA(?!\s*:)/.test(record.status) ||
-    record.status.includes('First Half: Present (LA)') || 
-    record.status.includes('Second Half: Present (LA)')) &&
-  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(record.status) &&
+  isApologyEligibleStatus(record.status) &&  // ✅ Use helper function
   (apologyCounts[record.employeeId]?.count || 0) < 3 && (
     <Button
       onClick={() => handleApologizeClick(record)}
-      className="flex-1 bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
+      className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-8"
+      title={`Apologize for late arrival (${apologyCounts[record.employeeId]?.count || 0}/3 used)`}
     >
       Apologize
     </Button>
@@ -1493,20 +1752,49 @@ const EmployeeHeader = () => {
   );
 };
 
-const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID / name)...' }) => {
+const EmployeeSearch = ({ 
+  onSelect, 
+  onClear, 
+  employeeStatusFilter = 'all',  // ✅ NEW PROP
+  placeholder = 'Search employee (ID / name)...' 
+}) => {
   const { user } = useContext(AuthContext);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [employees, setEmployees] = useState([]);
   const [selectedEmployee, setSelectedEmployee] = useState(null);
+  const [loading, setLoading] = useState(false);
 
-  // Load employee list once (HOD/CEO/Admin only)
+  // ✅ Load employee list filtered by status
   useEffect(() => {
     if (!['HOD', 'CEO', 'Admin'].includes(user?.loginType ?? '')) return;
+    
+    setLoading(true);
     api.get('/employees')
-      .then(r => setEmployees(r.data))
-      .catch(() => {});
-  }, [user?.loginType]);
+      .then(r => {
+        let filtered = r.data;
+        
+        // ✅ Filter based on status prop
+        if (employeeStatusFilter === 'active') {
+          filtered = r.data.filter(emp => emp.status !== 'Resigned');
+        } else if (employeeStatusFilter === 'resigned') {
+          filtered = r.data.filter(emp => emp.status === 'Resigned');
+        }
+        
+        console.log(`📋 EmployeeSearch loaded ${filtered.length} ${employeeStatusFilter} employees`);
+        setEmployees(filtered);
+      })
+      .catch(err => {
+        console.error('Failed to load employees:', err);
+      })
+      .finally(() => setLoading(false));
+  }, [user?.loginType, employeeStatusFilter]); // ✅ Re-load when status changes
+
+  // ✅ Clear selection when status filter changes
+  useEffect(() => {
+    setSelectedEmployee(null);
+    setQuery('');
+  }, [employeeStatusFilter]);
 
   // Live filter (max 10 results)
   const results = useMemo(() => {
@@ -1540,12 +1828,17 @@ const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID 
   return (
     <div className="relative">
       {selectedEmployee ? (
-        // Selected employee display with clear button
+        // Selected employee display
         <div className="flex items-center gap-2 border rounded-md p-2 bg-blue-50 border-blue-200">
           <User className="w-4 h-4 text-blue-600 flex-shrink-0" />
           <div className="flex-1 min-w-0">
             <div className="font-medium text-sm text-gray-900 truncate">
               {selectedEmployee.name}
+              {selectedEmployee.status === 'Resigned' && (
+                <span className="ml-2 text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full">
+                  Resigned
+                </span>
+              )}
             </div>
             <div className="text-xs text-gray-600 truncate">
               {selectedEmployee.employeeId}
@@ -1554,17 +1847,15 @@ const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID 
           <button
             onClick={handleClear}
             className="text-gray-400 hover:text-red-600 hover:bg-red-50 rounded p-1 transition-colors flex-shrink-0"
-            title="Clear search"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
       ) : (
-        // Search input
         <>
           <div className="relative">
             <Input
-              placeholder={placeholder}
+              placeholder={loading ? 'Loading...' : placeholder}
               value={query}
               onChange={e => {
                 setQuery(e.target.value);
@@ -1573,6 +1864,7 @@ const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID 
               onFocus={() => setOpen(true)}
               onBlur={() => setTimeout(() => setOpen(false), 200)}
               className="w-full pr-8"
+              disabled={loading}
             />
             {query && (
               <button
@@ -1597,17 +1889,24 @@ const EmployeeSearch = ({ onSelect, onClear, placeholder = 'Search employee (ID 
                   onMouseDown={e => e.preventDefault()}
                   onClick={() => handleSelect(emp)}
                 >
-                  <div className="font-medium text-gray-900">{emp.name}</div>
+                  <div className="flex items-center gap-2">
+                    <div className="font-medium text-gray-900">{emp.name}</div>
+                    {emp.status === 'Resigned' && (
+                      <span className="text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full font-medium">
+                        Resigned
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-gray-500">{emp.employeeId}</div>
                 </div>
               ))}
             </div>
           )}
           
-          {/* No results message */}
-          {open && query.length >= 2 && results.length === 0 && (
+          {/* No results */}
+          {open && query.length >= 2 && results.length === 0 && !loading && (
             <div className="absolute z-20 mt-1 w-full bg-white border rounded-md shadow-lg p-4 text-center text-gray-500 text-sm">
-              No employees found
+              No {employeeStatusFilter === 'resigned' ? 'resigned' : 'active'} employees found
             </div>
           )}
         </>
@@ -1758,6 +2057,215 @@ const ColorLegend = () => (
 <ColorLegend />
 
 
+ 
+  <motion.div
+    initial={{ opacity: 0, height: 0 }}
+    animate={{ opacity: 1, height: 'auto' }}
+    exit={{ opacity: 0, height: 0 }}
+    className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-4 overflow-hidden"
+  >
+    {/* Filter Mode Selector */}
+    <div className="mb-4 flex gap-2 items-center">
+      <Label className="text-sm font-medium">Filter By:</Label>
+      <div className="flex gap-1 border border-gray-300 rounded-lg p-1">
+        <button
+          onClick={() => handleChange('filterMode', 'date')}
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${
+            filters.filterMode === 'date'
+              ? 'bg-blue-600 text-white'
+              : 'text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Date Range
+        </button>
+        <button
+          onClick={() => handleChange('filterMode', 'month')}
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${
+            filters.filterMode === 'month'
+              ? 'bg-blue-600 text-white'
+              : 'text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Month
+        </button>
+        <button
+          onClick={() => handleChange('filterMode', 'year')}
+          className={`px-3 py-1.5 rounded text-sm font-medium transition-colors ${
+            filters.filterMode === 'year'
+              ? 'bg-blue-600 text-white'
+              : 'text-gray-600 hover:bg-gray-100'
+          }`}
+        >
+          Year
+        </button>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-4">
+      {/* Conditional Date/Month/Year Inputs */}
+      {filters.filterMode === 'date' && (
+        <>
+          <div>
+            <Label htmlFor="fromDate" className="text-sm font-medium mb-1 block">
+              From Date
+            </Label>
+            <Input
+              id="fromDate"
+              type="date"
+              value={filters.fromDate}
+              onChange={(e) => handleChange('fromDate', e.target.value)}
+              className="w-full"
+              disabled={loading}
+            />
+          </div>
+          <div>
+            <Label htmlFor="toDate" className="text-sm font-medium mb-1 block">
+              To Date
+            </Label>
+            <Input
+              id="toDate"
+              type="date"
+              value={filters.toDate}
+              onChange={(e) => handleChange('toDate', e.target.value)}
+              className="w-full"
+              disabled={loading}
+            />
+          </div>
+        </>
+      )}
+
+      {filters.filterMode === 'month' && (
+        <div>
+          <Label htmlFor="selectedMonth" className="text-sm font-medium mb-1 block">
+            Select Month
+          </Label>
+          <Input
+            id="selectedMonth"
+            type="month"
+            value={filters.selectedMonth}
+            onChange={(e) => handleChange('selectedMonth', e.target.value)}
+            className="w-full"
+            disabled={loading}
+          />
+        </div>
+      )}
+
+      {filters.filterMode === 'year' && (
+        <div>
+          <Label htmlFor="selectedYear" className="text-sm font-medium mb-1 block">
+            Select Year
+          </Label>
+          <Select
+            onValueChange={(v) => handleChange('selectedYear', v)}
+            value={filters.selectedYear}
+            disabled={loading}
+          >
+            <SelectTrigger className="w-full">
+              <SelectValue placeholder="Select year" />
+            </SelectTrigger>
+            <SelectContent className="z-50">
+              {Array.from({ length: 5 }, (_, i) => new Date().getFullYear() - i).map(year => (
+                <SelectItem key={year} value={year.toString()}>
+                  {year}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {/* Status Filter */}
+      <div>
+        <Label htmlFor="status" className="text-sm font-medium mb-1 block">
+          Status
+        </Label>
+        <Select
+          onValueChange={(v) => handleChange('status', v)}
+          value={filters.status}
+          disabled={loading}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="All Statuses" />
+          </SelectTrigger>
+          <SelectContent className="z-50">
+            <SelectItem value="all">All Status</SelectItem>
+            <SelectItem value="Present">Present</SelectItem>
+            <SelectItem value="Absent">Absent</SelectItem>
+            <SelectItem value="First Half: Present (LA)">First Half: LA</SelectItem>
+            <SelectItem value="Second Half: Present (LA)">Second Half: LA</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* ✅ NEW: Sort By */}
+      <div>
+        <Label htmlFor="sortBy" className="text-sm font-medium mb-1 block">
+          Sort By
+        </Label>
+        <Select
+          onValueChange={(v) => handleChange('sortBy', v)}
+          value={filters.sortBy}
+          disabled={loading}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="Sort by..." />
+          </SelectTrigger>
+          <SelectContent className="z-50">
+            <SelectItem value="logDate">Date</SelectItem>
+            <SelectItem value="employeeId">Employee ID</SelectItem>
+            <SelectItem value="name">Name</SelectItem>
+            <SelectItem value="timeIn">Time In</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* ✅ NEW: Sort Order */}
+      <div>
+        <Label htmlFor="sortOrder" className="text-sm font-medium mb-1 block">
+          Order
+        </Label>
+        <Select
+          onValueChange={(v) => handleChange('sortOrder', v)}
+          value={filters.sortOrder}
+          disabled={loading}
+        >
+          <SelectTrigger className="w-full">
+            <SelectValue placeholder="Order..." />
+          </SelectTrigger>
+          <SelectContent className="z-50">
+            <SelectItem value="asc">Ascending ↑</SelectItem>
+            <SelectItem value="desc">Descending ↓</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+
+    {/* ===== ACTION BUTTONS ===== */}
+    <div className="flex gap-2 justify-end">
+      <Button
+        onClick={clearFilters}
+        className="bg-gray-100 text-gray-700 hover:bg-gray-200"
+        disabled={loading}
+      >
+        Clear
+      </Button>
+      <Button
+        onClick={handleFilter}
+        className="bg-blue-600 text-white hover:bg-blue-700"
+        disabled={loading}
+      >
+        {loading ? (
+          <>
+            <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2" />
+            Loading...
+          </>
+        ) : (
+          'Apply Filters'
+        )}
+      </Button>
+    </div>
+  </motion.div>
+
         {/* Filters Panel */}
       {/* --------------------------------------------------------------
    FILTERS PANEL – replace the whole <AnimatePresence> block
@@ -1767,113 +2275,7 @@ const ColorLegend = () => (
    SMART FILTERS PANEL – HOD/CEO/ADMIN ONLY (Auto-complete search)
    ============================================================== */}
 <AnimatePresence>
-  {showFilters && (
-    <motion.div
-      initial={{ opacity: 0, height: 0 }}
-      animate={{ opacity: 1, height: 'auto' }}
-      exit={{ opacity: 0, height: 0 }}
-      className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 mb-4 overflow-hidden"
-    >
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-4">
-        {/* ===== SMART EMPLOYEE SEARCH – HOD/CEO/ADMIN ONLY ===== */}
-{/*      
- {(user?.loginType === 'Employee' && isManager) && (
-  <div className="mb-4">
-    <EmployeeSearch
-      placeholder="Search your team..."
-      onSelect={emp => setManagerSearchQuery(`${emp.employeeId} ${emp.name}`)}
-    />
-  </div>
-)} */}
 
-
-        {/* ===== DATE RANGE ===== */}
-        <div>
-          <Label htmlFor="fromDate" className="text-sm font-medium mb-1 block">
-            From Date
-          </Label>
-          <Input
-            id="fromDate"
-            type="date"
-            value={filters.fromDate}
-            onChange={(e) => handleChange('fromDate', e.target.value)}
-            className="w-full"
-            disabled={loading}
-          />
-        </div>
-
-        <div>
-          <Label htmlFor="toDate" className="text-sm font-medium mb-1 block">
-            To Date
-          </Label>
-          <Input
-            id="toDate"
-            type="date"
-            value={filters.toDate}
-            onChange={(e) => handleChange('toDate', e.target.value)}
-            className="w-full"
-            disabled={loading}
-          />
-        </div>
-
-        {/* ===== STATUS FILTER ===== */}
-        <div>
-          <Label htmlFor="status" className="text-sm font-medium mb-1 block">
-            Status
-          </Label>
-          <Select
-            onValueChange={(v) => handleChange('status', v)}
-            value={filters.status}
-            disabled={loading}
-          >
-            <SelectTrigger className="w-full">
-              <SelectValue placeholder="All Statuses" />
-            </SelectTrigger>
-            <SelectContent className="z-50">
-              <SelectItem value="all">All Status</SelectItem>
-              <SelectItem value="Present">Present</SelectItem>
-              <SelectItem value="Absent">Absent</SelectItem>
-              <SelectItem value="First Half: Present (LA)">First Half: LA</SelectItem>
-              <SelectItem value="Second Half: Present (LA)">Second Half: LA</SelectItem>
-              <SelectItem value="First Half: Present (LA: Approval Pending)">
-                FH: LA Pending
-              </SelectItem>
-              <SelectItem value="Second Half: Present (LA: Approval Pending)">
-                SH: LA Pending
-              </SelectItem>
-              <SelectItem value="First Half: Present (LA: Allowed)">FH: LA Allowed</SelectItem>
-              <SelectItem value="Second Half: Present (LA: Allowed)">SH: LA Allowed</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {/* ===== ACTION BUTTONS ===== */}
-      <div className="flex gap-2 justify-end">
-        <Button
-          onClick={clearFilters}
-          className="bg-gray-100 text-gray-700 hover:bg-gray-200"
-          disabled={loading}
-        >
-          Clear
-        </Button>
-      <Button
-  onClick={handleFilter}
-  className="bg-blue-600 text-white hover:bg-blue-700"
-  disabled={loading}
->
-  {loading ? (
-    <>
-      <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin mr-2" />
-      Loading...
-    </>
-  ) : (
-    'Apply Filters'
-  )}
-</Button>
-      </div>
-    </motion.div>
-  )}
 </AnimatePresence>
 
         {/* Content Section */}
@@ -1906,6 +2308,11 @@ const ColorLegend = () => (
         setFilters(f => ({ ...f, employeeId: '', name: '' }));
       }}
     />
+    {/* ✅ ADD THIS INFO MESSAGE */}
+    
+      💡 Searching by name/ID shows historical records (including resigned employees until resignation date)
+    
+  
   </div>
 )}
         <CalendarView attendance={attendance} />
@@ -1944,42 +2351,39 @@ const ColorLegend = () => (
   )}
 
 
-{/* ✅ EMPLOYEE SEARCH with Persistent Selection - HOD/CEO/Admin */}
 {['HOD', 'CEO', 'Admin'].includes(user?.loginType) && (
   <div className="mb-4 bg-gray-50 p-3 rounded-lg border border-gray-200">
-    <Label className="text-sm font-medium text-gray-700 mb-2 block">
-      Search Employee
-    </Label>
-    <EmployeeSearch
-      placeholder="Search employee (ID / name)..."
-      onSelect={(emp) => {
-        console.log('Employee selected:', emp); // Debug log
-        setFilters(prev => ({ 
-          ...prev, 
-          employeeId: emp.employeeId, 
-          name: emp.name 
-        }));
-        // Fetch with updated filters
-        fetchAttendance({ 
-          ...filters, 
-          employeeId: emp.employeeId, 
-          name: emp.name 
-        });
-      }}
-      onClear={() => {
-        console.log('Search cleared'); // Debug log
-        const resetFilters = {
-          ...initialFilters,
-          fromDate: filters.fromDate,
-          toDate: filters.toDate,
-        };
-        setFilters(resetFilters);
-        fetchAttendance(resetFilters);
-      }}
+    {/* ✅ Add toggle */}
+    <EmployeeStatusToggle
+      value={employeeStatusFilter}
+      onChange={setEmployeeStatusFilter}
     />
+    
+    {/* Existing search component */}
+    <div className="mt-2">
+      <Label className="text-sm font-medium text-gray-700 mb-2 block">
+        Search Employee
+      </Label>
+    <EmployeeSearch
+  employeeStatusFilter={employeeStatusFilter}  // ✅ ADD THIS PROP
+  placeholder="Search employee (ID / name)..."
+  onSelect={(emp) => {
+    setFilters((f) => ({ ...f, employeeId: emp.employeeId, name: emp.name }));
+    fetchAttendance({ ...filters, employeeId: emp.employeeId, name: emp.name });
+  }}
+  onClear={() => {
+    setFilters((f) => ({ ...f, employeeId: '', name: '' }));
+    fetchAttendance({ ...filters, employeeId: '', name: '' });
+  }}
+/>
+      
+      {/* ✅ UPDATED: Info message */}
+      <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-1 mt-2">
+        💡 Searching a resigned employee shows records up to their resignation date only
+      </p>
+    </div>
   </div>
 )}
-
               <Card className="overflow-hidden">
         <CardContent className="p-0">
               <div className="overflow-x-auto">
@@ -1998,9 +2402,10 @@ const ColorLegend = () => (
   <TableHead className="font-semibold">Remarks</TableHead>
 )}
                       {/* <TableHead className="font-semibold">OT</TableHead> */}
-                      {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
-                        <TableHead className="font-semibold">Actions</TableHead>
-                      )}
+                     {/* ✅ FIXED: Always show Actions column for Employee/HOD/Admin/CEO */}
+{(['Admin', 'HOD', 'CEO', 'Employee'].includes(user?.loginType)) && (
+  <TableHead className="font-semibold">Actions</TableHead>
+)}
                     </TableRow>
                   </TableHeader>
                 <TableBody>
@@ -2043,17 +2448,21 @@ const ColorLegend = () => (
                            <StatusBadge status={a.status} />
                           </div>
                         </TableCell>
-                       
 <TableCell>
-  {a.otEligible && a.ot > 0 ? (
-    <button
-      onClick={() => handleViewOTSummary(a)}
-      className="text-blue-600 hover:text-blue-800 font-medium text-sm underline"
-    >
-      {Math.floor(a.ot / 60)}h {a.ot % 60}m
-    </button>
+  {a.otEligible ? (
+    a.ot > 0 ? (
+      <button
+        onClick={() => handleViewOTSummary(a)}
+        className="text-blue-600 hover:text-blue-800 font-medium text-sm underline"
+        title={`OT: ${Math.floor(a.ot / 60)}h ${a.ot % 60}m — click for monthly summary`}
+      >
+        {Math.floor(a.ot / 60)}h {a.ot % 60}m
+      </button>
+    ) : (
+      <span className="text-gray-500 text-sm">0h 0m</span>
+    )
   ) : (
-    <span className="text-gray-400 text-sm">-</span>
+    <span className="text-gray-400 text-sm">—</span>
   )}
 </TableCell>
                         <TableCell className="text-sm font-medium">
@@ -2080,136 +2489,139 @@ const ColorLegend = () => (
   </TableCell>
 )}
                         {/* Actions Column */}
-                        {(user?.loginType === 'Admin' || user?.loginType === 'HOD' || user?.loginType === 'CEO' || (user?.loginType === 'Employee' && isManager)) && (
-                          <TableCell>
-                            <div className="flex gap-2 flex-wrap">
-                               {/* ✅ NEW: Manual Entry Button for Admin/HR */}
-      {/* {['Admin', 'HR'].includes(user?.loginType) && (
+             {(['Admin', 'HOD', 'CEO', 'Employee'].includes(user?.loginType)) && (
+  <TableCell>
+    <div className="flex gap-2 flex-wrap">
+      {/* Missing Punch Button */}
+    {/* Actions Column */}
+{(['Admin', 'HOD', 'CEO', 'Employee'].includes(user?.loginType)) && (
+  <TableCell>
+    <div className="flex gap-2 flex-wrap">
+      {/* Missing Punch Button - FIXED: Changed record to a */}
+      {['Admin', 'HR'].includes(user?.loginType) && hasMissingPunch(a) && (
         <Button
-          onClick={() => {
-            // Pre-fill with current record's data
-            setSelectedRecord(a);
-            setManualEntryOpen(true);
-          }}
-          className="bg-purple-600 hover:bg-purple-700 text-white text-xs py-1 h-7"
-          title="Add manual punch"
+          onClick={() => setSelectedRecordForPunch(a)}
+          className="bg-orange-600 hover:bg-orange-700 text-white text-xs py-1 h-7"
         >
-          <PlusCircle className="w-3 h-3 mr-1" />
-          Add Punch
+          <AlertCircle className="w-3 h-3 mr-1" />
+          {!a.timeIn && !a.timeOut 
+            ? 'Add Both'
+            : !a.timeIn 
+            ? 'In'
+            : 'Out'
+          }
         </Button>
-      )} */}
+      )}
 
-{['Admin', 'HR'].includes(user?.loginType) && hasMissingPunch(a) && (
-      <Button
-        onClick={() => setSelectedRecordForPunch(a)}
-        className="bg-orange-600 hover:bg-orange-700 text-white text-xs py-1 h-7"
-        title={`Add missing ${!a.timeIn ? 'Time In' : 'Time Out'}`}
-      >
-        <AlertCircle className="w-3 h-3 mr-1" />
-        {!a.timeIn && !a.timeOut 
-          ? 'Both'
-          : !a.timeIn 
-          ? 'In'
-          : 'Out'
-        }
-      </Button>
-    )}
+      {/* OT Summary Button */}
+      {shouldShowOTButton(a) && (
+        <Button
+          onClick={() => handleViewOTSummary(a)}
+          className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
+        >
+          <Clock className="w-3 h-3 mr-1" />
+          {Math.floor(a.ot / 60)}h
+        </Button>
+      )}
 
-    {/* ✅ OT Summary Button */}
-    {shouldShowOTButton(a) && (
-      <Button
-        onClick={() => handleViewOTSummary(a)}
-        className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
-      >
-        <Clock className="w-3 h-3 mr-1" />
-        {Math.floor(a.ot / 60)}h
-      </Button>
-    )}
+      {/* Approval/Rejection Buttons */}
+      {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
+        <>
+          {((user?.loginType === 'HOD' && a.employeeId !== user.employeeId && a.laApproval === 'Pending') ||
+            (user?.loginType === 'Employee' && employees.some(emp => emp.employeeId === a.employeeId) && a.employeeId !== user.employeeId && a.laApproval === 'Pending') ||
+            (user?.loginType === 'CEO' && a.laApproval === 'Pending')) && (
+            <>
+              <Button onClick={() => handleApproveClick(a)} className="bg-green-600 hover:bg-green-700 text-white text-xs py-1 h-7">
+                Approve
+              </Button>
+              <Button onClick={() => handleRejectClick(a)} className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7">
+                Reject
+              </Button>
+            </>
+          )}
 
-{/*    
-                              {user?.loginType === 'Admin' && absenceAlerts[a.employeeId] && (
-                                <>
-                                  {absenceAlerts[a.employeeId]?.days === 3 && (
-                                    <Button
-                                      onClick={() => handleSendNotification(a.employeeId, 'warning')}
-                                      className="bg-yellow-600 hover:bg-yellow-700 text-white text-xs py-1 h-7"
-                                    >
-                                      Warning
-                                    </Button>
-                                  )}
-                                  {absenceAlerts[a.employeeId]?.days === 5 && (
-                                    <Button
-                                      onClick={() => handleSendNotification(a.employeeId, 'termination')}
-                                      className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7"
-                                    >
-                                      Terminate
-                                    </Button>
-                                  )}
-                                </>
-                              )} */}
+          {(user?.loginType === 'HOD' || user?.loginType === 'Admin' || user?.loginType === 'Employee' || user?.loginType === 'CEO') &&
+            (a.laApproval === 'Allowed' || a.laApproval === 'Denied' || a.laApproval === 'Pending') && (
+              <Button onClick={() => handleDetailsClick(a)} className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7">
+                Details
+              </Button>
+            )}
+        </>
+      )}
 
-                              {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
-                                <>
-                                  {((user?.loginType === 'HOD' &&
-                                    a.employeeId !== user.employeeId &&
-                                    a.laApproval === 'Pending') ||
-                                    (user?.loginType === 'Employee' &&
-                                      employees.some(emp => emp.employeeId === a.employeeId) &&
-                                      a.employeeId !== user.employeeId &&
-                                      a.laApproval === 'Pending') ||
-                                    (user?.loginType === 'CEO' &&
-                                      a.laApproval === 'Pending')) && (
-                                    <>
-                                      <Button
-                                        onClick={() => handleApproveClick(a)}
-                                        className="bg-green-600 hover:bg-green-700 text-white text-xs py-1 h-7"
-                                      >
-                                        Approve
-                                      </Button>
-                                      <Button
-                                        onClick={() => handleRejectClick(a)}
-                                        className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7"
-                                      >
-                                        Reject
-                                      </Button>
-                                    </>
-                                  )}
+      {/* Apologize Button */}
+      {['Employee', 'HOD'].includes(user?.loginType) &&
+        a.employeeId === user?.employeeId &&
+        a.timeIn &&
+        isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
+        isApologyEligibleStatus(a.status) &&
+        (apologyCounts[a.employeeId]?.count || 0) < 3 && (
+          <Button
+            onClick={() => handleApologizeClick(a)}
+            className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7"
+            title={`Apologize for late arrival (${apologyCounts[a.employeeId]?.count || 0}/3 used)`}
+          >
+            Apologize
+          </Button>
+        )}
+    </div>
+  </TableCell>
+)}
 
-                                  {(user?.loginType === 'HOD' ||
-                                    user?.loginType === 'Admin' ||
-                                    user?.loginType === 'Employee' ||
-                                    user?.loginType === 'CEO') &&
-                                    (a.laApproval === 'Allowed' ||
-                                      a.laApproval === 'Denied' ||
-                                      a.laApproval === 'Pending') && (
-                                      <Button
-                                        onClick={() => handleDetailsClick(a)}
-                                        className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
-                                      >
-                                        Details
-                                      </Button>
-                                    )}
-                                </>
-                              )}
-{/* ✅ FIXED Apologize Button - Desktop */}
-{['Employee', 'HOD'].includes(user?.loginType) &&
-  a.employeeId === user.employeeId &&
-  a.timeIn &&  // ✅ Must have time in
-  isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
-  isApologyEligibleStatus(a.status) &&  // ✅ Use helper function
-  !/Approval Pending|Allowed|Denied|Auto-Deducted|HD Deducted/i.test(a.status) &&
-  (apologyCounts[a.employeeId]?.count || 0) < 3 && (
-    <Button
-      onClick={() => handleApologizeClick(a)}
-      className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7 shrink-0"
-      title={`Apologize for late arrival (${apologyCounts[a.employeeId]?.count || 0}/3 used)`}
-    >
-      Apologize
-    </Button>
-  )}
-                            </div>
-                          </TableCell>
-                        )}
+      {/* OT Summary Button */}
+      {shouldShowOTButton(a) && (
+        <Button
+          onClick={() => handleViewOTSummary(a)}
+          className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7"
+        >
+          <Clock className="w-3 h-3 mr-1" />
+          {Math.floor(a.ot / 60)}h
+        </Button>
+      )}
+
+      {/* Approval/Rejection Buttons */}
+      {!READ_ONLY_MANAGERS.includes(user?.employeeId) && (
+        <>
+          {((user?.loginType === 'HOD' && a.employeeId !== user.employeeId && a.laApproval === 'Pending') ||
+            (user?.loginType === 'Employee' && employees.some(emp => emp.employeeId === a.employeeId) && a.employeeId !== user.employeeId && a.laApproval === 'Pending') ||
+            (user?.loginType === 'CEO' && a.laApproval === 'Pending')) && (
+            <>
+              <Button onClick={() => handleApproveClick(a)} className="bg-green-600 hover:bg-green-700 text-white text-xs py-1 h-7">
+                Approve
+              </Button>
+              <Button onClick={() => handleRejectClick(a)} className="bg-red-600 hover:bg-red-700 text-white text-xs py-1 h-7">
+                Reject
+              </Button>
+            </>
+          )}
+
+          {(user?.loginType === 'HOD' || user?.loginType === 'Admin' || user?.loginType === 'Employee' || user?.loginType === 'CEO') &&
+            (a.laApproval === 'Allowed' || a.laApproval === 'Denied' || a.laApproval === 'Pending') && (
+              <Button onClick={() => handleDetailsClick(a)} className="bg-blue-500 hover:bg-blue-600 text-white text-xs py-1 h-7">
+                Details
+              </Button>
+            )}
+        </>
+      )}
+
+      {/* ✅ APOLOGIZE BUTTON - MOVED OUTSIDE READ_ONLY_MANAGERS CHECK */}
+      {['Employee', 'HOD'].includes(user?.loginType) &&
+        a.employeeId === user?.employeeId &&
+        a.timeIn &&
+        isLateArrivalEligibleForShift(a.timeIn, a.logDate, a.currentShift) &&
+        isApologyEligibleStatus(a.status) &&
+        (apologyCounts[a.employeeId]?.count || 0) < 3 && (
+          <Button
+            onClick={() => handleApologizeClick(a)}
+            className="bg-yellow-500 hover:bg-yellow-600 text-white text-xs py-1 h-7"
+            title={`Apologize for late arrival (${apologyCounts[a.employeeId]?.count || 0}/3 used)`}
+          >
+            Apologize
+          </Button>
+        )}
+    </div>
+  </TableCell>
+)}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -2349,6 +2761,19 @@ const ColorLegend = () => (
   employeeName={selectedEmployeeForOT?.name}
   currentMonth={selectedEmployeeForOT?.month}
 />
+
+<SmartManualEntryDialog
+  open={isEditDialogOpen}
+  onClose={() => {
+    setIsEditDialogOpen(false);
+    setSelectedRecordForEdit(null);
+  }}
+  onSubmit={handleEditPunch}
+  loading={loading}
+  prefilledData={selectedRecordForEdit}
+  isEditMode={true} // ✅ Enable edit mode
+/>
+
 
    <Dialog open={detailsOpen} onOpenChange={setDetailsOpen}>
   <DialogContent>

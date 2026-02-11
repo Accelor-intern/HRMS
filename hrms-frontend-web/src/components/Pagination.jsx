@@ -45,7 +45,7 @@ function Pagination({ currentPage, itemsPerPage, totalItems, onPageChange, onPag
       <div className="flex items-center gap-2">
         <span className="text-sm text-gray-700">
           Showing {Math.min((currentPage - 1) * itemsPerPage + 1, totalItems)} to{' '}
-          {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} entries
+          {Math.min(currentPage * itemsPerPage, totalItems)} of {totalItems} entries 
         </span>
       </div>
 

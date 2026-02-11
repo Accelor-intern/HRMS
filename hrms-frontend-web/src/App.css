@@ -70,7 +70,130 @@
   font-weight: 600;
 }
 
+/* ============================================
+   REACT-CALENDAR CUSTOM STYLES
+   ============================================ */
 
+/* Base calendar styling */
+.leave-calendar {
+  width: 100% !important;
+  border: none !important;
+  font-family: inherit !important;
+}
+
+.leave-calendar .react-calendar__tile {
+  position: relative;
+  padding: 0.5em 0.25em !important;
+  font-size: 0.75rem !important;
+}
+
+/* ============================================
+   RH DATES - Purple highlighting
+   ============================================ */
+.leave-calendar .react-calendar__tile.rh-date,
+.leave-calendar .rh-date {
+  background-color: #e9d5ff !important; /* purple-200 */
+  border: 1px solid #c084fc !important; /* purple-400 */
+  color: #581c87 !important; /* purple-900 */
+}
+
+.leave-calendar .react-calendar__tile.rh-date:hover {
+  background-color: #d8b4fe !important; /* purple-300 */
+}
+
+/* ============================================
+   FIXED HOLIDAYS / SUNDAYS - Red highlighting
+   ============================================ */
+.leave-calendar .react-calendar__tile.holiday-date,
+.leave-calendar .holiday-date {
+  background-color: #fecaca !important; /* red-200 */
+  border: 1px solid #f87171 !important; /* red-400 */
+  color: #7f1d1d !important; /* red-900 */
+}
+
+.leave-calendar .react-calendar__tile.holiday-date:hover {
+  background-color: #fca5a5 !important; /* red-300 */
+}
+
+/* ============================================
+   FORBIDDEN DIWALI DATES - Orange highlighting
+   ============================================ */
+.leave-calendar .react-calendar__tile.forbidden-date,
+.leave-calendar .forbidden-date {
+  background-color: #fdba74 !important; /* orange-300 */
+  border: 2px solid #ea580c !important; /* orange-600 */
+  color: #7c2d12 !important; /* orange-900 */
+}
+
+.leave-calendar .react-calendar__tile.forbidden-date:hover {
+  background-color: #fb923c !important; /* orange-400 */
+}
+
+/* ============================================
+   DISABLED DATES
+   ============================================ */
+.leave-calendar .react-calendar__tile:disabled {
+  background-color: #f3f4f6 !important; /* gray-100 */
+  color: #9ca3af !important; /* gray-400 */
+  cursor: not-allowed !important;
+}
+
+/* ============================================
+   TODAY'S DATE
+   ============================================ */
+.leave-calendar .react-calendar__tile--now {
+  background-color: #dbeafe !important; /* blue-100 */
+  border: 2px solid #3b82f6 !important; /* blue-500 */
+}
+
+/* Keep special styling when combined with today */
+.leave-calendar .react-calendar__tile--now.rh-date {
+  background-color: #e9d5ff !important;
+  border: 2px solid #7c3aed !important; /* purple-600 */
+}
+
+.leave-calendar .react-calendar__tile--now.holiday-date {
+  background-color: #fecaca !important;
+  border: 2px solid #dc2626 !important; /* red-600 */
+}
+
+/* ============================================
+   ACTIVE/SELECTED DATE
+   ============================================ */
+.leave-calendar .react-calendar__tile--active {
+  background-color: #2563eb !important; /* blue-600 */
+  color: white !important;
+}
+
+/* ============================================
+   NAVIGATION STYLING
+   ============================================ */
+.leave-calendar .react-calendar__navigation button {
+  font-size: 0.875rem !important;
+  padding: 0.5rem !important;
+}
+
+.leave-calendar .react-calendar__navigation button:hover {
+  background-color: #e5e7eb !important; /* gray-200 */
+}
+
+.leave-calendar .react-calendar__month-view__weekdays {
+  font-size: 0.625rem !important;
+  font-weight: 600 !important;
+  color: #6b7280 !important; /* gray-500 */
+}
+
+.leave-calendar {
+  height: auto !important;
+}
+
+.leave-calendar .react-calendar__viewContainer {
+  height: auto !important;
+}
+
+.leave-calendar .react-calendar__month-view {
+  height: auto !important;
+}
 
 
 

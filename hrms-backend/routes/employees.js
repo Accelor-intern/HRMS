@@ -22,6 +22,8 @@ import moment from 'moment';
 import PasswordChangeCount from '../models/PasswordChangeCount.js';
 import { sendPushNotification } from '../utils/fcmHelper.js';
 import Attendance from '../models/Attendance.js';
+import { filterResignedEmployees, getSearchTerm } from '../utils/employeeQueryHelper.js';
+
 
 dotenv.config();
 
@@ -124,38 +126,260 @@ const excelUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024 }
 });
 
+router.get('/managers', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+  try {
+    const managers = await Employee.find({ 
+      isManager: true,
+      status: 'Working'
+    })
+    .select('employeeId name designation department')
+    .populate('department', 'name')
+    .sort({ name: 1 })
+    .lean();
+
+    console.log(`✅ Fetched ${managers.length} managers`);
+    res.json(managers);
+  } catch (err) {
+    console.error('❌ Error fetching managers:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Toggle manager status
+router.patch('/:id/manager-status', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { isManager } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    employee.isManager = isManager;
+    await employee.save();
+
+    try {
+      await Audit.create({
+        action: 'toggle_manager_status',
+        user: req.user.id,
+        details: `${isManager ? 'Granted' : 'Revoked'} manager status for ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Manager status for ${employee.employeeId} set to: ${isManager}`);
+    
+    res.json({
+      message: 'Manager status updated successfully',
+      employeeId: employee.employeeId,
+      name: employee.name,
+      isManager: employee.isManager
+    });
+  } catch (err) {
+    console.error('❌ Error updating manager status:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Assign manager to employee
+router.patch('/:id/assign-manager', auth, role(['Admin', 'HOD']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { managerId } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    if (managerId) {
+      const manager = await Employee.findOne({ 
+        employeeId: managerId,
+        isManager: true 
+      });
+      
+      if (!manager) {
+        return res.status(400).json({ 
+          message: 'Invalid manager ID or employee is not a manager' 
+        });
+      }
+
+      if (employee.employeeId === managerId) {
+        return res.status(400).json({ message: 'Cannot assign employee as their own manager' });
+      }
+
+      employee.managerId = managerId;
+    } else {
+      employee.managerId = null;
+    }
+
+    await employee.save();
+
+    try {
+      await Audit.create({
+        action: 'assign_manager',
+        user: req.user.id,
+        details: `Assigned manager ${managerId || 'none'} to employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Manager ${managerId || 'none'} assigned to ${employee.employeeId}`);
+    
+    res.json({
+      message: 'Manager assigned successfully',
+      employeeId: employee.employeeId,
+      name: employee.name,
+      managerId: employee.managerId
+    });
+  } catch (err) {
+    console.error('❌ Error assigning manager:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
 // Get document metadata for an employee
 router.get('/:id/documents', auth, ensureGfs, async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
+    
     const employee = await Employee.findById(req.params.id);
     if (!employee) {
       return res.status(404).json({ message: 'Employee not found' });
     }
+    
     const gfs = getGfs();
     if (!gfs) {
       return res.status(503).json({ message: 'GridFS not initialized' });
     }
-    const documentMetadata = [];
-    for (const docId of employee.documents) {
+
+    console.log('');
+    console.log('📄 Fetching documents for employee:', employee.employeeId);
+    console.log('   Document IDs in array:', employee.documents?.length || 0);
+
+    // ✅ STEP 1: Fetch ALL documents from GridFS
+    const allDocuments = [];
+    
+    for (const docId of employee.documents || []) {
       if (!mongoose.Types.ObjectId.isValid(docId)) {
-        console.warn(`Invalid document ID: ${docId}`);
+        console.warn(`   ⚠️ Invalid document ID: ${docId}`);
         continue;
       }
-      const file = await gfs.find({ _id: new mongoose.Types.ObjectId(docId) }).toArray();
-      if (file[0]) {
-        documentMetadata.push({
-          id: file[0]._id,
-          filename: file[0].filename,
-          fieldname: file[0].metadata?.fieldname || 'unknown',
-        });
+      
+      try {
+        const files = await gfs.find({ _id: new mongoose.Types.ObjectId(docId) }).toArray();
+        if (files[0]) {
+          allDocuments.push({
+            id: files[0]._id,
+            filename: files[0].filename,
+            fieldname: files[0].metadata?.fieldname || 'unknown',
+            uploadDate: files[0].uploadDate,
+            employeeId: files[0].metadata?.employeeId
+          });
+        }
+      } catch (err) {
+        console.warn(`   ⚠️ Could not fetch document ${docId}:`, err.message);
       }
     }
-    res.json(documentMetadata);
+
+    console.log(`   📊 Total documents found in GridFS: ${allDocuments.length}`);
+
+    // ✅ STEP 2: Group by fieldname and keep ONLY the LATEST
+    const documentsByFieldname = new Map();
+    
+    for (const doc of allDocuments) {
+      const fieldname = doc.fieldname;
+      
+      if (!documentsByFieldname.has(fieldname)) {
+        documentsByFieldname.set(fieldname, doc);
+      } else {
+        // Compare upload dates - keep the newer one
+        const existing = documentsByFieldname.get(fieldname);
+        if (doc.uploadDate > existing.uploadDate) {
+          console.log(`   🔄 Replacing ${fieldname}: older (${existing.uploadDate}) with newer (${doc.uploadDate})`);
+          documentsByFieldname.set(fieldname, doc);
+        }
+      }
+    }
+
+    // ✅ STEP 3: Convert to array
+    const latestDocuments = Array.from(documentsByFieldname.values()).map(doc => ({
+      id: doc.id,
+      filename: doc.filename,
+      fieldname: doc.fieldname
+    }));
+
+    console.log(`   ✅ Returning ${latestDocuments.length} unique documents (latest only)`);
+    console.log('');
+
+    res.json(latestDocuments);
   } catch (err) {
     console.error('Error fetching document metadata:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+
+// GET: Fetch all managers (employees with isManager = true)
+router.get('/managers-list', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+  try {
+    const { departmentId, search, excludeEmployeeId } = req.query;
+    
+    let query = { 
+      isManager: true,
+      status: 'Working'
+    };
+    
+    // Optional: Filter by department
+    if (departmentId && mongoose.Types.ObjectId.isValid(departmentId)) {
+      query.department = departmentId;
+    }
+    
+    // Optional: Search by name or employeeId
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { employeeId: { $regex: search, $options: 'i' } }
+      ];
+    }
+    
+    // Optional: Exclude a specific employee (to prevent self-assignment)
+    if (excludeEmployeeId && mongoose.Types.ObjectId.isValid(excludeEmployeeId)) {
+      query._id = { $ne: excludeEmployeeId };
+    }
+    
+    const managers = await Employee.find(query)
+      .select('_id employeeId name designation department loginType')
+      .populate('department', 'name')
+      .sort({ name: 1 })
+      .lean();
+    
+    // Format department properly (handle array)
+    const formattedManagers = managers.map(mgr => ({
+      ...mgr,
+      department: Array.isArray(mgr.department) && mgr.department.length > 0
+        ? mgr.department[0]
+        : mgr.department
+    }));
+    
+    console.log(`✅ Fetched ${formattedManagers.length} managers`);
+    res.json(formattedManagers);
+  } catch (err) {
+    console.error('❌ Error fetching managers:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
@@ -178,7 +402,7 @@ router.get('/my-team', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (r
     
     if (loginType === 'Employee') {
       // Check if this employee is a manager (has managerId field populated)
-      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001','23001','23008','24001'];
+      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001','23001','23008','24001','25018','26022'];
       
       if (!managerialIds.includes(currentUser.employeeId)) {
         return res.status(403).json({ 
@@ -204,6 +428,8 @@ router.get('/my-team', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (r
       // Other CEOs can see all (no filter needed)
     }
     // Admin can see all (no filter)
+
+    query = filterResignedEmployees(query, { includeResigned: false });
 
     // ✅ FIXED: Properly populate department array
     const employees = await Employee.find(query)
@@ -253,6 +479,566 @@ router.get('/my-team', auth, role(['Employee', 'HOD', 'Admin', 'CEO']), async (r
   }
 });
 
+// ==================== ENHANCED MANAGER MANAGEMENT ROUTES ====================
+// Add these routes to your employees.js file
+
+// GET: Fetch all employees with comprehensive manager and role information
+router.get('/manager-management/all', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { search, filter } = req.query;
+    
+    let query = { status: 'Working' };
+    
+    // Apply filters
+    if (filter === 'managers') {
+      query.isManager = true;
+    } else if (filter === 'non-managers') {
+      query.isManager = { $ne: true };
+    } else if (filter === 'has-manager') {
+      query.managerId = { $exists: true, $ne: null };
+    } else if (filter === 'no-manager') {
+      query.$or = [
+        { managerId: { $exists: false } },
+        { managerId: null }
+      ];
+    }
+    
+    // Search functionality
+    if (search) {
+      query.$or = [
+        { name: { $regex: search, $options: 'i' } },
+        { employeeId: { $regex: search, $options: 'i' } },
+        { email: { $regex: search, $options: 'i' } }
+      ];
+    }
+    
+    const employees = await Employee.find(query)
+      .select('employeeId name email designation department loginType isManager managerId')
+      .populate('department', 'name')
+      .sort({ name: 1 })
+      .lean();
+    
+    // Fetch all manager details for employees who have managers
+    const managerIds = employees
+      .map(emp => emp.managerId)
+      .filter(Boolean);
+    
+    const managers = await Employee.find({ 
+      employeeId: { $in: managerIds } 
+    })
+    .select('employeeId name designation loginType isManager')
+    .lean();
+    
+    const managerMap = new Map(managers.map(m => [m.employeeId, m]));
+    
+    // Format response with complete manager details
+    const formattedEmployees = employees.map(emp => {
+      const managerDetails = emp.managerId ? managerMap.get(emp.managerId) : null;
+      
+      return {
+        _id: emp._id,
+        employeeId: emp.employeeId,
+        name: emp.name,
+        email: emp.email,
+        designation: emp.designation,
+        department: Array.isArray(emp.department) && emp.department.length > 0
+          ? emp.department[0]
+          : emp.department,
+        loginType: emp.loginType,
+        isManager: emp.isManager || false,
+        managerId: emp.managerId,
+        managerDetails: managerDetails ? {
+          employeeId: managerDetails.employeeId,
+          name: managerDetails.name,
+          designation: managerDetails.designation,
+          loginType: managerDetails.loginType,
+          isManager: managerDetails.isManager
+        } : null
+      };
+    });
+    
+    console.log(`✅ Fetched ${formattedEmployees.length} employees for manager management`);
+    res.json(formattedEmployees);
+  } catch (err) {
+    console.error('❌ Error fetching employees:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Fetch available managers and leadership roles for assignment
+router.get('/manager-management/assignable-list', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { excludeEmployeeId, includeRoles = 'true' } = req.query;
+    
+    let query = { 
+      status: 'Working'
+    };
+    
+    // Build OR condition for managers and leadership roles
+    const orConditions = [];
+    
+    // Include managers
+    orConditions.push({ isManager: true });
+    
+    // Include leadership roles if requested
+    if (includeRoles === 'true') {
+      orConditions.push({ loginType: { $in: ['HOD', 'CEO', 'Admin'] } });
+    }
+    
+    query.$or = orConditions;
+    
+    // Exclude specific employee (prevent self-assignment)
+    if (excludeEmployeeId) {
+      const excludeEmp = await Employee.findById(excludeEmployeeId).select('employeeId');
+      if (excludeEmp) {
+        query.employeeId = { $ne: excludeEmp.employeeId };
+      }
+    }
+    
+    const assignablePersons = await Employee.find(query)
+      .select('employeeId name designation department loginType isManager managerId')
+      .populate('department', 'name')
+      .sort({ name: 1 })
+      .lean();
+    
+    const formattedList = assignablePersons.map(person => {
+      let roleLabel = person.loginType || 'Employee';
+      if (person.isManager && person.loginType === 'Employee') {
+        roleLabel = 'Manager';
+      }
+      
+      return {
+        _id: person._id,
+        employeeId: person.employeeId,
+        name: person.name,
+        designation: person.designation,
+        department: Array.isArray(person.department) && person.department.length > 0
+          ? person.department[0]
+          : person.department,
+        loginType: person.loginType,
+        isManager: person.isManager,
+        managerId: person.managerId,
+        roleLabel,
+        displayName: `${person.name} (${person.employeeId}) - ${roleLabel}`
+      };
+    });
+    
+    console.log(`✅ Fetched ${formattedList.length} assignable persons (managers + leadership)`);
+    res.json(formattedList);
+  } catch (err) {
+    console.error('❌ Error fetching assignable list:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Enhanced manager assignment with manager-to-manager support
+router.patch('/manager-management/:id/assign-manager', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { managerId } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const employee = await Employee.findById(id)
+      .populate('department', 'name');
+    
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    let managerDetails = null;
+
+    if (managerId) {
+      // Validate manager/leader exists
+      const manager = await Employee.findOne({ 
+        employeeId: managerId,
+        status: 'Working'
+      })
+      .select('employeeId name designation isManager loginType managerId')
+      .populate('department', 'name');
+      
+      if (!manager) {
+        return res.status(400).json({ 
+          message: 'Manager/Leader not found or not active' 
+        });
+      }
+
+      // ✅ ALLOW manager-to-manager and manager-to-leadership reporting
+      // No restriction on isManager anymore
+
+      // Prevent self-assignment
+      if (employee.employeeId === managerId) {
+        return res.status(400).json({ 
+          message: 'Employee cannot report to themselves' 
+        });
+      }
+
+      // Prevent circular reporting (A → B → A)
+      if (manager.managerId === employee.employeeId) {
+        return res.status(400).json({ 
+          message: `Circular reporting detected: ${manager.name} already reports to ${employee.name}` 
+        });
+      }
+
+      // Prevent deep circular chains (A → B → C → A)
+      const checkCircularChain = async (currentManagerId, targetEmployeeId, depth = 0) => {
+        if (depth > 10) return false; // Prevent infinite loops
+        if (!currentManagerId) return false;
+        if (currentManagerId === targetEmployeeId) return true;
+
+        const nextManager = await Employee.findOne({ 
+          employeeId: currentManagerId 
+        }).select('managerId');
+        
+        if (!nextManager || !nextManager.managerId) return false;
+        return checkCircularChain(nextManager.managerId, targetEmployeeId, depth + 1);
+      };
+
+      const hasCircular = await checkCircularChain(managerId, employee.employeeId);
+      if (hasCircular) {
+        return res.status(400).json({ 
+          message: 'Circular reporting chain detected in the hierarchy' 
+        });
+      }
+
+      employee.managerId = managerId;
+      managerDetails = {
+        employeeId: manager.employeeId,
+        name: manager.name,
+        designation: manager.designation,
+        isManager: manager.isManager,
+        loginType: manager.loginType
+      };
+
+      console.log(`✅ Assigning ${manager.name} (${manager.employeeId}) as manager to ${employee.name} (${employee.employeeId})`);
+      console.log(`   Manager is also a manager: ${manager.isManager}`);
+      console.log(`   Manager reports to: ${manager.managerId || 'None'}`);
+      console.log(`   Manager login type: ${manager.loginType}`);
+    } else {
+      // Remove manager assignment
+      employee.managerId = null;
+      console.log(`✅ Removing manager assignment from ${employee.name} (${employee.employeeId})`);
+    }
+
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'assign_manager',
+        user: req.user.id,
+        details: managerId 
+          ? `Assigned ${managerId} as manager to ${employee.employeeId} - ${employee.name}`
+          : `Removed manager assignment from ${employee.employeeId} - ${employee.name}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    res.json({
+      message: managerId 
+        ? 'Manager assigned successfully' 
+        : 'Manager assignment removed successfully',
+      employee: {
+        _id: employee._id,
+        employeeId: employee.employeeId,
+        name: employee.name,
+        designation: employee.designation,
+        department: Array.isArray(employee.department) && employee.department.length > 0
+          ? employee.department[0]
+          : employee.department,
+        loginType: employee.loginType,
+        isManager: employee.isManager,
+        managerId: employee.managerId,
+        managerDetails
+      }
+    });
+  } catch (err) {
+    console.error('❌ Error assigning manager:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Toggle manager status with validation
+router.patch('/manager-management/:id/toggle-manager', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { isManager } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // If revoking manager status, check if anyone reports to this manager
+    if (!isManager && employee.isManager) {
+      const subordinates = await Employee.countDocuments({ 
+        managerId: employee.employeeId,
+        status: 'Working'
+      });
+      
+      if (subordinates > 0) {
+        return res.status(400).json({ 
+          message: `Cannot revoke manager status. ${subordinates} employee(s) report to this manager. Please reassign them first.`,
+          subordinateCount: subordinates
+        });
+      }
+    }
+
+    employee.isManager = isManager;
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'toggle_manager_status',
+        user: req.user.id,
+        details: `${isManager ? 'Granted' : 'Revoked'} manager status for ${employee.employeeId} - ${employee.name}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Manager status for ${employee.employeeId} set to: ${isManager}`);
+    
+    res.json({
+      message: `Manager status ${isManager ? 'granted' : 'revoked'} successfully`,
+      employee: {
+        _id: employee._id,
+        employeeId: employee.employeeId,
+        name: employee.name,
+        isManager: employee.isManager,
+        loginType: employee.loginType
+      }
+    });
+  } catch (err) {
+    console.error('❌ Error updating manager status:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// PATCH: Update employee role (loginType) with auto-manager assignment
+router.patch('/manager-management/:id/update-role', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { loginType } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const validRoles = ['Employee', 'HOD', 'Admin', 'CEO'];
+    if (!validRoles.includes(loginType)) {
+      return res.status(400).json({ 
+        message: `Invalid role. Must be one of: ${validRoles.join(', ')}` 
+      });
+    }
+
+    const employee = await Employee.findById(id)
+      .populate('department', 'name');
+    
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    const oldRole = employee.loginType;
+    employee.loginType = loginType;
+
+    // ✅ Auto-grant manager status for leadership roles
+    if (['HOD', 'CEO', 'Admin'].includes(loginType)) {
+      employee.isManager = true;
+      console.log(`✅ Auto-granting manager status for ${loginType} role`);
+    }
+
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_employee_role',
+        user: req.user.id,
+        details: `Changed role for ${employee.employeeId} - ${employee.name} from ${oldRole} to ${loginType}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Role updated for ${employee.employeeId}: ${oldRole} → ${loginType}`);
+    
+    res.json({
+      message: 'Role updated successfully',
+      employee: {
+        _id: employee._id,
+        employeeId: employee.employeeId,
+        name: employee.name,
+        designation: employee.designation,
+        department: Array.isArray(employee.department) && employee.department.length > 0
+          ? employee.department[0]
+          : employee.department,
+        loginType: employee.loginType,
+        isManager: employee.isManager,
+        previousRole: oldRole
+      }
+    });
+  } catch (err) {
+    console.error('❌ Error updating role:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Fetch reporting hierarchy for an employee
+router.get('/manager-management/:id/hierarchy', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID' });
+    }
+
+    const employee = await Employee.findById(id)
+      .select('employeeId name designation managerId isManager loginType')
+      .populate('department', 'name');
+    
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Build upward chain (who this employee reports to)
+    const upwardChain = [];
+    let currentManagerId = employee.managerId;
+    let depth = 0;
+    const maxDepth = 10; // Prevent infinite loops
+
+    while (currentManagerId && depth < maxDepth) {
+      const manager = await Employee.findOne({ 
+        employeeId: currentManagerId 
+      })
+      .select('employeeId name designation managerId isManager loginType')
+      .populate('department', 'name');
+      
+      if (!manager) break;
+
+      upwardChain.push({
+        employeeId: manager.employeeId,
+        name: manager.name,
+        designation: manager.designation,
+        department: Array.isArray(manager.department) && manager.department.length > 0
+          ? manager.department[0].name
+          : manager.department?.name || 'N/A',
+        isManager: manager.isManager,
+        loginType: manager.loginType,
+        level: depth + 1
+      });
+
+      currentManagerId = manager.managerId;
+      depth++;
+    }
+
+    // Build downward chain (who reports to this employee)
+    const downwardChain = [];
+    
+    if (employee.isManager || ['HOD', 'CEO', 'Admin'].includes(employee.loginType)) {
+      const directReports = await Employee.find({ 
+        managerId: employee.employeeId,
+        status: 'Working'
+      })
+      .select('employeeId name designation isManager loginType managerId')
+      .populate('department', 'name')
+      .sort({ name: 1 });
+
+      for (const report of directReports) {
+        downwardChain.push({
+          employeeId: report.employeeId,
+          name: report.name,
+          designation: report.designation,
+          department: Array.isArray(report.department) && report.department.length > 0
+            ? report.department[0].name
+            : report.department?.name || 'N/A',
+          isManager: report.isManager,
+          loginType: report.loginType,
+          hasOwnReports: report.isManager || ['HOD', 'CEO'].includes(report.loginType),
+          level: 1
+        });
+      }
+    }
+
+    res.json({
+      employee: {
+        employeeId: employee.employeeId,
+        name: employee.name,
+        designation: employee.designation,
+        department: Array.isArray(employee.department) && employee.department.length > 0
+          ? employee.department[0].name
+          : employee.department?.name || 'N/A',
+        isManager: employee.isManager,
+        loginType: employee.loginType
+      },
+      reportsTo: upwardChain,
+      directReports: downwardChain,
+      totalLevelsAbove: upwardChain.length,
+      totalDirectReports: downwardChain.length
+    });
+  } catch (err) {
+    console.error('❌ Error fetching hierarchy:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// GET: Statistics for manager management dashboard
+router.get('/manager-management/statistics', auth, role(['Admin']), async (req, res) => {
+  try {
+    const [
+      totalEmployees,
+      totalManagers,
+      totalHODs,
+      totalCEOs,
+      employeesWithManagers,
+      employeesWithoutManagers,
+      managerToManagerReports
+    ] = await Promise.all([
+      Employee.countDocuments({ status: 'Working' }),
+      Employee.countDocuments({ status: 'Working', isManager: true }),
+      Employee.countDocuments({ status: 'Working', loginType: 'HOD' }),
+      Employee.countDocuments({ status: 'Working', loginType: 'CEO' }),
+      Employee.countDocuments({ 
+        status: 'Working', 
+        managerId: { $exists: true, $ne: null } 
+      }),
+      Employee.countDocuments({ 
+        status: 'Working', 
+        $or: [{ managerId: { $exists: false } }, { managerId: null }] 
+      }),
+      Employee.countDocuments({
+        status: 'Working',
+        isManager: true,
+        managerId: { $exists: true, $ne: null }
+      })
+    ]);
+
+    res.json({
+      totalEmployees,
+      totalManagers,
+      totalHODs,
+      totalCEOs,
+      employeesWithManagers,
+      employeesWithoutManagers,
+      managerToManagerReports,
+      percentageWithManagers: totalEmployees > 0 
+        ? ((employeesWithManagers / totalEmployees) * 100).toFixed(1)
+        : 0
+    });
+  } catch (err) {
+    console.error('❌ Error fetching statistics:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
 // Update the main GET '/' route
 router.get('/', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
@@ -278,10 +1064,27 @@ router.get('/', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
         { employeeId: { $regex: req.query.search, $options: 'i' } }
       ];
     }
+
+    //✅ ADD THIS SECTION BEFORE filterResignedEmployees:
+    // Check if we should show resigned employees (HR/CEO only)
+    const showResigned = req.query.showResigned === 'true';
+    
+    const searchTerm = getSearchTerm(req.query);
+    
+    // ✅ MODIFY THIS LINE:
+    // OLD: query = filterResignedEmployees(query, { searchQuery: searchTerm });
+    // NEW:
+    if (showResigned) {
+      // Show ONLY resigned employees
+      query.status = 'Resigned';
+    } else {
+      // Show only active employees (existing behavior)
+      query = filterResignedEmployees(query, { searchQuery: searchTerm });
+    }
     
     const employees = await Employee.find(query)
       .populate('department', '_id name')
-      .populate('reportingManager approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
+      .populate('reportingManager designation approvalChain.approver odApprovalFlows.approvalChain.approver generalApprovalFlows.approvalChain.approver');
     
     // ✅ Format department as single object
     const formattedEmployees = employees.map(emp => {
@@ -388,8 +1191,9 @@ router.get('/department', auth, role(['HOD', 'Employee']), async (req, res) => {
       query._id = { ...query._id, $nin: excludedEmployeeIds.map(id => new mongoose.Types.ObjectId(id)) };
     }
 
-    // Fetch valid employees (lean for performance)
-    let employees = await Employee.find(query)
+     const finalQuery = filterResignedEmployees(query, { includeResigned: false });
+    
+    let employees = await Employee.find(finalQuery)
       .select('_id name employeeId gender department')
       .lean();
 
@@ -722,6 +1526,318 @@ router.post('/change-password', async (req, res) => {
   }
 });
 
+// Toggle document lock (Admin only)
+router.patch('/:id/lock-documents', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Toggle the documentsLocked field
+    employee.documentsLocked = !employee.documentsLocked;
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'toggle_documents_lock',
+        user: req.user.id,
+        details: `Toggled documents lock for employee ${employee.employeeId} to ${employee.documentsLocked}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Documents lock for ${employee.employeeId} toggled to: ${employee.documentsLocked}`);
+
+    // Return updated employee with populated fields
+    const updatedEmployee = await Employee.findById(id)
+      .populate('department', '_id name')
+      .populate('reportingManager', '_id name')
+      .lean();
+
+    // Format department as single object
+    let departmentObj = null;
+    if (updatedEmployee.department) {
+      if (Array.isArray(updatedEmployee.department) && updatedEmployee.department.length > 0) {
+        departmentObj = {
+          _id: updatedEmployee.department[0]._id,
+          name: updatedEmployee.department[0].name
+        };
+      } else if (updatedEmployee.department._id) {
+        departmentObj = {
+          _id: updatedEmployee.department._id,
+          name: updatedEmployee.department.name
+        };
+      }
+    }
+
+    res.json({
+      ...updatedEmployee,
+      department: departmentObj,
+      message: `Documents ${employee.documentsLocked ? 'locked' : 'unlocked'} successfully`
+    });
+  } catch (err) {
+    console.error('Error toggling documents lock:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+// ✅ FIXED PUT ROUTE - Replace the existing PUT /:id route in your employees.js with this
+
+// Toggle document lock (Admin only)
+router.patch('/:id/lock-documents', auth, role(['Admin']), async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // Toggle the documentsLocked field
+    employee.documentsLocked = !employee.documentsLocked;
+    await employee.save();
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'toggle_documents_lock',
+        user: req.user.id,
+        details: `Toggled documents lock for employee ${employee.employeeId} to ${employee.documentsLocked}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Documents lock for ${employee.employeeId} toggled to: ${employee.documentsLocked}`);
+
+    // Return updated employee with populated fields
+    const updatedEmployee = await Employee.findById(id)
+      .populate('department', '_id name')
+      .populate('reportingManager', '_id name')
+      .lean();
+
+    // Format department as single object
+    let departmentObj = null;
+    if (updatedEmployee.department) {
+      if (Array.isArray(updatedEmployee.department) && updatedEmployee.department.length > 0) {
+        departmentObj = {
+          _id: updatedEmployee.department[0]._id,
+          name: updatedEmployee.department[0].name
+        };
+      } else if (updatedEmployee.department._id) {
+        departmentObj = {
+          _id: updatedEmployee.department._id,
+          name: updatedEmployee.department.name
+        };
+      }
+    }
+
+    res.json({
+      ...updatedEmployee,
+      department: departmentObj,
+      message: `Documents ${employee.documentsLocked ? 'locked' : 'unlocked'} successfully`
+    });
+  } catch (err) {
+    console.error('Error toggling documents lock:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+router.put('/:id', auth, ensureDbConnection, ensureGfs, checkForFiles, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    // ✅ CHECK: Only allow employees to edit their own profile (or Admin/HOD/CEO)
+    if (req.user.id !== id && !['Admin', 'HOD', 'CEO'].includes(req.user.loginType)) {
+      return res.status(403).json({ message: 'You can only edit your own profile' });
+    }
+
+    // ✅ REMOVED GLOBAL LOCK CHECK - Frontend handles section-specific locks
+    // Employees can edit unlocked sections even if global lock is enabled
+
+    // ✅ CRITICAL: Preserve locked fields (employees cannot change these)
+    const lockedFields = [
+      'employeeId',
+      'userId',
+      'email', // Username cannot be changed
+      'dateOfJoining',
+      'reportingManager',
+      'status',
+      'employeeType',
+      'probationPeriod',
+      'confirmationDate',
+      'loginType',
+      'referredBy',
+      'designation',
+      'department',
+      'paymentType',
+      'locked',
+      'basicInfoLocked',
+      'positionLocked',
+      'statutoryLocked',
+      'documentsLocked',
+      'paymentLocked'
+    ];
+
+    // Update only non-locked fields
+    Object.keys(req.body).forEach(key => {
+      // Skip locked fields unless user is Admin
+      if (lockedFields.includes(key) && req.user.loginType !== 'Admin') {
+        return;
+      }
+
+      // Skip password if empty
+      if (key === 'password' && !req.body[key]) return;
+
+      // ✅ SPECIAL HANDLING: Department
+      if (key === 'department') {
+        if (typeof req.body[key] === 'string') {
+          try {
+            const deptData = JSON.parse(req.body[key]);
+            if (req.user.loginType !== 'Admin') {
+              return; // Employees cannot change department
+            }
+            if (deptData._id && mongoose.Types.ObjectId.isValid(deptData._id)) {
+              employee.department = [deptData._id];
+            }
+          } catch (e) {
+            console.warn('Failed to parse department JSON:', e);
+          }
+        }
+        return;
+      }
+
+      // ✅ SPECIAL HANDLING: Reporting Manager
+      if (key === 'reportingManager') {
+        if (req.user.loginType === 'Admin') {
+          if (typeof req.body[key] === 'string') {
+            try {
+              const managerData = JSON.parse(req.body[key]);
+              if (managerData._id && mongoose.Types.ObjectId.isValid(managerData._id)) {
+                employee.reportingManager = managerData._id;
+              }
+            } catch (e) {
+              console.warn('Failed to parse reportingManager JSON:', e);
+            }
+          }
+        }
+        return;
+      }
+
+      // ✅ SPECIAL HANDLING: Bank Details
+      if (key === 'bankDetails') {
+        if (typeof req.body[key] === 'string') {
+          try {
+            const bankData = JSON.parse(req.body[key]);
+            employee.bankDetails = {
+              bankName: bankData.bankName || '',
+              bankBranch: bankData.bankBranch || '',
+              accountNumber: bankData.accountNumber || '',
+              ifscCode: bankData.ifscCode || ''
+            };
+          } catch (e) {
+            console.warn('Failed to parse bankDetails JSON:', e);
+          }
+        }
+        return;
+      }
+
+      // Update other fields
+      employee[key] = req.body[key];
+    });
+
+    // Handle profile picture (optional)
+    if (req.uploadedFiles && req.uploadedFiles.profilePicture && req.uploadedFiles.profilePicture.length > 0) {
+      employee.profilePicture = req.uploadedFiles.profilePicture[0].id;
+    }
+
+    // Handle documents (optional) - append new ones
+    if (req.uploadedFiles) {
+      const newDocuments = [];
+      Object.keys(req.uploadedFiles).forEach(field => {
+        if (field !== 'profilePicture' && req.uploadedFiles[field]) {
+          req.uploadedFiles[field].forEach(file => {
+            newDocuments.push(file.id);
+          });
+        }
+      });
+      if (newDocuments.length > 0) {
+        employee.documents = [...employee.documents, ...newDocuments];
+      }
+    }
+
+    // Save and validate via schema
+    const updatedEmployee = await employee.save();
+
+    // ✅ POPULATE AND FORMAT RESPONSE
+    const populatedEmployee = await Employee.findById(updatedEmployee._id)
+      .populate('department', '_id name')
+      .populate('reportingManager', '_id name')
+      .lean();
+
+    // ✅ CRITICAL: Format department as single object (not array)
+    let departmentObj = null;
+    if (populatedEmployee.department) {
+      if (Array.isArray(populatedEmployee.department) && populatedEmployee.department.length > 0) {
+        departmentObj = {
+          _id: populatedEmployee.department[0]._id,
+          name: populatedEmployee.department[0].name
+        };
+      } else if (populatedEmployee.department._id) {
+        departmentObj = {
+          _id: populatedEmployee.department._id,
+          name: populatedEmployee.department.name
+        };
+      }
+    }
+
+    // Audit logging
+    try {
+      await Audit.create({
+        action: 'update_employee_profile',
+        user: req.user.id,
+        details: `${req.user.loginType === 'Admin' ? 'Admin updated' : 'Self-updated'} profile for employee ${employee.employeeId}`,
+      });
+    } catch (auditErr) {
+      console.warn('Audit logging failed:', auditErr.message);
+    }
+
+    console.log(`✅ Profile updated for employee ${employee.employeeId} by ${req.user.loginType}`);
+
+    // ✅ RETURN FORMATTED RESPONSE
+    res.json({
+      ...populatedEmployee,
+      department: departmentObj,
+      message: 'Profile updated successfully'
+    });
+  } catch (err) {
+    console.error('Error updating employee:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+// ✅ EXPORT NOTE:
+// Replace the existing PUT /:id route in your employees.js file with this one
 // Add the new PUT route for updating approval chain (Admin only)
 router.put('/:id/approval-chain', auth, role(['Admin']), async (req, res) => {
   try {
@@ -910,6 +2026,25 @@ router.post('/', auth, role(['Admin']), ensureGfs, ensureDbConnection, checkForF
       files.backgroundVerification ? files.backgroundVerification[0].id : null,
     ].filter(id => id !== null);
 
+    let  assignedManagerId = null;
+if (req.body.managerId) {
+  // Validate manager exists and is actually a manager
+  const manager = await Employee.findOne({ 
+    employeeId: req.body.managerId,
+    isManager: true,
+    status: 'Working'
+  });
+  
+  if (!manager) {
+    return res.status(400).json({ 
+      message: 'Invalid manager ID or the selected employee is not a manager' 
+    });
+  }
+  
+  assignedManagerId = req.body.managerId;
+  console.log(`✅ Assigning manager ${manager.name} (${manager.employeeId}) to new employee`);
+}
+
     const employee = new Employee({
       employeeId,
       userId,
@@ -964,6 +2099,7 @@ router.post('/', auth, role(['Admin']), ensureGfs, ensureDbConnection, checkForF
       statutoryLocked: true,
       documentsLocked: true,
       paymentLocked: true,
+      managerId: assignedManagerId,
       paidLeaves: 12,
       unpaidLeavesTaken: 0,
     });
@@ -984,76 +2120,6 @@ router.post('/', auth, role(['Admin']), ensureGfs, ensureDbConnection, checkForF
     res.status(201).json(newEmployee);
   } catch (err) {
     console.error('Error creating employee:', err);
-    res.status(500).json({ message: 'Server error', error: err.message });
-  }
-});
-
-router.patch('/:id', auth, role(['Admin']), ensureDbConnection, ensureGfs, checkForFiles, async (req, res) => {
-  try {
-    const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ message: 'Invalid employee ID format' });
-    }
-
-    const employee = await Employee.findById(id);
-    if (!employee) {
-      return res.status(404).json({ message: 'Employee not found' });
-    }
-
-    // Validate required fields
-    if (!req.body.employeeId) {
-      return res.status(400).json({ message: 'Employee ID is required' });
-    }
-    if (!req.body.userId) {
-      return res.status(400).json({ message: 'User ID is required' });
-    }
-    if (!req.body.email) {
-      return res.status(400).json({ message: 'Email is required' });
-    }
-
-    // Update text fields
-    Object.keys(req.body).forEach(key => {
-      if (key === 'password' && !req.body[key]) return; // Skip empty password
-      employee[key] = req.body[key];
-    });
-
-    // Handle profile picture (optional)
-    if (req.uploadedFiles && req.uploadedFiles.profilePicture && req.uploadedFiles.profilePicture.length > 0) {
-      employee.profilePicture = req.uploadedFiles.profilePicture[0].id;
-    }
-
-    // Handle documents (optional) - append new ones
-    if (req.uploadedFiles) {
-      const newDocuments = [];
-      Object.keys(req.uploadedFiles).forEach(field => {
-        if (field !== 'profilePicture' && req.uploadedFiles[field]) {
-          req.uploadedFiles[field].forEach(file => {
-            newDocuments.push(file.id);
-          });
-        }
-      });
-      if (newDocuments.length > 0) {
-        employee.documents = [...employee.documents, ...newDocuments];
-      }
-    }
-
-    // Save and validate via schema
-    const updatedEmployee = await employee.save();
-
-    // Audit logging
-    try {
-      await Audit.create({
-        action: 'update_employee',
-        user: req.user.id,
-        details: `Updated employee ${employee.employeeId}`,
-      });
-    } catch (auditErr) {
-      console.warn('Audit logging failed:', auditErr.message);
-    }
-
-    res.json(updatedEmployee);
-  } catch (err) {
-    console.error('Error updating employee:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
@@ -1268,6 +2334,467 @@ router.delete('/:id', auth, role(['Admin']), ensureGfs, async (req, res) => {
   }
 });
 
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ✅ COMPLETE DOCUMENT UPDATE FIX - BACKEND (employees.js)
+// ═══════════════════════════════════════════════════════════════════════════
+// This replaces your PATCH /:id route
+
+router.patch('/:id', auth, role(['Admin', 'Employee']), ensureDbConnection, ensureGfs, checkForFiles, async (req, res) => {
+  try {
+    const { id } = req.params;
+    
+    console.log('');
+    console.log('═══════════════════════════════════════════════════════');
+    console.log('📝 EMPLOYEE DOCUMENT UPDATE - V2 FIX');
+    console.log('═══════════════════════════════════════════════════════');
+    console.log('Employee ID:', id);
+    console.log('Request by:', req.user.loginType);
+    console.log('Files uploaded:', req.uploadedFiles ? Object.keys(req.uploadedFiles) : 'None');
+    
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'Invalid employee ID format' });
+    }
+
+    const employee = await Employee.findById(id);
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    console.log('👤 Employee:', employee.employeeId, '-', employee.name);
+    console.log('📄 Current documents count:', employee.documents?.length || 0);
+
+    // Authorization checks
+    const isAdmin = req.user.loginType === 'Admin';
+    const isSelf = req.user.id === id;
+    
+    if (!isAdmin && !isSelf) {
+      return res.status(403).json({ 
+        message: 'You can only edit your own profile' 
+      });
+    }
+
+    const hasDocumentUpload = req.uploadedFiles && Object.keys(req.uploadedFiles).length > 0;
+    
+    if (!isAdmin && hasDocumentUpload && employee.documentsLocked) {
+      console.log('⚠️ Documents locked - upload denied');
+      return res.status(403).json({ 
+        message: 'Document uploads are locked by administrator. Contact HR.' 
+      });
+    }
+
+    // Validate required fields
+    if (!req.body.employeeId || !req.body.userId || !req.body.email) {
+      return res.status(400).json({ message: 'Required fields missing' });
+    }
+
+    // ✅ CRITICAL: Initialize documents array
+    if (!Array.isArray(employee.documents)) {
+      employee.documents = [];
+      console.log('📋 Initialized empty documents array');
+    }
+
+    // Update text fields (same as before - omitted for brevity)
+    const textFields = [
+      'employeeId', 'userId', 'name', 'dateOfBirth', 'fatherName', 'motherName',
+      'mobileNumber', 'permanentAddress', 'currentAddress', 'email', 'aadharNumber',
+      'bloodGroup', 'gender', 'maritalStatus', 'spouseName', 'emergencyContactName',
+      'emergencyContactNumber', 'dateOfJoining', 'status', 'dateOfResigning',
+      'employeeType', 'probationPeriod', 'confirmationDate', 'referredBy', 'loginType',
+      'designation', 'location', 'panNumber', 'pfNumber', 'uanNumber', 'esiNumber',
+      'paymentType', 'serviceAgreement', 'ctc', 'basic', 'inHand'
+    ];
+
+    const adminOnlyFields = [
+      'employeeId', 'userId', 'email', 'dateOfJoining', 'status', 
+      'employeeType', 'loginType', 'designation', 'ctc', 'basic', 'inHand'
+    ];
+
+    textFields.forEach(field => {
+      if (req.body[field] !== undefined && req.body[field] !== '') {
+        if (field === 'password' && !req.body[field]) return;
+        if (!isAdmin && adminOnlyFields.includes(field)) return;
+        employee[field] = req.body[field];
+      }
+    });
+
+    // Handle department, reporting manager, bank details (same as before)
+    if (req.body.department && isAdmin) {
+      if (mongoose.Types.ObjectId.isValid(req.body.department)) {
+        employee.department = [new mongoose.Types.ObjectId(req.body.department)];
+        employee.markModified('department');
+      }
+    }
+    
+    if (req.body.reportingManager && isAdmin) {
+      if (mongoose.Types.ObjectId.isValid(req.body.reportingManager)) {
+        employee.reportingManager = new mongoose.Types.ObjectId(req.body.reportingManager);
+      }
+    }
+
+    if (req.body.bankName || req.body.bankBranch || req.body.accountNumber || req.body.ifscCode) {
+      if (!employee.bankDetails) employee.bankDetails = {};
+      if (req.body.bankName !== undefined) employee.bankDetails.bankName = req.body.bankName;
+      if (req.body.bankBranch !== undefined) employee.bankDetails.bankBranch = req.body.bankBranch;
+      if (req.body.accountNumber !== undefined) employee.bankDetails.accountNumber = req.body.accountNumber;
+      if (req.body.ifscCode !== undefined) employee.bankDetails.ifscCode = req.body.ifscCode;
+      employee.markModified('bankDetails');
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // ✅✅✅ CRITICAL FIX: DOCUMENT REPLACEMENT LOGIC
+    // ═══════════════════════════════════════════════════════
+    
+    const gfs = getGfs();
+    const documentUpdates = [];
+
+    if (hasDocumentUpload) {
+      console.log('');
+      console.log('📁 Processing file uploads with COMPLETE REPLACEMENT...');
+      console.log('   Files to process:', Object.keys(req.uploadedFiles));
+      
+      // Profile Picture
+      if (req.uploadedFiles.profilePicture && req.uploadedFiles.profilePicture.length > 0) {
+        const newProfilePic = req.uploadedFiles.profilePicture[0];
+        const newProfilePicId = new mongoose.Types.ObjectId(newProfilePic.id);
+        
+        console.log('🖼️ Processing profile picture...');
+        console.log('   New ID:', newProfilePicId.toString());
+        
+        if (employee.profilePicture) {
+          try {
+            await gfs.delete(new mongoose.Types.ObjectId(employee.profilePicture));
+            console.log('   🗑️ Deleted old profile picture');
+          } catch (deleteErr) {
+            console.warn('   ⚠️ Could not delete old profile picture:', deleteErr.message);
+          }
+        }
+        
+        employee.profilePicture = newProfilePicId;
+        documentUpdates.push('profilePicture');
+        console.log('   ✅ Profile picture updated');
+      }
+
+      // ✅✅✅ DOCUMENT FIELDS - CRITICAL REPLACEMENT LOGIC
+      const documentFields = [
+        'tenthTwelfthDocs',
+        'graduationDocs',
+        'postgraduationDocs',
+        'experienceCertificate',
+        'salarySlips',
+        'panCard',
+        'aadharCard',
+        'bankPassbook',
+        'medicalCertificate',
+        'backgroundVerification'
+      ];
+
+      for (const fieldName of documentFields) {
+        if (req.uploadedFiles[fieldName] && req.uploadedFiles[fieldName].length > 0) {
+          const uploadedFile = req.uploadedFiles[fieldName][0];
+          const newDocId = new mongoose.Types.ObjectId(uploadedFile.id);
+          
+          console.log('');
+          console.log(`📄 Processing: ${fieldName}`);
+          console.log(`   New document uploaded: ${newDocId.toString()}`);
+          console.log(`   Employee: ${employee.employeeId}`);
+          
+          // ✅ STEP 1: Find ALL old GridFS files with this fieldname AND employeeId
+          let oldDocsInGridFS = [];
+          try {
+            oldDocsInGridFS = await gfs.find({
+              'metadata.fieldname': fieldName,
+              'metadata.employeeId': employee.employeeId
+            }).toArray();
+            
+            console.log(`   📊 Found ${oldDocsInGridFS.length} file(s) in GridFS with fieldname="${fieldName}"`);
+            
+            // Log each file found
+            oldDocsInGridFS.forEach((doc, idx) => {
+              console.log(`      [${idx}] ID: ${doc._id.toString()}, uploadDate: ${doc.uploadDate}`);
+            });
+            
+          } catch (findErr) {
+            console.warn(`   ⚠️ Error querying GridFS: ${findErr.message}`);
+            oldDocsInGridFS = [];
+          }
+          
+          // ✅ STEP 2: Delete ALL old files from GridFS (except the new one)
+          let deletedFromGridFS = 0;
+          for (const oldDoc of oldDocsInGridFS) {
+            const oldDocIdStr = oldDoc._id.toString();
+            const newDocIdStr = newDocId.toString();
+            
+            if (oldDocIdStr !== newDocIdStr) {
+              try {
+                await gfs.delete(oldDoc._id);
+                console.log(`   🗑️ DELETED from GridFS: ${oldDocIdStr}`);
+                deletedFromGridFS++;
+              } catch (delErr) {
+                console.error(`   ❌ Failed to delete from GridFS ${oldDocIdStr}:`, delErr.message);
+              }
+            }
+          }
+          
+          console.log(`   ✅ Deleted ${deletedFromGridFS} old file(s) from GridFS`);
+          
+          // ✅ STEP 3: Get list of OLD document IDs to remove from array
+          const oldDocIdsToRemove = oldDocsInGridFS
+            .map(doc => doc._id.toString())
+            .filter(docIdStr => docIdStr !== newDocId.toString());
+          
+          console.log(`   📋 Document IDs to remove from array: ${oldDocIdsToRemove.length}`);
+          
+          // ✅ STEP 4: Remove ALL old document IDs from employee.documents array
+          const originalArrayLength = employee.documents.length;
+          
+          employee.documents = employee.documents.filter(docId => {
+            if (!docId) return false; // Remove null/undefined
+            const docIdStr = docId.toString();
+            
+            // Keep document if:
+            // 1. It's NOT in the list of old documents to remove
+            // 2. OR it's the newly uploaded document
+            const shouldKeep = !oldDocIdsToRemove.includes(docIdStr) || docIdStr === newDocId.toString();
+            
+            if (!shouldKeep) {
+              console.log(`      ❌ Removing from array: ${docIdStr}`);
+            }
+            
+            return shouldKeep;
+          });
+          
+          const removedFromArray = originalArrayLength - employee.documents.length;
+          console.log(`   ✅ Removed ${removedFromArray} document ID(s) from array`);
+          console.log(`   📊 Array length: ${originalArrayLength} → ${employee.documents.length}`);
+          
+          // ✅ STEP 5: Add the new document ID (if not already present)
+          const newDocIdStr = newDocId.toString();
+          const alreadyInArray = employee.documents.some(
+            docId => docId && docId.toString() === newDocIdStr
+          );
+          
+          if (!alreadyInArray) {
+            employee.documents.push(newDocId);
+            console.log(`   ✅ ADDED new document to array: ${newDocIdStr}`);
+            console.log(`   📊 Final array length: ${employee.documents.length}`);
+          } else {
+            console.log(`   ℹ️ New document already in array (no duplicate added)`);
+          }
+          
+          documentUpdates.push(fieldName);
+        }
+      }
+      
+      // ✅ CRITICAL: Mark as modified
+      employee.markModified('documents');
+      employee.markModified('profilePicture');
+      
+      console.log('');
+      console.log('✅ File processing complete');
+      console.log(`   Documents in array: ${employee.documents.length}`);
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // SAVE TO DATABASE
+    // ═══════════════════════════════════════════════════════
+    
+    console.log('');
+    console.log('💾 Saving to database...');
+    console.log('   Documents to save:', employee.documents.length);
+
+    let savedEmployee;
+    try {
+      savedEmployee = await employee.save();
+      console.log('✅ SAVE SUCCESSFUL');
+      console.log('   Saved documents count:', savedEmployee.documents?.length || 0);
+    } catch (saveError) {
+      console.error('❌ SAVE ERROR:', saveError);
+      throw saveError;
+    }
+
+    // ═══════════════════════════════════════════════════════
+    // VERIFICATION
+    // ═══════════════════════════════════════════════════════
+    
+    const verifyEmployee = await Employee.findById(savedEmployee._id).lean();
+    console.log('');
+    console.log('🔍 POST-SAVE VERIFICATION:');
+    console.log('   Documents in DB:', verifyEmployee.documents?.length || 0);
+    console.log('   Document IDs:', verifyEmployee.documents?.slice(0, 3).map(d => d.toString()).join(', '));
+    if (verifyEmployee.documents?.length > 3) {
+      console.log('   ... and', verifyEmployee.documents.length - 3, 'more');
+    }
+    
+    if (documentUpdates.length > 0 && verifyEmployee.documents?.length === 0) {
+      console.error('❌ CRITICAL: Documents were NOT persisted to database!');
+    }
+
+    // Audit log
+    try {
+      await Audit.create({
+        action: 'update_employee',
+        user: req.user.id,
+        details: `Updated employee ${savedEmployee.employeeId}. Documents: ${documentUpdates.join(', ') || 'none'}`,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ Audit logging failed:', auditErr.message);
+    }
+
+    // Prepare response
+    const populatedEmployee = await Employee.findById(savedEmployee._id)
+      .populate('department', '_id name')
+      .populate('reportingManager', '_id name')
+      .lean();
+
+    let departmentObj = null;
+    if (populatedEmployee.department) {
+      if (Array.isArray(populatedEmployee.department) && populatedEmployee.department.length > 0) {
+        departmentObj = {
+          _id: populatedEmployee.department[0]._id,
+          name: populatedEmployee.department[0].name
+        };
+      } else if (populatedEmployee.department._id) {
+        departmentObj = {
+          _id: populatedEmployee.department._id,
+          name: populatedEmployee.department.name
+        };
+      }
+    }
+
+    console.log('');
+    console.log('📤 Sending response');
+    console.log('═══════════════════════════════════════════════════════');
+    console.log('');
+
+    res.json({
+      ...populatedEmployee,
+      department: departmentObj,
+      message: 'Employee updated successfully',
+      documentsUpdated: documentUpdates
+    });
+
+  } catch (err) {
+    console.error('');
+    console.error('═══════════════════════════════════════════════════════');
+    console.error('❌ UPDATE ERROR');
+    console.error('═══════════════════════════════════════════════════════');
+    console.error('Error:', err.message);
+    console.error('Stack:', err.stack);
+    console.error('═══════════════════════════════════════════════════════');
+    
+    res.status(500).json({ 
+      message: 'Server error', 
+      error: err.message 
+    });
+  }
+});
+
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ✅ HELPER ROUTE: Clean up duplicate documents (run this ONCE to fix existing data)
+// ═══════════════════════════════════════════════════════════════════════════
+
+router.post('/cleanup-duplicate-documents', auth, role(['Admin']), async (req, res) => {
+  try {
+    console.log('🧹 Starting document cleanup...');
+    
+    const employees = await Employee.find({}).select('employeeId documents');
+    const gfs = getGfs();
+    
+    let totalCleaned = 0;
+    let totalDeleted = 0;
+    
+    for (const employee of employees) {
+      if (!employee.documents || employee.documents.length === 0) continue;
+      
+      console.log(`\nProcessing: ${employee.employeeId}`);
+      console.log(`  Documents before: ${employee.documents.length}`);
+      
+      // Group documents by fieldname
+      const docsByFieldname = new Map();
+      
+      for (const docId of employee.documents) {
+        try {
+          const files = await gfs.find({ _id: new mongoose.Types.ObjectId(docId) }).toArray();
+          if (files.length > 0) {
+            const fieldname = files[0].metadata?.fieldname || 'unknown';
+            
+            if (!docsByFieldname.has(fieldname)) {
+              docsByFieldname.set(fieldname, []);
+            }
+            
+            docsByFieldname.get(fieldname).push({
+              id: docId,
+              uploadDate: files[0].uploadDate
+            });
+          }
+        } catch (err) {
+          console.warn(`  ⚠️ Could not find document ${docId}:`, err.message);
+        }
+      }
+      
+      // Keep only the LATEST document for each fieldname
+      const docsToKeep = [];
+      const docsToDelete = [];
+      
+      for (const [fieldname, docs] of docsByFieldname.entries()) {
+        if (docs.length > 1) {
+          // Sort by upload date (newest first)
+          docs.sort((a, b) => b.uploadDate - a.uploadDate);
+          
+          // Keep the first (newest) document
+          docsToKeep.push(docs[0].id);
+          
+          // Delete the rest
+          for (let i = 1; i < docs.length; i++) {
+            docsToDelete.push(docs[i].id);
+            console.log(`  🗑️ Will delete old ${fieldname}: ${docs[i].id}`);
+          }
+        } else {
+          // Only one document for this fieldname, keep it
+          docsToKeep.push(docs[0].id);
+        }
+      }
+      
+      // Delete old documents from GridFS
+      for (const docId of docsToDelete) {
+        try {
+          await gfs.delete(new mongoose.Types.ObjectId(docId));
+          totalDeleted++;
+        } catch (err) {
+          console.warn(`  ⚠️ Could not delete ${docId}:`, err.message);
+        }
+      }
+      
+      // Update employee's documents array
+      if (docsToDelete.length > 0) {
+        employee.documents = docsToKeep;
+        await employee.save();
+        totalCleaned++;
+        console.log(`  ✅ Cleaned! Documents after: ${employee.documents.length}`);
+      }
+    }
+    
+    console.log('');
+    console.log('═══════════════════════════════════════════════════════');
+    console.log('🎉 Cleanup complete!');
+    console.log(`   Employees cleaned: ${totalCleaned}`);
+    console.log(`   Documents deleted: ${totalDeleted}`);
+    console.log('═══════════════════════════════════════════════════════');
+    
+    res.json({
+      message: 'Document cleanup completed',
+      employeesCleaned: totalCleaned,
+      documentsDeleted: totalDeleted
+    });
+    
+  } catch (err) {
+    console.error('Cleanup error:', err);
+    res.status(500).json({ message: 'Cleanup failed', error: err.message });
+  }
+});
+
 // UPDATE specific upcoming shift
 router.patch('/:id/upcoming-shifts/:shiftId', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
   try {
@@ -1335,28 +2862,23 @@ router.get('/:id/upcoming-shifts', auth, async (req, res) => {
   }
 });
 
-// ✅ FIXED: Allow validUpto >= effectiveFrom (for single-day shifts)
+// ✅ SMART DATE-SPECIFIC OVERRIDE SYSTEM
 router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async (req, res) => {
   try {
     const { id } = req.params;
-    const { shift, effectiveFrom, validUpto, force = true, managerId } = req.body;
+    const { shift, effectiveFrom, validUpto, force = true, managerId, isPartialOverride = false } = req.body;
 
-    // Validation
+    // Validation (same as before)
     if (!mongoose.Types.ObjectId.isValid(id)) {
       return res.status(400).json({ message: 'Invalid employee ID format' });
     }
-    if (!shift) {
-      return res.status(400).json({ message: 'Shift is required' });
-    }
-    if (!effectiveFrom) {
-      return res.status(400).json({ message: 'Effective from date is required' });
+    if (!shift || !effectiveFrom) {
+      return res.status(400).json({ message: 'Shift and effective from date are required' });
     }
 
-    // ✅ FIX: Proper date parsing with UTC normalization
     const parseUTCDate = (dateStr) => {
       if (!dateStr) return null;
-      const date = new Date(dateStr + 'T00:00:00.000Z');
-      return date;
+      return new Date(dateStr + 'T00:00:00.000Z');
     };
 
     const parsedEffectiveFrom = parseUTCDate(effectiveFrom);
@@ -1368,8 +2890,6 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
     if (parsedValidUpto && isNaN(parsedValidUpto.getTime())) {
       return res.status(400).json({ message: 'Invalid valid upto date' });
     }
-    
-    // ✅ FIXED: Allow same date for single-day shifts (>= instead of >)
     if (parsedValidUpto && parsedValidUpto < parsedEffectiveFrom) {
       return res.status(400).json({ message: 'Valid upto must be on or after effective from date' });
     }
@@ -1379,7 +2899,7 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       return res.status(404).json({ message: 'Employee not found' });
     }
 
-    // Authorization for HOD
+    // Authorization checks (same as before - HOD/Manager/Admin/CEO)
     if (req.user.loginType === 'HOD') {
       const user = await Employee.findById(req.user.id).select('department').lean();
       if (!user || !user.department) {
@@ -1390,81 +2910,61 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       if (!empDept || !userDepts.includes(empDept)) {
         return res.status(403).json({ message: 'Not authorized to update shift for this employee' });
       }
-// After the HOD authorization block, add this:
-     } else if (req.user.loginType === 'Employee') {
-  // Check if user is a manager
-  const currentUser = await Employee.findById(req.user.id).select('employeeId').lean();
-  const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
-  
-  if (!managerialIds.includes(currentUser.employeeId)) {
-    return res.status(403).json({ message: 'Access denied: Not a manager' });
-  }
-  
-  // Check if employee reports to this manager
-  if (employee.managerId !== currentUser.employeeId) {
-    return res.status(403).json({ message: 'Access denied: Employee does not report to you' });
-  }
-  
-  console.log(`✅ Manager ${currentUser.employeeId} authorized to update shift for subordinate`);
-}
+    } else if (req.user.loginType === 'Employee') {
+      const currentUser = await Employee.findById(req.user.id).select('employeeId').lean();
+      const managerialIds = ['24004', '10001', '23005', '25012', '24024', '17001', '23001', '23008', '24001'];
+      
+      if (!managerialIds.includes(currentUser.employeeId)) {
+        return res.status(403).json({ message: 'Access denied: Not a manager' });
+      }
+      
+      if (employee.managerId !== currentUser.employeeId) {
+        return res.status(403).json({ message: 'Access denied: Employee does not report to you' });
+      }
+    }
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const effectiveDate = new Date(parsedEffectiveFrom);
     effectiveDate.setHours(0, 0, 0, 0);
 
-    console.log(`📅 Date comparison:`);
-    console.log(`   Today: ${today.toISOString()}`);
-    console.log(`   Effective From: ${parsedEffectiveFrom.toISOString()}`);
-    console.log(`   Valid Upto: ${parsedValidUpto ? parsedValidUpto.toISOString() : 'null'}`);
-
-    // ❌ CONSTRAINT 1: Prevent past dates
+    // ❌ Prevent past dates
     if (effectiveDate < today) {
       return res.status(400).json({ message: 'Cannot allocate shifts for past dates' });
     }
 
-    // ✅ CONSTRAINT 2: For TODAY's date, check if NEW shift has already started
+    // ✅ TODAY'S SHIFT: Update immediately
     if (effectiveDate.getTime() === today.getTime()) {
-      const shiftTiming = shift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/); // ✅ FIXED REGEX
+      const shiftTiming = shift.match(/\((\d{2}:\d{2})-/);
       if (shiftTiming) {
         const [hours, minutes] = shiftTiming[1].split(':').map(Number);
         const shiftStartTime = new Date();
         shiftStartTime.setHours(hours, minutes, 0, 0);
         const now = new Date();
         
-        console.log(`🕐 Checking shift start constraint:`);
-        console.log(`   Current time: ${now.toLocaleTimeString()}`);
-        console.log(`   New shift "${shift}" starts at: ${shiftStartTime.toLocaleTimeString()}`);
-        
         if (now >= shiftStartTime) {
-          console.log(`❌ Blocked: Shift has already started`);
           return res.status(400).json({ 
             message: 'Cannot modify shift that has already started today. Please schedule for tomorrow or later.' 
           });
         }
-        
-        console.log(`✅ Allowed: Shift has not yet started`);
       }
       
-      // Update current shift immediately
       employee.shift = shift;
       employee.shiftEffectiveFrom = parsedEffectiveFrom;
       employee.shiftValidUpto = parsedValidUpto;
 
       const updatedEmployee = await employee.save();
 
-      // ✅ NOTIFICATION: Shift Updated
+      // Send notification (same as before)
       try {
         const notificationMessage = `[Shift Updated] Your shift has been updated to ${shift} effective from ${parsedEffectiveFrom.toLocaleDateString()}`;
         
-        // In-app
         await Notification.create({
           userId: employee.employeeId,
           message: notificationMessage,
           read: false,
         });
 
-        // Socket.io
         if (global._io) {
           global._io.to(employee.employeeId).emit('notification', {
             message: notificationMessage,
@@ -1473,9 +2973,7 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
           });
         }
 
-        // 🔔 FCM PUSH
         if (updatedEmployee.fcmToken) {
-          console.log(`📤 Sending FCM to ${updatedEmployee.name}: Shift Updated`);
           await sendPushNotification(
             updatedEmployee.fcmToken,
             "Shift Updated ⏰",
@@ -1492,16 +2990,12 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       } catch (notifyErr) {
         console.warn('Failed to create shift update notification:', notifyErr.message);
       }
-      // Audit
-      try {
-        await Audit.create({
-          action: 'update_shift',
-          user: req.user.id,
-          details: `Updated shift for employee ${employee.employeeId} to ${shift}`,
-        });
-      } catch (auditErr) {
-        console.warn('Audit logging failed:', auditErr.message);
-      }
+
+      await Audit.create({
+        action: 'update_shift',
+        user: req.user.id,
+        details: `Updated shift for employee ${employee.employeeId} to ${shift}`,
+      });
 
       return res.json({
         message: 'Shift updated successfully',
@@ -1511,80 +3005,98 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       });
     }
 
-    // ✅ FUTURE DATE HANDLING WITH FORCE MODE
+    // ✅ FUTURE DATE: Smart Override Logic
     employee.upcomingShifts = employee.upcomingShifts || [];
-    const newEffectiveDate = new Date(parsedEffectiveFrom);
-    newEffectiveDate.setHours(0, 0, 0, 0);
-    const newValidUptoDate = parsedValidUpto ? new Date(parsedValidUpto) : null;
-    if (newValidUptoDate) {
-      newValidUptoDate.setHours(0, 0, 0, 0);
-    }
 
-    if (force) {
-      console.log(`🔄 Force mode enabled - checking for conflicts`);
-      const initialCount = employee.upcomingShifts.length;
-      
-      employee.upcomingShifts = employee.upcomingShifts.filter(us => {
-        const usEffective = new Date(us.effectiveFrom);
+    // 🔍 Find overlapping shifts
+    const overlappingShifts = employee.upcomingShifts.filter(us => {
+      const usEffective = new Date(us.effectiveFrom);
+      usEffective.setHours(0, 0, 0, 0);
+      const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
+      usValidUpto.setHours(0, 0, 0, 0);
+
+      const newEffective = new Date(parsedEffectiveFrom);
+      newEffective.setHours(0, 0, 0, 0);
+      const newValidUpto = parsedValidUpto ? new Date(parsedValidUpto) : new Date('9999-12-31');
+      newValidUpto.setHours(0, 0, 0, 0);
+
+      // Check if there's overlap
+      return !(newValidUpto < usEffective || newEffective > usValidUpto);
+    });
+
+    if (overlappingShifts.length > 0 && force) {
+      console.log(`🔄 Smart override: Splitting existing schedules`);
+
+      // ✅ SPLIT LOGIC: Preserve non-overlapping parts
+      const newUpcomingShifts = [];
+
+      for (const existingShift of employee.upcomingShifts) {
+        const usEffective = new Date(existingShift.effectiveFrom);
         usEffective.setHours(0, 0, 0, 0);
-        const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
-        usValidUpto.setHours(0, 0, 0, 0);
-
-        const newEffective = new Date(newEffectiveDate);
-        newEffective.setHours(0, 0, 0, 0);
-        const newValidUpto = newValidUptoDate ? new Date(newValidUptoDate) : new Date('9999-12-31');
-        newValidUpto.setHours(0, 0, 0, 0);
-
-        const isCompletelyBefore = usValidUpto < newEffective;
-        const isCompletelyAfter = usEffective > newValidUpto;
-
-        if (!isCompletelyBefore && !isCompletelyAfter) {
-          console.log(`🗑️ Removing conflicting shift: ${us.shift} (${us.effectiveFrom} to ${us.validUpto})`);
-        }
-
-        return isCompletelyBefore || isCompletelyAfter;
-      });
-
-      console.log(`✅ Removed ${initialCount - employee.upcomingShifts.length} conflicting shifts`);
-
-      if (employee.shiftValidUpto) {
-        const currentValidUpto = new Date(employee.shiftValidUpto);
-        currentValidUpto.setHours(0, 0, 0, 0);
-        const newEffective = new Date(newEffectiveDate);
-        newEffective.setHours(0, 0, 0, 0);
+        const usValidUpto = existingShift.validUpto ? new Date(existingShift.validUpto) : null;
         
-        if (currentValidUpto >= newEffective) {
-          const adjustedValidUpto = new Date(newEffective);
-          adjustedValidUpto.setDate(adjustedValidUpto.getDate() - 1);
-          adjustedValidUpto.setHours(0, 0, 0, 0);
-          employee.shiftValidUpto = adjustedValidUpto;
-          console.log(`✂️ Adjusted current shift validUpto to ${adjustedValidUpto.toISOString()}`);
+        if (usValidUpto) {
+          usValidUpto.setHours(0, 0, 0, 0);
+        }
+
+        const newEffective = new Date(parsedEffectiveFrom);
+        newEffective.setHours(0, 0, 0, 0);
+        const newValidUpto = parsedValidUpto ? new Date(parsedValidUpto) : null;
+        
+        if (newValidUpto) {
+          newValidUpto.setHours(0, 0, 0, 0);
+        }
+
+        // Check if completely before or after
+        const isCompletelyBefore = usValidUpto && usValidUpto < newEffective;
+        const isCompletelyAfter = (!newValidUpto || usEffective > newValidUpto);
+
+        if (isCompletelyBefore || isCompletelyAfter) {
+          // Keep as is
+          newUpcomingShifts.push(existingShift);
+        } else {
+          // ✅ SPLIT THE SCHEDULE
+          
+          // Part 1: Before the override (if exists)
+          if (usEffective < newEffective) {
+            const beforePart = new Date(newEffective);
+            beforePart.setDate(beforePart.getDate() - 1);
+            beforePart.setHours(0, 0, 0, 0);
+            
+            newUpcomingShifts.push({
+              shift: existingShift.shift,
+              effectiveFrom: existingShift.effectiveFrom,
+              validUpto: beforePart,
+              managerId: existingShift.managerId,
+              createdAt: existingShift.createdAt
+            });
+            
+            console.log(`✂️ Created BEFORE part: ${existingShift.shift} from ${existingShift.effectiveFrom} to ${beforePart.toISOString().split('T')[0]}`);
+          }
+
+          // Part 2: After the override (if exists)
+          if (usValidUpto && newValidUpto && usValidUpto > newValidUpto) {
+            const afterPart = new Date(newValidUpto);
+            afterPart.setDate(afterPart.getDate() + 1);
+            afterPart.setHours(0, 0, 0, 0);
+            
+            newUpcomingShifts.push({
+              shift: existingShift.shift,
+              effectiveFrom: afterPart,
+              validUpto: existingShift.validUpto,
+              managerId: existingShift.managerId,
+              createdAt: existingShift.createdAt
+            });
+            
+            console.log(`✂️ Created AFTER part: ${existingShift.shift} from ${afterPart.toISOString().split('T')[0]} to ${existingShift.validUpto}`);
+          }
         }
       }
-    } else {
-      const hasConflict = employee.upcomingShifts.some(us => {
-        const usEffective = new Date(us.effectiveFrom);
-        usEffective.setHours(0, 0, 0, 0);
-        const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
-        usValidUpto.setHours(0, 0, 0, 0);
 
-        const newEffective = new Date(newEffectiveDate);
-        newEffective.setHours(0, 0, 0, 0);
-        const newValidUpto = newValidUptoDate ? new Date(newValidUptoDate) : new Date('9999-12-31');
-        newValidUpto.setHours(0, 0, 0, 0);
-
-        const overlaps = !(newValidUpto < usEffective || newEffective > usValidUpto);
-        return overlaps;
-      });
-
-      if (hasConflict) {
-        return res.status(400).json({ 
-          message: 'Shift schedule conflicts with an existing upcoming shift. Use force mode to override.' 
-        });
-      }
+      employee.upcomingShifts = newUpcomingShifts;
     }
 
-    // Add new upcoming shift
+    // ✅ Add the new override shift
     employee.upcomingShifts.push({
       shift,
       effectiveFrom: parsedEffectiveFrom,
@@ -1593,26 +3105,25 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       createdAt: new Date()
     });
 
+    // Sort by effective date
     employee.upcomingShifts.sort((a, b) => 
       new Date(a.effectiveFrom) - new Date(b.effectiveFrom)
     );
 
-    console.log(`✅ Added new upcoming shift. Total upcoming: ${employee.upcomingShifts.length}`);
+    console.log(`✅ Added override shift. Total upcoming: ${employee.upcomingShifts.length}`);
 
     const updatedEmployee = await employee.save();
 
-   // ✅ NOTIFICATION: Shift Scheduled
+    // Send notification
     try {
       const notificationMessage = `[Shift Scheduled] Your shift has been scheduled to ${shift} from ${parsedEffectiveFrom.toLocaleDateString()} to ${parsedValidUpto ? parsedValidUpto.toLocaleDateString() : 'ongoing'}`;
       
-      // In-app
       await Notification.create({
         userId: employee.employeeId,
         message: notificationMessage,
         read: false,
       });
 
-      // Socket.io
       if (global._io) {
         global._io.to(employee.employeeId).emit('notification', {
           message: notificationMessage,
@@ -1621,9 +3132,7 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
         });
       }
 
-      // 🔔 FCM PUSH
       if (updatedEmployee.fcmToken) {
-        console.log(`📤 Sending FCM to ${updatedEmployee.name}: Shift Scheduled`);
         await sendPushNotification(
           updatedEmployee.fcmToken,
           "Shift Scheduled 📅",
@@ -1641,20 +3150,14 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
       console.warn('Failed to create upcoming shift notification:', notifyErr.message);
     }
 
-
-    // Audit
-    try {
-      await Audit.create({
-        action: 'schedule_future_shift',
-        user: req.user.id,
-        details: `Scheduled future shift ${shift} for employee ${employee.employeeId} from ${parsedEffectiveFrom}`,
-      });
-    } catch (auditErr) {
-      console.warn('Audit logging failed:', auditErr.message);
-    }
+    await Audit.create({
+      action: 'schedule_future_shift',
+      user: req.user.id,
+      details: `Scheduled future shift ${shift} for employee ${employee.employeeId} from ${parsedEffectiveFrom}`,
+    });
 
     res.json({
-      message: 'Shift scheduled successfully',
+      message: 'Shift scheduled successfully (existing schedules preserved)',
       shift: updatedEmployee.shift,
       effectiveFrom: updatedEmployee.shiftEffectiveFrom,
       validUpto: updatedEmployee.shiftValidUpto,
@@ -1667,7 +3170,7 @@ router.patch('/:id/shift', auth, role(['Admin', 'CEO', 'HOD','Employee']), async
 });
 
 // DELETE specific upcoming shift
-router.delete('/:id/upcoming-shifts/:shiftId', auth, role(['Admin', 'CEO', 'HOD']), async (req, res) => {
+router.delete('/:id/upcoming-shifts/:shiftId', auth, role(['Admin', 'CEO', 'HOD','Employee']), async (req, res) => {
   try {
     const employee = await Employee.findById(req.params.id);
     
@@ -2234,11 +3737,15 @@ router.get('/by-department/:departmentId', auth, role(['HOD', 'Admin', 'CEO']), 
       return res.status(404).json({ message: 'Department not found' });
     }
 
-    // Fetch employees in the specified department
-    const employees = await Employee.find({ 
+    // ✅ MODIFY the query to include status filter
+    const query = { 
       department: departmentId,
-      loginType: { $nin: ['CEO', 'Admin'] } // Exclude CEO and Admin
-    }).select('name employeeId');
+      loginType: { $nin: ['CEO', 'Admin'] }
+    };
+    
+    const finalQuery = filterResignedEmployees(query, { includeResigned: false });
+    
+    const employees = await Employee.find(finalQuery).select('name employeeId');
 
     console.log(`Fetched ${employees.length} employees for department ${departmentId} by ${loginType} user ${user.employeeId}`);
     res.json(employees);
@@ -2535,12 +4042,15 @@ router.get('/shift-viewer/data', auth, async (req, res) => {
       departmentFilter = departmentId;
     }
 
-    // Fetch employees with their shifts
-    const employees = await Employee.find({
+   // ✅ ADD THIS: Create query object with resigned filter
+    let query = {
       department: departmentFilter,
-      status: 'Working'
-    })
-    .select('employeeId name designation department shift shiftEffectiveFrom shiftValidUpto upcomingShifts')
+      status: 'Working'  // 👈 This line excludes resigned employees
+    };
+
+    // Fetch employees with their shifts
+    const employees = await Employee.find(query)  // 👈 Use the query object
+    .select('employeeId name designation department shift shiftEffectiveFrom ...')
     .populate('department', 'name')
     .lean();
 
@@ -3251,10 +4761,5 @@ router.post('/leave-balances/reset', auth, role(['Admin']), async (req, res) => 
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
-
-
-
-
-
 
 export default router;

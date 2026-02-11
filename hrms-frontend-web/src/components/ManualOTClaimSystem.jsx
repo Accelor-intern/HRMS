@@ -46,7 +46,9 @@ const ManualOTClaimSystem = () => {
     return { hours, minutes, totalMinutes: hours * 60 + minutes };
   };
 
-  // Calculate OT hours based on new logic
+  // ============================================
+  // FIXED OT CALCULATION LOGIC
+  // ============================================
   const calculateOTHours = (attendance, selectedDate) => {
     if (!attendance || !attendance.timeIn || !attendance.timeOut) {
       return { otHours: 0, otMinutes: 0, isSpecialDay: false, specialDayType: null };
@@ -82,7 +84,6 @@ const ManualOTClaimSystem = () => {
     }
 
     // For regular days: Calculate OT beyond shift hours
-    // Floor the time in to ignore late arrival minutes (as late penalty exists)
     const timeIn = parseTime(attendance.timeIn);
     const timeOut = parseTime(attendance.timeOut);
     
@@ -99,14 +100,29 @@ const ManualOTClaimSystem = () => {
     const shiftStart = parseTime(shiftMatch[1]);
     const shiftEnd = parseTime(shiftMatch[2]);
 
-    // Floor the actual time in to the hour (ignore late arrival minutes)
-    const effectiveTimeIn = {
-      hours: timeIn.hours,
-      minutes: 0,
-      totalMinutes: timeIn.hours * 60
-    };
+    // Calculate effective time in:
+    // - If employee arrives BEFORE shift start: use shift start time (no credit for early arrival)
+    // - If employee arrives AFTER shift start: floor to the hour (avoid double penalty for late arrival)
+    let effectiveTimeIn;
+    
+    if (timeIn.totalMinutes < shiftStart.totalMinutes) {
+      // Early arrival - use shift start time
+      effectiveTimeIn = {
+        hours: shiftStart.hours,
+        minutes: shiftStart.minutes,
+        totalMinutes: shiftStart.totalMinutes
+      };
+    } else {
+      // Late arrival - floor to the hour to avoid double penalty
+      const flooredHour = Math.floor(timeIn.totalMinutes / 60);
+      effectiveTimeIn = {
+        hours: flooredHour,
+        minutes: 0,
+        totalMinutes: flooredHour * 60
+      };
+    }
 
-    // Calculate total work duration
+    // Calculate total work duration from effective time in
     let workMinutes = timeOut.totalMinutes - effectiveTimeIn.totalMinutes;
     if (workMinutes < 0) {
       workMinutes += 24 * 60;
@@ -149,52 +165,53 @@ const ManualOTClaimSystem = () => {
     
     fetchCurrentUser();
   }, []);
-const currentMonthStats = useMemo(() => {
-  const now = new Date();
-  const currentMonth = now.getMonth();
-  const currentYear = now.getFullYear();
 
-  const currentMonthClaims = existingClaims.filter(claim => {
-    const claimDate = new Date(claim.date);
-    return claimDate.getMonth() === currentMonth && 
-           claimDate.getFullYear() === currentYear;
-  });
+  const currentMonthStats = useMemo(() => {
+    const now = new Date();
+    const currentMonth = now.getMonth();
+    const currentYear = now.getFullYear();
 
-  const totalHours = currentMonthClaims.reduce((sum, claim) => sum + (claim.hours || 0), 0);
-  
-  const approvedHours = currentMonthClaims
-    .filter(claim => claim.status.admin === 'Acknowledged')
-    .reduce((sum, claim) => sum + (claim.hours || 0), 0);
+    const currentMonthClaims = existingClaims.filter(claim => {
+      const claimDate = new Date(claim.date);
+      return claimDate.getMonth() === currentMonth && 
+             claimDate.getFullYear() === currentYear;
+    });
 
-  const pendingHours = currentMonthClaims
-    .filter(claim => 
-      claim.status.hod === 'Pending' || 
-      claim.status.hod === 'Submitted' ||
-      (claim.status.hod === 'Approved' && claim.status.ceo === 'Pending') ||
-      (claim.status.ceo === 'Approved' && claim.status.admin === 'Pending')
-    )
-    .reduce((sum, claim) => sum + (claim.hours || 0), 0);
+    const totalHours = currentMonthClaims.reduce((sum, claim) => sum + (claim.hours || 0), 0);
+    
+    const approvedHours = currentMonthClaims
+      .filter(claim => claim.status.admin === 'Acknowledged')
+      .reduce((sum, claim) => sum + (claim.hours || 0), 0);
 
-  const rejectedHours = currentMonthClaims
-    .filter(claim => 
-      claim.status.hod === 'Rejected' || 
-      claim.status.ceo === 'Rejected'
-    )
-    .reduce((sum, claim) => sum + (claim.hours || 0), 0);
+    const pendingHours = currentMonthClaims
+      .filter(claim => 
+        claim.status.hod === 'Pending' || 
+        claim.status.hod === 'Submitted' ||
+        (claim.status.hod === 'Approved' && claim.status.ceo === 'Pending') ||
+        (claim.status.ceo === 'Approved' && claim.status.admin === 'Pending')
+      )
+      .reduce((sum, claim) => sum + (claim.hours || 0), 0);
 
-  const totalClaims = currentMonthClaims.length;
-  const monthName = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+    const rejectedHours = currentMonthClaims
+      .filter(claim => 
+        claim.status.hod === 'Rejected' || 
+        claim.status.ceo === 'Rejected'
+      )
+      .reduce((sum, claim) => sum + (claim.hours || 0), 0);
 
-  return {
-    monthName,
-    totalHours,
-    approvedHours,
-    pendingHours,
-    rejectedHours,
-    totalClaims,
-    currentMonthClaims
-  };
-}, [existingClaims]);
+    const totalClaims = currentMonthClaims.length;
+    const monthName = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
+
+    return {
+      monthName,
+      totalHours,
+      approvedHours,
+      pendingHours,
+      rejectedHours,
+      totalClaims,
+      currentMonthClaims
+    };
+  }, [existingClaims]);
 
   const fetchAttendanceForDate = async (date) => {
     if (!currentUser) return;
@@ -222,7 +239,7 @@ const currentMonthStats = useMemo(() => {
       const data = await response.json();
       
       if (data.success && data.attendance) {
-        // Calculate OT using new logic
+        // Calculate OT using FIXED logic
         const calculatedOT = calculateOTHours(data.attendance, date);
         
         const attendanceRecord = {
@@ -580,7 +597,7 @@ const currentMonthStats = useMemo(() => {
                           </p>
                           {!attendanceData.isSpecialDay && (
                             <p className="text-xs text-gray-500 mt-1">
-                              (Calculated from floored time in)
+                              (Early arrivals use shift start time)
                             </p>
                           )}
                         </div>
@@ -728,11 +745,13 @@ const currentMonthStats = useMemo(() => {
         <div className="mt-6 bg-blue-50 border border-blue-200 rounded-lg p-6">
           <h3 className="font-semibold text-blue-900 mb-3 flex items-center">
             <AlertCircle className="h-5 w-5 mr-2" />
-            Important Information
+            Important Information - UPDATED LOGIC
           </h3>
           <ul className="space-y-2 text-sm text-blue-800">
             <li>• <strong>Sundays & Holidays:</strong> All working hours are counted as OT (in whole hours)</li>
-            <li>• <strong>Regular Days:</strong> OT calculated from floored time-in to avoid double penalty for late arrival</li>
+            <li>• <strong>Regular Days - Early Arrival:</strong> If you arrive BEFORE shift start time, your OT calculation starts from shift start time (no credit for early arrival)</li>
+            <li>• <strong>Regular Days - Late Arrival:</strong> If you arrive AFTER shift start time, your time is floored to the hour to avoid double penalty</li>
+            <li>• <strong>Example:</strong> Shift 09:00-17:30, Arrive 08:54, Leave 18:04 → Effective time: 09:00-18:04 = 0 hours OT (not 1 hour)</li>
             <li>• <strong>Yearly Holidays:</strong> Republic Day (26 Jan), Holi (4 Mar), Independence Day (15 Aug), Gandhi Jayanti (2 Oct), Diwali (7 Nov), Vishwakarma Day (9 Nov), Guru Nanak Jayanti (24 Nov)</li>
             <li>• OT hours are always calculated in whole numbers (e.g., 2 hours, not 2.5 hours)</li>
             <li>• Claims require approval from HOD → CEO → HR acknowledgment</li>

@@ -24,6 +24,7 @@ import CompensatoryClaimsList from '../components/CompensatoryClaimsList';
 import SalaryCompilation from '../components/SalaryCompilation';
 import AWIList from '../components/AWIList';
 import LeaveCount from '../components/LeaveBalanceManager';
+import ManagerManagement from '../components/ManagerManagement';
 
 function Admin() {
   return (
@@ -54,9 +55,7 @@ function Admin() {
           <Route path="/salary-compilation" element={<SalaryCompilation/>} />
           <Route path="/awi-list" element={<AWIList/>} />
           <Route path="/leave-count" element={<LeaveCount/>} />
-          
-
-
+          <Route path="/manager-management" element={<ManagerManagement/>} />
         </Routes>
       </div>
     </div>

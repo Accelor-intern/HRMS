@@ -59,12 +59,17 @@ const fetchTodayData = async () => {
 };
 
 const getLeaveStatus = (leave) => {
-  // ✨ NEW: Handle HR direct entries
+  // ✨ NEW: Emergency leaves are always "Unplanned"
+  if (leave.genre === 'emergency') {
+    return { status: 'Unplanned', color: 'bg-red-100 text-red-800' };
+  }
+
+  // ✨ Handle HR direct entries
   if (leave.hrEntry === true) {
     return { status: 'HR Entry', color: 'bg-blue-100 text-blue-800' };
   }
 
-  // ✨ NEW: Handle approved status directly
+  // ✨ Handle approved status directly
   if (leave.status === 'Approved') {
     return { status: 'Approved', color: 'bg-green-100 text-green-800' };
   }
@@ -79,7 +84,7 @@ const getLeaveStatus = (leave) => {
     }
   }
 
-  // ✨ NEW: Handle pending status
+  // ✨ Handle pending status
   if (leave.status === 'Pending') {
     return { status: 'Pending', color: 'bg-yellow-100 text-yellow-800' };
   }
@@ -87,18 +92,79 @@ const getLeaveStatus = (leave) => {
   return { status: 'Unknown', color: 'bg-gray-100 text-gray-800' };
 };
 
-  const getLeaveDetails = (leave) => {
-    let details = leave.genre.charAt(0).toUpperCase() + leave.genre.slice(1);
-    
-    if (leave.genre === 'half') {
-      details += ` (${leave.fromSession || ''})`;
-    } else if (leave.genre === 'short') {
-      details += ` (${leave.fromSession || leave.toSession || ''})`;
-    } else if (leave.genre === 'multiple') {
-      details += ' Days';
+const getLeaveDetails = (leave) => {
+  console.log('🔍 getLeaveDetails called for:', {
+    employeeId: leave.employeeId,
+    name: leave.name,
+    genre: leave.genre,
+    fromDuration: leave.fromDuration,
+    fromSession: leave.fromSession,
+    from: leave.from,
+    to: leave.to
+  });
+
+  // ✨ FIXED: Handle emergency leaves with proper duration display
+  if (leave.genre === 'emergency') {
+    // ✨ NEW: Determine if it's short or half based on session type
+    if (leave.fromSession) {
+      // Short leave sessions: morning, midday, evening
+      if (['morning', 'midday', 'evening'].includes(leave.fromSession)) {
+        return `Short (${leave.fromSession})`;
+      }
+      // Half leave sessions: forenoon, afternoon
+      else if (['forenoon', 'afternoon'].includes(leave.fromSession)) {
+        return `Half (${leave.fromSession})`;
+      }
     }
     
-    return details;
+    // Check for fromDuration explicitly
+    if (leave.fromDuration === 'half' && leave.fromSession) {
+      return `Half (${leave.fromSession})`;
+    } else if (leave.fromDuration === 'short' && leave.fromSession) {
+      return `Short (${leave.fromSession})`;
+    } else if (leave.fromDuration === 'full') {
+      return 'Full';
+    }
+    
+    // Check if dates are same (single day)
+    if (leave.from && leave.to && leave.from === leave.to) {
+      return 'Single Day';
+    } else if (leave.from && !leave.to) {
+      return 'Single Day';
+    }
+    
+    // Final fallback
+    return 'Emergency';
+  }
+  
+  // Handle other genres normally
+  let details = leave.genre.charAt(0).toUpperCase() + leave.genre.slice(1);
+  
+  if (leave.genre === 'half') {
+    details += ` (${leave.fromSession || ''})`;
+  } else if (leave.genre === 'short') {
+    details += ` (${leave.fromSession || leave.toSession || ''})`;
+  } else if (leave.genre === 'multiple') {
+    details += ' Days';
+  }
+  
+  return details;
+};
+
+  // ✨ NEW: Function to display leave type properly
+  const getLeaveTypeDisplay = (leave) => {
+    // For emergency genre, show the actual leave type (not "Emergency")
+    if (leave.genre === 'emergency') {
+      // If leaveType is "Emergency", show "Unplanned Leave"
+      if (leave.leaveType === 'Emergency') {
+        return 'Unplanned Leave';
+      }
+      // Otherwise show the actual leave type
+      return leave.leaveType;
+    }
+    
+    // For other genres, show the leave type as is
+    return leave.leaveType;
   };
 
  const getOdDetails = (od) => {
@@ -208,47 +274,30 @@ const getLeaveStatus = (leave) => {
               font-size: 12px;
               font-weight: 600;
             }
-              .status-badge {
-            display: inline-block;
-            padding: 4px 12px;
-            border-radius: 12px;
-            font-size: 12px;
-            font-weight: 600;
-          }
-          .status-planned {
-            background-color: #d1fae5;
-            color: #065f46;
-          }
-          .status-approved {
-            background-color: #d1fae5;
-            color: #065f46;
-          }
-          .status-unplanned {
-            background-color: #fee2e2;
-            color: #991b1b;
-          }
-          .status-pending {
-            background-color: #fef3c7;
-            color: #92400e;
-          }
-          /* ✨ NEW: HR Entry status */
-          .status-hr {
-            background-color: #dbeafe;
-            color: #1e40af;
-          }
-          /* Keep for fallback */
-          .status-unknown {
-            background-color: #f3f4f6;
-            color: #4b5563;
-          }
-          
             .status-planned {
+              background-color: #d1fae5;
+              color: #065f46;
+            }
+            .status-approved {
               background-color: #d1fae5;
               color: #065f46;
             }
             .status-unplanned {
               background-color: #fee2e2;
               color: #991b1b;
+            }
+            .status-pending {
+              background-color: #fef3c7;
+              color: #92400e;
+            }
+            /* ✨ HR Entry status */
+            .status-hr {
+              background-color: #dbeafe;
+              color: #1e40af;
+            }
+            .status-unknown {
+              background-color: #f3f4f6;
+              color: #4b5563;
             }
             .no-data {
               text-align: center;
@@ -308,10 +357,10 @@ const getLeaveStatus = (leave) => {
                         <td>${leave.employeeId}</td>
                         <td><strong>${leave.name}</strong></td>
                         <td>${leave.designation}</td>
-                        <td>${leave.leaveType}</td>
+                        <td>${getLeaveTypeDisplay(leave)}</td>
                         <td>${getLeaveDetails(leave)}</td>
                         <td>
-                          <span class="status-badge status-${leaveStatus.status.toLowerCase()}">
+                          <span class="status-badge status-${leaveStatus.status.toLowerCase().replace(' ', '-')}">
                             ${leaveStatus.status}
                           </span>
                         </td>
@@ -505,7 +554,7 @@ const getLeaveStatus = (leave) => {
                             {leave.designation}
                           </td>
                           <td className="border border-gray-300 px-4 py-3 text-sm text-gray-700">
-                            {leave.leaveType}
+                            {getLeaveTypeDisplay(leave)}
                           </td>
                           <td className="border border-gray-300 px-4 py-3 text-sm text-gray-700">
                             {getLeaveDetails(leave)}

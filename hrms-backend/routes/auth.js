@@ -51,6 +51,15 @@ router.post('/login', loginLimiter, async (req, res) => {
       return res.status(400).json({ message: 'User with this email does not exist' });
     }
 
+    // ✅ CHECK IF EMPLOYEE ACCOUNT IS DEACTIVATED (RESIGNED STATUS)
+    if (user.status === 'Resigned') {
+      return res.status(403).json({ 
+        message: 'Your account has been deactivated. Your tenure with the firm has ended and you are no longer an active member. Please contact HR for any queries.',
+        accountStatus: 'deactivated',
+        resignationDate: user.dateOfResigning
+      });
+    }
+
     let isMatch;
     const isHashed = user.password.startsWith('$2'); 
     if (isHashed) {
@@ -93,11 +102,21 @@ router.post('/login', loginLimiter, async (req, res) => {
 router.get('/me', authenticateToken, async (req, res) => {
   try {
     const user = await Employee.findById(req.user.id)
-      .select('_id loginType name email employeeId gender department designation employeeType profilePicture')
+      .select('_id loginType name email employeeId gender department designation employeeType profilePicture status')
      .populate('department', 'name _id'); // populate with name and _id
+    
     if (!user) {
       return res.status(404).json({ message: 'Employee not found' });
     }
+
+    // ✅ ADDITIONAL CHECK: If user is resigned, return deactivated status
+    if (user.status === 'Resigned') {
+      return res.status(403).json({ 
+        message: 'Your account has been deactivated. Your tenure with the firm has ended.',
+        accountStatus: 'deactivated'
+      });
+    }
+
     res.json({
       id: user._id,
       loginType: user.loginType,
@@ -110,6 +129,7 @@ router.get('/me', authenticateToken, async (req, res) => {
       employeeType: user.employeeType,
       loginType: user.loginType, // Added role
       profilePicture: user.profilePicture, //Added Profile Picture
+      status: user.status, // Added status for frontend reference
     });
   } catch (err) {
     console.error('Error fetching user:', err);

@@ -32,91 +32,93 @@ const SetApprovalChain = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [approverSearch, setApproverSearch] = useState([]);
   
-  // ✅ NEW: Batch operation states
+  // ✅ Batch operation states
   const [isBatchMode, setIsBatchMode] = useState(false);
   const [selectedEmployees, setSelectedEmployees] = useState(new Set());
 
+  // ✅ CRITICAL FIX: Two separate lists
+  // 1. visibleEmployees: For showing in employee list (EXCLUDES HR and Dr. Manvjeet)
   const visibleEmployees = useMemo(() => {
-  return employees.filter(emp => 
-    !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
-    !(emp.name === "HR" && emp.employeeId === "123456")
-  );
-}, [employees]);
+    return employees.filter(emp => 
+      !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
+      !(emp.name === "HR" && emp.employeeId === "123456")
+    );
+  }, [employees]);
 
-// ✅ ADD THIS: Visible employees with search filter applied
-const filteredVisibleEmployees = useMemo(() => {
-  return visibleEmployees.filter(emp => 
-    (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
-    (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
-  );
-}, [visibleEmployees, searchTerm]);
+  // 2. allEmployeesForApprovers: For approver dropdown (INCLUDES ALL)
+  const allEmployeesForApprovers = useMemo(() => {
+    return employees; // No filtering - HR and Dr. Manvjeet available as approvers
+  }, [employees]);
 
-// ✅ HELPER: Group employees by department (with pre-filtering)
-const groupByDepartment = () => {
-  const grouped = {};
-  
-  // Use already-filtered employees
-  filteredVisibleEmployees.forEach(emp => {
-    const deptId = emp.department?._id || 'no-department';
-    const deptName = emp.department?.name || 'No Department';
+  // ✅ Visible employees with search filter applied
+  const filteredVisibleEmployees = useMemo(() => {
+    return visibleEmployees.filter(emp => 
+      (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
+      (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
+    );
+  }, [visibleEmployees, searchTerm]);
+
+  // ✅ Group employees by department
+  const groupByDepartment = () => {
+    const grouped = {};
     
-    if (!grouped[deptId]) {
-      grouped[deptId] = {
-        departmentId: deptId,
-        departmentName: deptName,
-        employees: []
-      };
-    }
+    filteredVisibleEmployees.forEach(emp => {
+      const deptId = emp.department?._id || 'no-department';
+      const deptName = emp.department?.name || 'No Department';
+      
+      if (!grouped[deptId]) {
+        grouped[deptId] = {
+          departmentId: deptId,
+          departmentName: deptName,
+          employees: []
+        };
+      }
+      
+      grouped[deptId].employees.push(emp);
+    });
     
-    grouped[deptId].employees.push(emp);
-  });
-  
-  return Object.values(grouped);
-};
+    return Object.values(grouped);
+  };
 
-const getVisibleDeptEmployees = (deptId) => {
-  return filteredVisibleEmployees.filter(emp => emp.department?._id === deptId);
-};
+  const getVisibleDeptEmployees = (deptId) => {
+    return filteredVisibleEmployees.filter(emp => emp.department?._id === deptId);
+  };
 
- // ✅ FIXED: Toggle employee selection for batch
-const toggleEmployeeSelection = (employeeId) => {
-  setSelectedEmployees(prev => {
-    const newSet = new Set(prev);
-    if (newSet.has(employeeId)) {
-      newSet.delete(employeeId);
-    } else {
-      newSet.add(employeeId);
-    }
-    return newSet;
-  });
-};
+  const toggleEmployeeSelection = (employeeId) => {
+    setSelectedEmployees(prev => {
+      const newSet = new Set(prev);
+      if (newSet.has(employeeId)) {
+        newSet.delete(employeeId);
+      } else {
+        newSet.add(employeeId);
+      }
+      return newSet;
+    });
+  };
 
- const selectAllInDepartment = (deptId) => {
-  const deptEmployees = getVisibleDeptEmployees(deptId);
-  
-  setSelectedEmployees(prev => {
-    const newSet = new Set(prev);
-    deptEmployees.forEach(emp => newSet.add(emp._id));
-    return newSet;
-  });
-};
+  const selectAllInDepartment = (deptId) => {
+    const deptEmployees = getVisibleDeptEmployees(deptId);
+    setSelectedEmployees(prev => {
+      const newSet = new Set(prev);
+      deptEmployees.forEach(emp => newSet.add(emp._id));
+      return newSet;
+    });
+  };
 
- // ✅ FIXED: Deselect all VISIBLE employees in department
-const deselectAllInDepartment = (deptId) => {
-  const deptEmployees = getVisibleDeptEmployees(deptId);
-  
-  setSelectedEmployees(prev => {
-    const newSet = new Set(prev);
-    deptEmployees.forEach(emp => newSet.delete(emp._id));
-    return newSet;
-  });
-};
+  const deselectAllInDepartment = (deptId) => {
+    const deptEmployees = getVisibleDeptEmployees(deptId);
+    setSelectedEmployees(prev => {
+      const newSet = new Set(prev);
+      deptEmployees.forEach(emp => newSet.delete(emp._id));
+      return newSet;
+    });
+  };
 
- const isAllSelectedInDepartment = (deptId) => {
-  const deptEmployees = getVisibleDeptEmployees(deptId);
-  if (deptEmployees.length === 0) return false;
-  return deptEmployees.every(emp => selectedEmployees.has(emp._id));
-};
+  const isAllSelectedInDepartment = (deptId) => {
+    const deptEmployees = getVisibleDeptEmployees(deptId);
+    if (deptEmployees.length === 0) return false;
+    return deptEmployees.every(emp => selectedEmployees.has(emp._id));
+  };
 
   useEffect(() => {
     const fetchEmployees = async () => {
@@ -139,7 +141,6 @@ const deselectAllInDepartment = (deptId) => {
         });
 
         if (Array.isArray(response.data)) {
-          // ✅ FIX: Normalize department field (array → single object)
           const normalizedEmployees = response.data.map(emp => ({
             ...emp,
             department: Array.isArray(emp.department) && emp.department.length > 0
@@ -208,19 +209,21 @@ const deselectAllInDepartment = (deptId) => {
     return true;
   };
 
- const getAvailableEmployees = (index) => {
-  return visibleEmployees
-    .filter(emp => {
-      // Exclude the employee being edited (unless batch mode)
-      if (selectedEmployee !== 'batch' && emp._id === selectedEmployee) return false;
-      // Exclude already selected approvers at previous levels
-      return !approvers.slice(0, index).includes(emp._id);
-    })
-    .filter(emp => 
-      (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
-      (emp.employeeId?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || ''))
-    );
-};
+  // ✅ CRITICAL FIX: Changed from visibleEmployees to allEmployeesForApprovers
+  // This makes HR (123456) and Dr. Manvjeet (23005) available in approver dropdown
+  const getAvailableEmployees = (index) => {
+    return allEmployeesForApprovers  // ← THIS IS THE KEY CHANGE
+      .filter(emp => {
+        // Exclude the employee being edited (unless batch mode)
+        if (selectedEmployee !== 'batch' && emp._id === selectedEmployee) return false;
+        // Exclude already selected approvers at previous levels
+        return !approvers.slice(0, index).includes(emp._id);
+      })
+      .filter(emp => 
+        (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
+        (emp.employeeId?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || ''))
+      );
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -242,7 +245,6 @@ const deselectAllInDepartment = (deptId) => {
       });
       toast.success('Approval chain updated successfully!');
       
-      // Refresh employee list
       const response = await axios.get(`${import.meta.env.VITE_APP_API_URL}/employees`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -267,7 +269,6 @@ const deselectAllInDepartment = (deptId) => {
     }
   };
 
-  // ✅ NEW: Handle batch approval chain update
   const handleBatchUpdate = async (e) => {
     e.preventDefault();
     
@@ -293,7 +294,6 @@ const deselectAllInDepartment = (deptId) => {
     try {
       const token = localStorage.getItem('token');
       
-      // ✅ BATCH OPERATION: Update all selected employees
       for (const employeeId of selectedEmployees) {
         try {
           await axios.put(
@@ -313,7 +313,6 @@ const deselectAllInDepartment = (deptId) => {
         }
       }
 
-      // Show results
       if (results.success.length > 0) {
         toast.success(`✅ Updated ${results.success.length} employees successfully!`);
       }
@@ -322,7 +321,6 @@ const deselectAllInDepartment = (deptId) => {
         console.error('Failed updates:', results.failed);
       }
 
-      // Refresh employee list
       const response = await axios.get(`${import.meta.env.VITE_APP_API_URL}/employees`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -335,7 +333,6 @@ const deselectAllInDepartment = (deptId) => {
       }));
       setEmployees(normalizedEmployees);
 
-      // Reset batch mode
       setSelectedEmployee(null);
       setSelectedEmployees(new Set());
       setNumApprovals(1);
@@ -348,14 +345,6 @@ const deselectAllInDepartment = (deptId) => {
     } finally {
       setSaving(false);
     }
-  };
-
-  const formatApprovalChain = (chain) => {
-    if (!chain || chain.length === 0) return 'Not set';
-    return chain
-      .sort((a, b) => a.level - b.level)
-      .map(c => `Level ${c.level}: ${c.approver.name} (${c.approver.employeeId})`)
-      .join(', ');
   };
 
   if (authLoading) return <div>Loading authentication...</div>;
@@ -373,7 +362,6 @@ const deselectAllInDepartment = (deptId) => {
             transition={{ duration: 0.5 }}
             className="space-y-6"
           >
-            {/* ✅ BATCH MODE CONTROLS */}
             <div className="flex items-center justify-between mb-4 p-4 bg-gray-50 rounded-lg">
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-2">
@@ -415,7 +403,6 @@ const deselectAllInDepartment = (deptId) => {
               )}
             </div>
 
-            {/* ✅ SEARCH */}
             <div className="mb-4">
               <Label htmlFor="employeeSearch">Search Employees</Label>
               <Input
@@ -428,16 +415,13 @@ const deselectAllInDepartment = (deptId) => {
               />
             </div>
 
-            {/* ✅ CONDITIONAL RENDERING: Batch Mode vs Normal Mode */}
             {isBatchMode ? (
-              // ========== BATCH MODE: GROUPED BY DEPARTMENT ==========
               <div className="space-y-6">
                 {groupByDepartment().map(group => {
                   const allSelected = isAllSelectedInDepartment(group.departmentId);
                   
                   return (
                     <div key={group.departmentId} className="border rounded-lg overflow-hidden">
-                      {/* Department Header */}
                       <div className="flex items-center justify-between bg-gradient-to-r from-blue-100 to-blue-50 p-4 border-b">
                         <h3 className="font-bold text-lg text-blue-900">
                           {group.departmentName} ({group.employees.length} employees)
@@ -458,7 +442,6 @@ const deselectAllInDepartment = (deptId) => {
                         </Button>
                       </div>
                       
-                      {/* Department Employees Table */}
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -521,7 +504,6 @@ const deselectAllInDepartment = (deptId) => {
                 })}
               </div>
             ) : (
-              // ========== NORMAL MODE: FLAT LIST ==========
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -532,66 +514,56 @@ const deselectAllInDepartment = (deptId) => {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {employees
-                    .filter(emp => 
-                      !(emp.name === "Dr. Manvjeet" && emp.employeeId === "23005") && 
-                      !(emp.name === "HR" && emp.employeeId === "123456")
-                    )
-                    .filter(emp => 
-                      (emp.name?.toLowerCase() || '').includes(searchTerm.toLowerCase()) || 
-                      (emp.employeeId?.toLowerCase() || '').includes(searchTerm.toLowerCase())
-                    )
-                    .map(emp => (
-                      <TableRow key={emp._id}>
-                        <TableCell>{emp.name || 'N/A'}</TableCell>
-                        <TableCell>{emp.employeeId || 'N/A'}</TableCell>
-                        <TableCell>
-                          <Table>
-                            <TableHeader>
+                  {filteredVisibleEmployees.map(emp => (
+                    <TableRow key={emp._id}>
+                      <TableCell>{emp.name || 'N/A'}</TableCell>
+                      <TableCell>{emp.employeeId || 'N/A'}</TableCell>
+                      <TableCell>
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Level</TableHead>
+                              <TableHead>Name</TableHead>
+                              <TableHead>Employee ID</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {emp.approvalChain && emp.approvalChain.length > 0 ? (
+                              emp.approvalChain
+                                .sort((a, b) => a.level - b.level)
+                                .map((c, index) => (
+                                  <TableRow key={index}>
+                                    <TableCell>{c.level}</TableCell>
+                                    <TableCell>{c.approver.name || 'N/A'}</TableCell>
+                                    <TableCell>{c.approver.employeeId || 'N/A'}</TableCell>
+                                  </TableRow>
+                                ))
+                            ) : (
                               <TableRow>
-                                <TableHead>Level</TableHead>
-                                <TableHead>Name</TableHead>
-                                <TableHead>Employee ID</TableHead>
+                                <TableCell colSpan={3}>Not set</TableCell>
                               </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                              {emp.approvalChain && emp.approvalChain.length > 0 ? (
-                                emp.approvalChain
-                                  .sort((a, b) => a.level - b.level)
-                                  .map((c, index) => (
-                                    <TableRow key={index}>
-                                      <TableCell>{c.level}</TableCell>
-                                      <TableCell>{c.approver.name || 'N/A'}</TableCell>
-                                      <TableCell>{c.approver.employeeId || 'N/A'}</TableCell>
-                                    </TableRow>
-                                  ))
-                              ) : (
-                                <TableRow>
-                                  <TableCell colSpan={3}>Not set</TableCell>
-                                </TableRow>
-                              )}
-                            </TableBody>
-                          </Table>
-                        </TableCell>
-                        <TableCell>
-                          <Button 
-                            onClick={() => handleEdit(emp)} 
-                            className="bg-blue-800 text-white hover:bg-blue-900"
-                          >
-                            Edit
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                            )}
+                          </TableBody>
+                        </Table>
+                      </TableCell>
+                      <TableCell>
+                        <Button 
+                          onClick={() => handleEdit(emp)} 
+                          className="bg-blue-800 text-white hover:bg-blue-900"
+                        >
+                          Edit
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  ))}
                 </TableBody>
               </Table>
             )}
           </motion.div>
         )}
 
-        {/* ✅ DIALOG: Single Edit or Batch Update */}
         <Dialog open={!!selectedEmployee} onOpenChange={(open) => !open && setSelectedEmployee(null)}>
-          <DialogContent className="max-w-2xl">
+          <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>
                 {selectedEmployee === 'batch' 
@@ -618,7 +590,14 @@ const deselectAllInDepartment = (deptId) => {
 
               {Array.from({ length: numApprovals }).map((_, index) => (
                 <div key={index}>
-                  <Label htmlFor={`approver${index + 1}`}>{`Approver ${index + 1}`}</Label>
+                  <Label htmlFor={`approver${index + 1}`}>
+                    {`Approver Level ${index + 1}`}
+                    {index > 0 && !approvers[index - 1] && (
+                      <span className="text-xs text-red-500 ml-2">
+                        (Select Level {index} first)
+                      </span>
+                    )}
+                  </Label>
                   <Select
                     value={approvers[index] || ''}
                     onValueChange={(value) => handleApproverChange(index, value)}
@@ -628,12 +607,12 @@ const deselectAllInDepartment = (deptId) => {
                     <SelectTrigger id={`approver${index + 1}`} className="mt-1">
                       <SelectValue placeholder="Select an approver" />
                     </SelectTrigger>
-                    <SelectContent>
-                      <div className="p-2">
+                    <SelectContent className="max-h-[300px]">
+                      <div className="p-2 sticky top-0 bg-white z-10 border-b">
                         <Input
                           type="text"
-                          placeholder="Search..."
-                          className="w-full mb-2"
+                          placeholder="🔍 Search by name or ID..."
+                          className="w-full"
                           onChange={(e) => {
                             const searchTerm = e.target.value;
                             setApproverSearch(prev => {
@@ -643,18 +622,32 @@ const deselectAllInDepartment = (deptId) => {
                             });
                           }}
                           value={approverSearch[index] || ''}
+                          onClick={(e) => e.stopPropagation()}
                         />
                       </div>
-                      {getAvailableEmployees(index)
-                        .filter(emp => 
-                          (emp.name?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || '')) || 
-                          (emp.employeeId?.toLowerCase() || '').includes((approverSearch[index]?.toLowerCase() || ''))
-                        )
-                        .map(emp => (
+                      {getAvailableEmployees(index).length === 0 ? (
+                        <div className="p-4 text-center text-gray-500 text-sm">
+                          No employees available
+                        </div>
+                      ) : (
+                        getAvailableEmployees(index).map(emp => (
                           <SelectItem key={emp._id} value={emp._id}>
-                            {emp.name} ({emp.employeeId})
+                            <div className="flex items-center justify-between w-full gap-2">
+                              <div className="flex flex-col">
+                                <span className="font-medium">{emp.name}</span>
+                                <span className="text-xs text-gray-500">
+                                  ID: {emp.employeeId} {emp.designation && `• ${emp.designation}`}
+                                </span>
+                              </div>
+                              {(emp.employeeId === '123456' || emp.employeeId === '23005') && (
+                                <span className="bg-white-100 text-purple-700 text-xs px-2 py-0.5 rounded font-semibold">
+                                  
+                                </span>
+                              )}
+                            </div>
                           </SelectItem>
-                        ))}
+                        ))
+                      )}
                     </SelectContent>
                   </Select>
                 </div>
@@ -684,40 +677,38 @@ const deselectAllInDepartment = (deptId) => {
           </DialogContent>
         </Dialog>
       </div>
-      {/* ✅ FLOATING UPDATE BUTTON - Appears when employees are selected in batch mode */}
-{isBatchMode && selectedEmployees.size > 0 && (
-  <motion.div
-    initial={{ scale: 0, opacity: 0 }}
-    animate={{ scale: 1, opacity: 1 }}
-    exit={{ scale: 0, opacity: 0 }}
-    className="fixed bottom-8 right-8 z-50 flex flex-col gap-2 items-end"
-  >
-    {/* Info Badge */}
-    <div className="bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg font-semibold">
-      {selectedEmployees.size} employee{selectedEmployees.size > 1 ? 's' : ''} selected
-    </div>
-    
-    {/* Action Buttons */}
-    <div className="flex gap-2">
-      <Button
-        onClick={() => setSelectedEmployees(new Set())}
-        variant="outline"
-        className="shadow-lg hover:shadow-xl bg-white"
-        size="lg"
-      >
-        Clear Selection
-      </Button>
-      <Button
-        onClick={() => setSelectedEmployee('batch')}
-        className="bg-green-600 text-white hover:bg-green-700 shadow-lg hover:shadow-xl"
-        size="lg"
-      >
-        <span className="mr-2">✓</span>
-        Update {selectedEmployees.size} Selected
-      </Button>
-    </div>
-  </motion.div>
-)}
+      
+      {isBatchMode && selectedEmployees.size > 0 && (
+        <motion.div
+          initial={{ scale: 0, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          exit={{ scale: 0, opacity: 0 }}
+          className="fixed bottom-8 right-8 z-50 flex flex-col gap-2 items-end"
+        >
+          <div className="bg-blue-600 text-white px-4 py-2 rounded-full shadow-lg font-semibold">
+            {selectedEmployees.size} employee{selectedEmployees.size > 1 ? 's' : ''} selected
+          </div>
+          
+          <div className="flex gap-2">
+            <Button
+              onClick={() => setSelectedEmployees(new Set())}
+              variant="outline"
+              className="shadow-lg hover:shadow-xl bg-white"
+              size="lg"
+            >
+              Clear Selection
+            </Button>
+            <Button
+              onClick={() => setSelectedEmployee('batch')}
+              className="bg-green-600 text-white hover:bg-green-700 shadow-lg hover:shadow-xl"
+              size="lg"
+            >
+              <span className="mr-2">✓</span>
+              Update {selectedEmployees.size} Selected
+            </Button>
+          </div>
+        </motion.div>
+      )}
     </ContentLayout>
   );
 };

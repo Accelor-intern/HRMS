@@ -25,6 +25,13 @@ const employeeSchema = new mongoose.Schema({
     type: String,
     required: function() { return this.maritalStatus === 'Married'; } 
   },
+  // In Employee.js schema, add this field after managerId:
+
+isManager: {
+  type: Boolean,
+  default: false,
+  index: true  // For faster queries
+},
   emergencyContactName: String,
   emergencyContactNumber: String,
   dateOfJoining: Date,

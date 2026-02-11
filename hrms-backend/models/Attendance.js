@@ -129,7 +129,7 @@ const attendanceSchema = new mongoose.Schema({
     default: null 
   },
 
-//✅ NEW FIELDS FOR ENHANCED TRACKING
+  //✅ NEW FIELDS FOR ENHANCED TRACKING
   isManualEntry: { type: Boolean, default: false },
   manualEntryBy: { type: String }, // HR Employee ID
   manualEntryAt: { type: Date },
@@ -161,6 +161,16 @@ const attendanceSchema = new mongoose.Schema({
   },
   approvalReason: { type: String },
   rejectionReason: { type: String },
+  
+  // ✅ NEW: Edit History Tracking
+  editHistory: [{
+    editedBy: { type: String, required: true }, // Employee ID who made the edit
+    editedAt: { type: Date, default: Date.now },
+    field: { type: String, enum: ['timeIn', 'timeOut'], required: true },
+    oldValue: { type: String }, // Format: HH:MM:SS
+    newValue: { type: String, required: true }, // Format: HH:MM:SS
+    reason: { type: String }
+  }]
 }, { timestamps: true });
 
 // Add unique index to prevent duplicate attendance records
@@ -190,7 +200,5 @@ attendanceSchema.virtual('displayStatus').get(function() {
   
   return { text: status, color: colorCode };
 });
-
-
 
 export default mongoose.models.Attendance || mongoose.model('Attendance', attendanceSchema);

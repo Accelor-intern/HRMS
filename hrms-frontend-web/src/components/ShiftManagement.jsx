@@ -54,7 +54,10 @@ function ShiftManagement() {
 const [showUpcomingShiftsModal, setShowUpcomingShiftsModal] = useState(false);
 const [upcomingShiftsData, setUpcomingShiftsData] = useState([]);
 const [selectedEmployeeForUpcoming, setSelectedEmployeeForUpcoming] = useState(null);
-
+// Add these new states near your other useState declarations
+const [showConflictModal, setShowConflictModal] = useState(false);
+const [conflictData, setConflictData] = useState(null);
+const [pendingAllocation, setPendingAllocation] = useState(null);
   
   const getCalendarDates = () => {
     const dates = [];
@@ -77,12 +80,12 @@ const [selectedEmployeeForUpcoming, setSelectedEmployeeForUpcoming] = useState(n
   const isHoliday = (date) => {
     const holidayList = [
       { month: 0, day: 26 },  // Republic Day
-      { month: 2, day: 14 },  // Holi
+      { month: 2, day: 4 },  // Holi
       { month: 7, day: 15 },  // Independence Day
       { month: 9, day: 2 },   // Gandhi Jayanti
-      { month: 9, day: 21 },  // Diwali
-      { month: 9, day: 22 },  // Vishwakarma Day
-      { month: 10, day: 5 },  // Guru Nanak Jayanti
+      { month: 10, day: 7 },  // Diwali
+      { month: 10, day: 9 },  // Vishwakarma Day
+      { month: 10, day: 24 },  // Guru Nanak Jayanti
     ];
 
     return (
@@ -441,8 +444,6 @@ const fetchAllShiftAllocations = async () => {
   };
 
 const handleAllocationSubmit = async (index) => {
-
-  
   const allocation = allocations.find((a) => a._id === employees[index]._id);
   if (!allocation?.assignedShift || allocation.assignedShift === '') {
     alert('Please select a shift to assign');
@@ -464,7 +465,7 @@ const handleAllocationSubmit = async (index) => {
   }
 
   if (effectiveDate.getTime() === today.getTime()) {
-    const shiftTiming = allocation.assignedShift.match(/KATEX_INLINE_OPEN(\d{2}:\d{2})-/);
+    const shiftTiming = allocation.assignedShift.match(/\((\d{2}:\d{2})-/);
     if (shiftTiming) {
       const [hours, minutes] = shiftTiming[1].split(':').map(Number);
       const shiftStartTime = new Date();
@@ -488,23 +489,62 @@ const handleAllocationSubmit = async (index) => {
     validUpto = validUpto.split('T')[0];
   }
 
-  console.log(`📅 Submitting shift allocation:`);
-  console.log(`   Effective From: ${effectiveFrom}`);
-  console.log(`   Valid Upto: ${validUpto}`);
-
-  // ✅ FIXED: Allow same date for single-day shifts (>= instead of >)
   if (new Date(validUpto + 'T00:00:00.000Z') < new Date(effectiveFrom + 'T00:00:00.000Z')) {
     alert('Valid Upto must be on or after Effective From date');
     return;
   }
 
+  // ✅ NEW: Check for conflicts with upcoming shifts
+  const employee = employees[index];
+  if (employee.upcomingShiftsCount > 0 && effectiveDate > today) {
+    // Fetch upcoming shifts to check for conflicts
+    try {
+      const upcomingShifts = await fetchUpcomingShifts(employee._id);
+      
+      const newEffective = new Date(effectiveFrom + 'T00:00:00.000Z');
+      const newValidUpto = new Date(validUpto + 'T00:00:00.000Z');
+      
+      const conflicts = upcomingShifts.filter(us => {
+        const usEffective = new Date(us.effectiveFrom);
+        const usValidUpto = us.validUpto ? new Date(us.validUpto) : new Date('9999-12-31');
+        
+        // Check for overlap
+        return !(newValidUpto < usEffective || newEffective > usValidUpto);
+      });
+
+      if (conflicts.length > 0) {
+        // Show conflict modal
+        setConflictData({
+          employeeName: employee.name,
+          conflicts: conflicts,
+          newShift: allocation.assignedShift,
+          newEffectiveFrom: effectiveFrom,
+          newValidUpto: validUpto
+        });
+        setPendingAllocation({ allocation, effectiveFrom, validUpto });
+        setShowConflictModal(true);
+        return; // Stop here and wait for user decision
+      }
+    } catch (err) {
+      console.error('Error checking conflicts:', err);
+    }
+  }
+
+  // No conflicts, proceed normally
+  await handleConfirmAllocation({ allocation, effectiveFrom, validUpto }, false);
+};
+
+// ✅ NEW: Separate function to handle the actual allocation
+const handleConfirmAllocation = async (data, forceOverride) => {
+  const { allocation, effectiveFrom, validUpto } = data;
+  
   setSubmitting(true);
   try {
     await api.patch(`/employees/${allocation._id}/shift`, {
       shift: allocation.assignedShift,
       effectiveFrom,
       validUpto,
-      force: true,
+      force: forceOverride, // Use user's choice
       managerId: user?.employeeId
     });
     
@@ -745,6 +785,7 @@ const handleSaveEdit = async (allocation) => {
             <table className="w-full text-sm text-left text-gray-500">
               <thead className="sticky top-0 bg-gray-100">
                 <tr>
+                   <th className="px-4 py-2">Action</th>
                   <th className="px-4 py-2">Employee ID</th>
                   <th className="px-4 py-2">Name</th>
                   <th className="px-4 py-2">Assigned Shift</th>
@@ -752,7 +793,7 @@ const handleSaveEdit = async (allocation) => {
                   <th className="px-4 py-2">No. of Days</th>
                   <th className="px-4 py-2">Valid Upto</th>
                   <th className="px-4 py-2 min-w-[120px]">Upcoming Shifts</th>
-                  <th className="px-4 py-2">Action</th>
+                 
                 </tr>
               </thead>
               <tbody>
@@ -769,6 +810,16 @@ const handleSaveEdit = async (allocation) => {
                   }
                   return (
                     <tr key={emp._id} className="border-b">
+                         <td className="px-4 py-2">
+                        <Button
+                          onClick={() => handleAllocationSubmit(index)}
+                          className="bg-green-600 hover:bg-green-700 text-white mr-2"
+                          size="sm"
+                          disabled={allocation.isSaved}
+                        >
+                          Save
+                        </Button>
+                      </td>
                       <td className="px-4 py-2">{emp.employeeId}</td>
                       <td className="px-4 py-2">{emp.name}</td>
                       <td className="px-4 py-2">
@@ -852,16 +903,7 @@ const handleSaveEdit = async (allocation) => {
     View ({allocation.upcomingShiftsCount || 0})
   </Button>
 </td>
-                      <td className="px-4 py-2">
-                        <Button
-                          onClick={() => handleAllocationSubmit(index)}
-                          className="bg-green-600 hover:bg-green-700 text-white mr-2"
-                          size="sm"
-                          disabled={allocation.isSaved}
-                        >
-                          Save
-                        </Button>
-                      </td>
+                   
                     </tr>
                   );
                 })}
@@ -910,6 +952,7 @@ const handleSaveEdit = async (allocation) => {
             <table className="w-full text-sm text-left text-black table-auto">
               <thead className="sticky top-0 bg-blue-50 text-blue-900 z-10">
                 <tr>
+                   <th className="px-4 py-2 min-w-[100px]">Action</th>
                   <th className="px-4 py-2 min-w-[100px]">Employee ID</th>
                   <th className="px-4 py-2 min-w-[150px]">Name</th>
                   <th className="px-4 py-2 min-w-[200px]">Assigned Shift</th>
@@ -917,12 +960,47 @@ const handleSaveEdit = async (allocation) => {
                   {editMode !== null && <th className="px-4 py-2 min-w-[100px]">No. of Days</th>}
                   <th className="px-4 py-2 min-w-[120px]">Valid Upto</th>
                   <th className="px-4 py-2 min-w-[140px]">Upcoming Shifts</th> {/* ✅ Add this */}
-                  <th className="px-4 py-2 min-w-[100px]">Action</th>
+                 
                 </tr>
               </thead>
               <tbody>
                 {filteredViewAllocations.map((allocation, index) => (
                   <tr key={index} className="border-b">
+                      <td className="px-4 py-2 min-w-[100px]">
+                      {editMode === allocation._id ? (
+                        <div className="flex space-x-2">
+                          <Button
+                            onClick={() => handleSaveEdit(allocation)}
+                            className="bg-green-600 hover:bg-green-700 text-white mr-2"
+                            size="sm"
+                          >
+                            Save
+                          </Button>
+                          <Button
+                            onClick={() => {
+                              setEditMode(null);
+                              setViewAllocations(prev =>
+                                prev.map(a =>
+                                  a._id === allocation._id ? { ...a, noOfDays: a.noOfDays || '' } : a
+                                )
+                              );
+                            }}
+                            className="bg-red-600 hover:bg-red-700 text-white"
+                            size="sm"
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          onClick={() => handleEditAllocation(allocation)}
+                          className="bg-blue-700 hover:bg-blue-600 text-white"
+                          size="sm"
+                        >
+                          Edit
+                        </Button>
+                      )}
+                    </td>
                     <td className="px-4 py-2">{allocation.employeeId}</td>
                     <td className="px-4 py-2">{allocation.name}</td>
                     <td className="px-4 py-2 min-w-[200px] max-w-[200px] overflow-hidden">
@@ -1037,41 +1115,7 @@ const handleSaveEdit = async (allocation) => {
                         View ({allocation.upcomingShiftsCount || 0})
                       </Button>
                     </td>
-                    <td className="px-4 py-2 min-w-[100px]">
-                      {editMode === allocation._id ? (
-                        <div className="flex space-x-2">
-                          <Button
-                            onClick={() => handleSaveEdit(allocation)}
-                            className="bg-green-600 hover:bg-green-700 text-white mr-2"
-                            size="sm"
-                          >
-                            Save
-                          </Button>
-                          <Button
-                            onClick={() => {
-                              setEditMode(null);
-                              setViewAllocations(prev =>
-                                prev.map(a =>
-                                  a._id === allocation._id ? { ...a, noOfDays: a.noOfDays || '' } : a
-                                )
-                              );
-                            }}
-                            className="bg-red-600 hover:bg-red-700 text-white"
-                            size="sm"
-                          >
-                            Cancel
-                          </Button>
-                        </div>
-                      ) : (
-                        <Button
-                          onClick={() => handleEditAllocation(allocation)}
-                          className="bg-blue-700 hover:bg-blue-600 text-white"
-                          size="sm"
-                        >
-                          Edit
-                        </Button>
-                      )}
-                    </td>
+                  
                   </tr>
                 ))}
               </tbody>
@@ -1237,6 +1281,111 @@ const handleSaveEdit = async (allocation) => {
         className="bg-gray-600 hover:bg-gray-700 text-white"
       >
         Close
+      </Button>
+    </DialogFooter>
+  </DialogContent>
+</Dialog>
+{/* Conflict Resolution Modal */}
+<Dialog open={showConflictModal} onOpenChange={setShowConflictModal}>
+  <DialogContent className="max-w-2xl">
+    <DialogHeader>
+      <DialogTitle className="text-red-800">⚠️ Schedule Conflict Detected</DialogTitle>
+    </DialogHeader>
+    <div className="space-y-4">
+      <p className="text-sm text-gray-700">
+        There are existing shift schedules that overlap with your new allocation for{' '}
+        <strong>{conflictData?.employeeName}</strong>:
+      </p>
+      
+      {conflictData?.conflicts && (
+        <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 max-h-60 overflow-y-auto">
+          <h4 className="font-semibold text-sm mb-2">Conflicting Schedules:</h4>
+          <ul className="space-y-2">
+            {conflictData.conflicts.map((conflict, idx) => (
+              <li key={idx} className="text-sm">
+                • <strong>{getShiftDetails(conflict.shift)}</strong>
+                <br />
+                <span className="text-xs text-gray-600 ml-4">
+                  {formatDate(conflict.effectiveFrom)} to {conflict.validUpto ? formatDate(conflict.validUpto) : 'Ongoing'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+        <h4 className="font-semibold text-sm mb-2">New Schedule:</h4>
+        <p className="text-sm">
+          <strong>{getShiftDetails(conflictData?.newShift)}</strong>
+          <br />
+          <span className="text-xs text-gray-600">
+            {formatDate(conflictData?.newEffectiveFrom)} to {conflictData?.newValidUpto ? formatDate(conflictData.newValidUpto) : 'Ongoing'}
+          </span>
+        </p>
+      </div>
+
+      <div className="border-t pt-4">
+        <p className="text-sm font-medium mb-2">How would you like to proceed?</p>
+        <div className="space-y-2">
+          <label className="flex items-start space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+            <input
+              type="radio"
+              name="conflictResolution"
+              value="override"
+              defaultChecked
+              className="mt-1"
+            />
+            <div>
+              <div className="font-medium text-sm">Override All Conflicts</div>
+              <div className="text-xs text-gray-600">
+                Remove all conflicting schedules and apply the new one
+              </div>
+            </div>
+          </label>
+          
+          <label className="flex items-start space-x-3 p-3 border rounded-lg cursor-pointer hover:bg-gray-50">
+            <input
+              type="radio"
+              name="conflictResolution"
+              value="cancel"
+              className="mt-1"
+            />
+            <div>
+              <div className="font-medium text-sm">Cancel New Schedule</div>
+              <div className="text-xs text-gray-600">
+                Keep existing schedules unchanged
+              </div>
+            </div>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <DialogFooter>
+      <Button
+        onClick={() => {
+          setShowConflictModal(false);
+          setConflictData(null);
+          setPendingAllocation(null);
+        }}
+        className="bg-gray-600 hover:bg-gray-700 text-white"
+      >
+        Cancel
+      </Button>
+      <Button
+        onClick={() => {
+          const resolution = document.querySelector('input[name="conflictResolution"]:checked')?.value;
+          if (resolution === 'override' && pendingAllocation) {
+            handleConfirmAllocation(pendingAllocation, true);
+          }
+          setShowConflictModal(false);
+          setConflictData(null);
+          setPendingAllocation(null);
+        }}
+        className="bg-blue-600 hover:bg-blue-700 text-white"
+      >
+        Proceed
       </Button>
     </DialogFooter>
   </DialogContent>

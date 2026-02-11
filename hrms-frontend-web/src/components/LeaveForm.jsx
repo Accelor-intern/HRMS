@@ -54,23 +54,38 @@ function LeaveForm() {
 
   // Updated yearly holidays for 2025
   const FIXED_HOLIDAYS = [
-    { date: "2025-01-26", label: "Republic Day" },
-    { date: "2025-03-14", label: "Holi" },
-    { date: "2025-08-15", label: "Independence Day" },
-    { date: "2025-10-02", label: "Gandhi Jayanti" },
-    { date: "2025-10-21", label: "Diwali" },
-    { date: "2025-10-22", label: "Vishwakarma Jayanti" },
-    { date: "2025-11-05", label: "Guru Nanak Jayanti" },
+{ date: "2026-01-26", label: "Republic Day" },
+  { date: "2026-03-04", label: "Holi" },
+  { date: "2026-08-15", label: "Independence Day" },
+  { date: "2026-10-02", label: "Gandhi Jayanti" },
+  { date: "2026-11-07", label: "Diwali (Saturday)" },
+  { date: "2026-11-09", label: "Vishwakarma Jayanti (Monday)" },
+  { date: "2026-11-24", label: "Guru Nanak Jayanti" },
   ];
 
-  const FORBIDDEN_OCTOBER_DATES = ["2025-10-22", "2025-10-23", "2025-10-24"];
+const FORBIDDEN_DIWALI_WEEKEND_EXTENSION = ["2026-11-06", "2026-11-10"];
 
+// ✅ ADD THIS CONSTANT - Keep it for calendar styling and validation
+const RH_OPTIONS = [
+  { value: "2026-02-16", label: "Maha Shivratri – 16/02/2026" },
+  { value: "2026-03-21", label: "Id-ul-Fitr – 21/03/2026" },
+  { value: "2026-08-28", label: "Rakshabandhan – 28/08/2026" },
+  { value: "2026-09-04", label: "Janmashtami – 04/09/2026" },
+  { value: "2026-10-29", label: "Karva Chauth – 29/10/2026" },
+  { value: "2026-12-25", label: "Christmas – 25/12/2026" },
+];
 
-  const RH_OPTIONS = [
-    { value: "2025-10-09", label: "Karva Chauth – 09/10/2025" },
-    { value: "2025-12-25", label: "Christmas – 25/12/2025" },
-  ];
-
+// ✅ Function to filter RH dates within 3-month window (for dropdown only)
+const getAvailableRHOptions = () => {
+  const today = getToday();
+  const threeMonthsFromToday = today.add(3, 'month');
+  
+  return RH_OPTIONS.filter(holiday => {
+    const holidayDate = dayjs(holiday.value);
+    return holidayDate.isAfter(today, 'day') && 
+           holidayDate.isBefore(threeMonthsFromToday, 'day');
+  });
+};
   // Enhanced shift configurations
   const shiftConfigs = {
     "General (09:00-17:30)": {
@@ -95,6 +110,10 @@ function LeaveForm() {
   const getMinDate = (leaveType, isEmergency) => {
     if (leaveType === "Medical") return getSevenDaysAgo().toISOString().split("T")[0];
     if (leaveType === "Emergency" || isEmergency) return getToday().toISOString().split("T")[0];
+    // ✅ NEW: For Restricted Holidays, enforce 3-month planning window
+  if (leaveType === "Restricted Holidays") {
+    return getTomorrow().toISOString().split("T")[0];
+  }
     return getTomorrow().toISOString().split("T")[0];
   };
 
@@ -102,6 +121,11 @@ function LeaveForm() {
 const getMaxToDate = (fromDate, leaveType, fromDuration, fromSession) => {
   if (!fromDate) return maxDateBase.toISOString().split("T")[0];
   const from = dayjs(fromDate);
+
+if (leaveType === "Restricted Holidays") {
+    const threeMonthsFromToday = getToday().add(3, 'month');
+    return threeMonthsFromToday.toISOString().split("T")[0];
+  }  
   
   if (leaveType === "Medical") {
     return from.add(6, "day").toISOString().split("T")[0];
@@ -332,23 +356,21 @@ useEffect(() => {
     }
   }, [leaveGenre, user._id, leaveSegments]);
 
- // Replace the useEffect for isFormFilled
 useEffect(() => {
   const isFilled = leaveSegments.every(
     (segment) =>
       segment.leaveType &&
       segment.fullDay.from &&
       segment.fullDay.fromDuration &&
-      // From session required for half/short
       (segment.fullDay.fromDuration === "full" || segment.fullDay.fromSession) &&
-      // For multiple/medical, to date is required
       ((leaveGenre !== "multiple" && leaveGenre !== "medical") || segment.fullDay.to) &&
-      // To session required if to duration is half/short
       (!segment.fullDay.to || segment.fullDay.toDuration === "full" || segment.fullDay.toSession) &&
       commonFields.reason &&
       commonFields.chargeGivenTo &&
       commonFields.emergencyContact &&
-      (segment.leaveType !== "Restricted Holidays" || RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday))
+      // ✅ FIXED: Check both filtered and full RH list
+      (segment.leaveType !== "Restricted Holidays" || 
+       RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday))
   );
   setIsFormFilled(isFilled);
 }, [leaveSegments, commonFields, leaveGenre]);
@@ -709,26 +731,23 @@ const validateLeaveDates = (segments) => {
           errors.push({ segmentIndex: index, message: "Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch" });
         }
       }
-      
-      // Special check for October forbidden dates
-      if (calendarDaysSpan >= 3) {
-        const forbiddenDates = [];
-        let current = fromDate.clone();
-        while (current.isBefore(toDate) || current.isSame(toDate, "day")) {
-          const dateStr = current.format("YYYY-MM-DD");
-          if (["2025-10-22", "2025-10-23", "2025-10-24"].includes(dateStr)) {
-            forbiddenDates.push(dateStr);
-          }
-          current = current.add(1, "day");
-        }
-        
-        if (forbiddenDates.length === 3) {
-          errors.push({
-            segmentIndex: index,
-            message: "Cannot take 22, 23, and 24 October in a stretch. These dates are restricted."
-          });
-        }
-      }
+
+      const forbiddenDatesInRange = [];
+let currentCheck = fromDate.clone();
+while (currentCheck.isBefore(toDate) || currentCheck.isSame(toDate, "day")) {
+  const dateStr = currentCheck.format("YYYY-MM-DD");
+  if (FORBIDDEN_DIWALI_WEEKEND_EXTENSION.includes(dateStr)) {
+    forbiddenDatesInRange.push(dateStr);
+  }
+  currentCheck = currentCheck.add(1, "day");
+}
+
+if (forbiddenDatesInRange.length > 0) {
+  errors.push({
+    segmentIndex: index,
+    message: `❌ FORBIDDEN: Cannot take leave on ${forbiddenDatesInRange.join(", ")}. Diwali weekend (7-9 Nov) is already a 3-day break (Sat-Sun-Mon). Taking Friday (6th) or Tuesday (10th) would create a 5-day extended weekend, which is not allowed.`
+  });
+}
     }
 
     // Prevent applying leave only on non-working days (except Medical/RH)
@@ -739,14 +758,21 @@ const validateLeaveDates = (segments) => {
       });
     }
 
-    if (segment.leaveType === "Restricted Holidays") {
-      if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
-        errors.push({ segmentIndex: index, message: "Selected date is not a valid restricted holiday." });
-      }
-      if (segment.fullDay.from !== segment.restrictedHoliday) {
-        errors.push({ segmentIndex: index, message: "Restricted holiday date must match the selected holiday." });
-      }
-    }
+  if (segment.leaveType === "Restricted Holidays") {
+  // ✅ Use RH_OPTIONS constant (not the function)
+  if (!RH_OPTIONS.some((h) => h.value === segment.restrictedHoliday)) {
+    errors.push({ 
+      segmentIndex: index, 
+      message: "Selected date is not a valid restricted holiday." 
+    });
+  }
+  if (segment.fullDay.from !== segment.restrictedHoliday) {
+    errors.push({ 
+      segmentIndex: index, 
+      message: "Restricted holiday date must match the selected holiday." 
+    });
+  }
+}
   });
 
   return errors;
@@ -938,7 +964,10 @@ const getAvailableLeaveTypes = (genre) => {
       );
       if (validFullEntries.length > 0) types.push("Compensatory");
     }
-    if (leaveBalances.restrictedHolidays > 0) types.push("Restricted Holidays");
+   // ✅ FIXED: Only show RH if balance > 0 AND dates available within 3 months
+  if (leaveBalances.restrictedHolidays > 0 && getAvailableRHOptions().length > 0) {
+    types.push("Restricted Holidays");
+  }
     if (leaveBalances.paidLeaves >= 0) types.push("Casual or LWP");
   } else if (genre === "medical") {
     // ✅ Medical leave only for confirmed employees
@@ -1050,9 +1079,28 @@ const handleSegmentChange = (index, e) => {
         return prev;
       }
       newSegments[index][name] = file;
-    } else {
-      newSegments[index][name] = value;
+  // Find the handleSegmentChange function and UPDATE the restrictedHoliday handling:
+
+} else if (name === "restrictedHoliday" && value) {
+  // When RH date is selected, sync ALL related fields
+  console.log("🎯 RH Selected:", value);
+  
+  newSegments[index] = {
+    ...newSegments[index],
+    restrictedHoliday: value,
+    fullDay: {
+      ...newSegments[index].fullDay,
+      from: value,      // Set from date to RH date
+      to: value,        // Set to date to RH date (same day)
+      fromDuration: "full",  // RH is always full day
+      toDuration: "full",
+      fromSession: "",
+      toSession: ""
     }
+  };
+  
+  console.log("📝 Updated segment:", newSegments[index]);
+}
     return newSegments;
   });
 };
@@ -1161,10 +1209,11 @@ const calculateLeaveBreakdown = (segments) => {
       const entry = compensatoryEntries.find((e) => e._id === segment.compensatoryEntryId);
       data.push(entry ? `${new Date(entry.date).toLocaleDateString()} - ${entry.hours} hours` : "", segment.projectDetails);
     }
-    if (segment.leaveType === "Restricted Holidays") {
-      const holiday = RH_OPTIONS.find((h) => h.value === segment.restrictedHoliday);
-      data.push(holiday ? holiday.label : "");
-    }
+  if (segment.leaveType === "Restricted Holidays") {
+  // ✅ FIXED: Use RH_OPTIONS constant
+  const holiday = RH_OPTIONS.find((h) => h.value === segment.restrictedHoliday);
+  data.push(holiday ? holiday.label : "");
+}
     if (segment.leaveType === "Medical") {
       data.push(segment.medicalCertificate ? "Uploaded" : "Not Uploaded");
     }
@@ -1203,22 +1252,51 @@ const tileDisabled = ({ date }) => {
   );
 };
 
-  const tileClassName = ({ date }) => {
-    const dateStr = dayjs(date).format("YYYY-MM-DD");
-    if (date.getDay() === 0 || FIXED_HOLIDAYS.some((h) => h.date === dateStr)) {
-      return "bg-red-200 border border-red-400";
-    }
-    if (RH_OPTIONS.some((h) => h.value === dateStr)) {
-      return "bg-purple-200 border border-purple-400";
-    }
-    return null;
-  };
+const tileClassName = ({ date, view }) => {
+  // Only apply styling to month view (day tiles)
+  if (view !== 'month') return null;
+  
+  const dateStr = dayjs(date).format("YYYY-MM-DD");
+  const classes = [];
+
+  // Priority 1: Forbidden Diwali dates (highest priority)
+  if (FORBIDDEN_DIWALI_WEEKEND_EXTENSION.includes(dateStr)) {
+    classes.push("forbidden-date");
+    return classes.join(" ");
+  }
+
+  // Priority 2: RH dates (purple)
+  if (RH_OPTIONS.some((h) => h.value === dateStr)) {
+    classes.push("rh-date");
+    return classes.join(" ");
+  }
+
+  // Priority 3: Sunday or Fixed Holiday (red)
+  if (date.getDay() === 0 || FIXED_HOLIDAYS.some((h) => h.date === dateStr)) {
+    classes.push("holiday-date");
+    return classes.join(" ");
+  }
+
+  return null;
+};
+
+
 
 const handleSubmit = async (e) => {
   e.preventDefault();
   if (submitting) return;
 
-  console.log("handleSubmit triggered!"); // Diagnostic log to confirm submission
+  console.log("📤 Submitting Leave Data:", {
+    segments: leaveSegments.map(s => ({
+      leaveType: s.leaveType,
+      restrictedHoliday: s.restrictedHoliday,
+      from: s.fullDay.from,
+      to: s.fullDay.to,
+      fromDuration: s.fullDay.fromDuration
+    })),
+    genre: leaveGenre,
+    reason: commonFields.reason
+  });
 
   setSubmitting(true);
   setValidationErrors([]);
@@ -1546,7 +1624,7 @@ if (window.confirm(successMessage)) {
                       <div key={index} className="bg-muted/20 p-6 rounded-lg border border-border space-y-6">
                         <div className="flex justify-between items-center">
                           <h3 className="text-lg font-semibold text-primary">
-                            {segment.isEmergency ? "Emergency Leave" : `Leave Segment ${index + 1}`}
+                            {segment.isEmergency ? "Unplanned Leave" : `Leave Segment ${index + 1}`}
                             {leaveGenre === "multiple" && (
                               <span className="text-sm font-normal text-muted-foreground ml-2">
                                 (Total: {calculateTotalWorkingDays(leaveSegments).toFixed(2)} days)
@@ -1586,22 +1664,59 @@ if (window.confirm(successMessage)) {
                             </Select>
                           </div>
 
+                 {segment.leaveType === "Restricted Holidays" && (
+  <div className="space-y-2">
+    <Label className="text-sm font-medium">
+      Restricted Holiday <span className="text-destructive text-red-700">*</span>
+    </Label>
+    <Select
+      value={segment.restrictedHoliday}
+      onValueChange={(value) =>
+        handleSegmentChange(index, { target: { name: "restrictedHoliday", value } })
+      }
+    >
+      <SelectTrigger>
+        <SelectValue placeholder="Select restricted holiday" />
+      </SelectTrigger>
+      <SelectContent>
+        {/* ✅ REPLACE RH_OPTIONS with getAvailableRHOptions() */}
+        {getAvailableRHOptions().map((holiday) => (
+          <SelectItem key={holiday.value} value={holiday.value}>
+            {holiday.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+    {/* ✅ ADD helpful message */}
+    <p className="text-xs text-muted-foreground">
+      📅 RH leaves can only be planned up to 3 months in advance
+    </p>
+  </div>
+)}
                           <div className="space-y-2">
                             <Label className="text-sm font-medium">
                               From Date <span className="text-destructive text-red-700">*</span>
                             </Label>
-                          {/* Add required attribute to key fields */}
-<Input
-  type="date"
-  value={segment.fullDay.from}
-  onChange={(e) => handleSegmentChange(index, { target: { name: "fullDay.from", value: e.target.value } })}
-  min={getMinDate(segment.leaveType, segment.isEmergency)}
-  max={segment.isEmergency ? getToday().format('YYYY-MM-DD') : maxDateBase.toISOString().split("T")[0]}
-  disabled={segment.isEmergency}
-  required
-/>
-
-{/* Similarly add required to other critical fields */}
+                            {segment.leaveType === "Restricted Holidays" ? (
+                              /* Read-only display — date is driven by RH selection above */
+                              <div className="flex items-center h-10 px-3 rounded-md border border-input bg-muted text-sm text-muted-foreground">
+                                {segment.fullDay.from
+                                  ? dayjs(segment.fullDay.from).format("DD MMM YYYY")
+                                  : "Select a holiday above"}
+                              </div>
+                            ) : (
+                              <Input
+                                type="date"
+                                value={segment.fullDay.from}
+                                onChange={(e) =>
+                                  handleSegmentChange(index, { target: { name: "fullDay.from", value: e.target.value } })
+                                }
+                                min={getMinDate(segment.leaveType, segment.isEmergency)}
+                                max={segment.isEmergency ? getToday().format('YYYY-MM-DD') : maxDateBase.toISOString().split("T")[0]}
+                                disabled={segment.isEmergency}
+                                required
+                              />
+                            )}
                           </div>
 
                        {/* Enhanced duration selection - REPLACE existing duration select */}
@@ -1646,7 +1761,7 @@ if (window.confirm(successMessage)) {
 )}
 
    {/* Session selection - REPLACE EXISTING SESSION SELECT */}
-{((leaveGenre === "short" || leaveGenre === "half" || leaveGenre === "multiple") || segment.isEmergency) && 
+{((leaveGenre === "short" || leaveGenre === "half" || leaveGenre === "multiple" || leaveGenre === "emergency") || segment.isEmergency) && 
  (segment.fullDay.fromDuration === "half" || segment.fullDay.fromDuration === "short") && (
   <div className="space-y-2">
     <Label className="text-sm font-medium">
@@ -1666,8 +1781,25 @@ if (window.confirm(successMessage)) {
           const effectiveShift = getEffectiveShiftForDate(segment.fullDay.from);
           const config = shiftConfigs[effectiveShift];
           
+        if (leaveGenre === "emergency" || segment.isEmergency) {
+            if (segment.fullDay.fromDuration === "half" && config?.half) {
+              return (
+                <>
+                  <SelectItem value="forenoon">{config.half.forenoon}</SelectItem>
+                  <SelectItem value="afternoon">{config.half.afternoon}</SelectItem>
+                </>
+              );
+            } else if (segment.fullDay.fromDuration === "short" && config?.short) {
+              return (
+                <>
+                  <SelectItem value="morning">{config.short.morning}</SelectItem>
+                  <SelectItem value="evening">{config.short.evening}</SelectItem>
+                </>
+              );
+            }
+          }
           // For MULTIPLE days leave - restrict to afternoon/evening for from date
-          if (leaveGenre === "multiple") {
+          else if (leaveGenre === "multiple") {
             if (segment.fullDay.fromDuration === "half" && config?.half) {
               return (
                 <SelectItem value="afternoon">{config.half.afternoon}</SelectItem>
@@ -1700,6 +1832,8 @@ if (window.confirm(successMessage)) {
         })()}
       </SelectContent>
     </Select>
+
+    
   </div>
 )}
  {/* Update To Date input - REPLACE EXISTING */}
@@ -2025,27 +2159,6 @@ if (window.confirm(successMessage)) {
   </div>
 )}
 
-                          {segment.leaveType === "Restricted Holidays" && (
-                            <div className="md:col-span-2 lg:col-span-3 space-y-2">
-                              <Label className="text-sm font-medium">Restricted Holiday</Label>
-                              <Select
-                                value={segment.restrictedHoliday}
-                                onValueChange={(value) => handleSegmentChange(index, { target: { name: "restrictedHoliday", value } })}
-                              >
-                                <SelectTrigger>
-                                  <SelectValue placeholder="Select restricted holiday" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                  {RH_OPTIONS.map((holiday) => (
-                                    <SelectItem key={holiday.value} value={holiday.value}>
-                                      {holiday.label}
-                                    </SelectItem>
-                                  ))}
-                                </SelectContent>
-                              </Select>
-                            </div>
-                          )}
-
                           {segment.leaveType === "Medical" && segment.fullDay.fromDuration === "full" && (
                             <div className="md:col-span-2 lg:col-span-3 space-y-2">
                               <Label className="text-sm font-medium">
@@ -2250,64 +2363,128 @@ if (window.confirm(successMessage)) {
                     {showLeaveRules ? "Hide Leave Rules" : "View Leave Rules"}
                   </Button>
                   {showLeaveRules && (
-                    <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
-                      <div className="space-y-2">
-                        <p><strong>General Leave Rules:</strong></p>
-                        <p>1. Plan leaves in advance for more than two consecutive days.</p>
-                        <p>2. Max 3 consecutive days allowed, including Sundays and yearly holidays.</p>
-                        <p>3. <strong>Forbidden patterns:</strong> Monday-Tuesday-Wednesday or Thursday-Friday-Saturday stretches.</p>
-                        <p>4. Leave deductions: Short (0.25), Half (0.5), Full (1.0) from available balance.</p>
-                        <p>5. Insufficient paid leaves are counted as unpaid (LWP).</p>
-                        
-                     <p><strong>Unplanned Leave:</strong></p>
-<p>6. Only for current date, must be enabled by HOD.</p>
-<p>7. Can be applied anytime on the same day (no time restrictions).</p>
-<p>8. Balance will be deducted based on leave type selected.</p>
-                        <p><strong>Shift-based Rules:</strong></p>
-                        <p>9. Short leave (0.25 day) only available during General shift periods.</p>
-                        <p>10. Half day sessions vary by shift timings.</p>
-                        
-                        <p><strong>Special Leave Types:</strong></p>
-                        <p>11. Medical leaves up to 7 days, including Sundays/holidays, ±7 days from today.</p>
-                        <p>12. One Restricted Holiday per year (Karva Chauth or Christmas).</p>
-                        <p>13. Compensatory leaves earned from overtime work.</p>
-                        
-                        <p><strong>Important Notes:</strong></p>
-                        <p>14. Leaves are not encashable.</p>
-                        <p>15. No leaves during notice period.</p>
-                        <p>16. Past dates disabled except for medical/emergency leaves.</p>
-                        <p>17. Sundays and yearly holidays count towards 3-day limit but no deduction.</p>
-                      </div>
-                    </div>
-                  )}
+  <div className="max-h-64 overflow-y-auto space-y-2 text-xs">
+    <div className="space-y-2">
+      <p><strong>General Leave Rules:</strong></p>
+      <p>1. Plan leaves in advance for more than two consecutive days.</p>
+      <p>2. Max 3 consecutive days allowed, including Sundays and yearly holidays.</p>
+      <p>3. <strong>Forbidden patterns:</strong> Monday-Tuesday-Wednesday or Thursday-Friday-Saturday stretches.</p>
+      {/* UPDATED RULE #4 */}
+      <p>4. ❌ <strong className="text-red-600">CRITICAL: Nov 6 (Fri) and Nov 10 (Tue) are FORBIDDEN.</strong> Diwali weekend (Sat 7 - Sun 8 - Mon 9) is already a 3-day break. Taking adjacent days would create a 5-day extended weekend.</p>
+      <p>5. Leave deductions: Short (0.25), Half (0.5), Full (1.0) from available balance.</p>
+      <p>6. Insufficient paid leaves are counted as unpaid (LWP).</p>
+      
+      <p><strong>Unplanned Leave:</strong></p>
+      <p>7. Only for current date, must be enabled by HOD.</p>
+      <p>8. Can be applied anytime on the same day (no time restrictions).</p>
+      <p>9. Balance will be deducted based on leave type selected.</p>
+      
+      <p><strong>Shift-based Rules:</strong></p>
+      <p>10. Short leave (0.25 day) only available during General shift periods.</p>
+      <p>11. Half day sessions vary by shift timings.</p>
+      
+      <p><strong>Special Leave Types:</strong></p>
+      <p>12. Medical leaves up to 7 days, including Sundays/holidays, ±7 days from today.</p>
+      <p>13. <strong>Restricted Holidays:</strong> One per year (choice of 6 dates). Can only be planned up to 3 months in advance.</p>
+      <p>14. Compensatory leaves earned from overtime work.</p>
+      
+      <p><strong>Important Notes:</strong></p>
+      <p>15. Leaves are not encashable.</p>
+      <p>16. No leaves during notice period.</p>
+      <p>17. Past dates disabled except for medical/emergency leaves.</p>
+      <p>18. Sundays and yearly holidays count towards 3-day limit but no deduction.</p>
+    </div>
+  </div>
+)}
                 </CardContent>
               </Card>
 
-              <Card className="shadow-lg">
-                <CardContent className="p-6">
-                  <h4 className="text-lg font-semibold text-primary mb-4">Calendar</h4>
-                  <Calendar
-                    minDate={istTime}
-                    tileDisabled={tileDisabled}
-                    tileClassName={tileClassName}
-                    className="w-full text-xs"
-                  />
-                  <div className="mt-4 space-y-2 text-xs">
-                    <div className="flex items-center space-x-2">
-                      <div className="w-3 h-3 bg-red-200 border border-red-400 rounded"></div>
-                      <span>Yearly Holiday (YH) / Sunday</span>
-                    </div>
-                    <div className="flex items-center space-x-2">
-                      <div className="w-3 h-3 bg-purple-200 border border-purple-400 rounded"></div>
-                      <span>Restricted Holiday (RH)</span>
-                    </div>
-                    <p className="text-xs text-muted-foreground mt-2">
-                      <strong>Yearly Holidays 2025:</strong> Republic Day (26-Jan), Holi (14-Mar), Independence Day (15-Aug), 
-                      Gandhi Jayanti (2-Oct), Diwali (21-Oct), Vishwakarma Jayanti (22-Oct), Guru Nanak Jayanti (5-Nov)
-                    </p>
-                  </div>
-                </CardContent>
-              </Card>
+       <Card className="shadow-lg" style={{ overflow: 'visible' }}>
+  <CardContent className="p-1" style={{ overflow: 'visible' }}>
+    <h4 className="text-lg font-semibold text-primary mb-4">Calendar</h4>
+    <Calendar
+      minDate={istTime}
+      tileDisabled={tileDisabled}
+      tileClassName={tileClassName}
+      className="w-full text-xs leave-calendar"
+    />
+    
+    {/* LEGEND SECTION */}
+    <div className="mt-4 space-y-2 text-xs">
+      <div className="flex items-center space-x-2">
+        <div className="w-3 h-3 bg-red-200 border border-red-400 rounded"></div>
+        <span>Yearly Holiday (YH) / Sunday</span>
+      </div>
+      <div className="flex items-center space-x-2">
+        <div className="w-3 h-3 bg-purple-200 border border-purple-400 rounded"></div>
+        <span>Restricted Holiday (RH)</span>
+      </div>
+      <div className="flex items-center space-x-2">
+        <div className="w-3 h-3 bg-orange-300 border border-orange-600 rounded"></div>
+        <span>⚠️ Forbidden (Diwali Weekend Extension)</span>
+      </div>
+    </div>
+
+    {/* YEARLY HOLIDAYS LIST */}
+    <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg">
+      <p className="text-xs font-semibold text-red-800 mb-2">
+        📅 Yearly Holidays (YH) 2026:
+      </p>
+      <ul className="text-xs text-red-700 space-y-1">
+        {FIXED_HOLIDAYS.map((holiday, idx) => (
+          <li key={idx} className="flex items-center">
+            <span className="w-2 h-2 bg-red-400 rounded-full mr-2"></span>
+            {holiday.label} ({dayjs(holiday.date).format("DD MMM")})
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    {/* RESTRICTED HOLIDAYS LIST - NEW */}
+    <div className="mt-3 p-3 bg-purple-50 border border-purple-200 rounded-lg">
+      <p className="text-xs font-semibold text-purple-800 mb-2">
+        🎯 Restricted Holidays (RH) 2026 - Choose 1 per year:
+      </p>
+      <ul className="text-xs text-purple-700 space-y-1">
+        {RH_OPTIONS.map((holiday, idx) => {
+          const isAvailable = getAvailableRHOptions().some(h => h.value === holiday.value);
+          const holidayDate = dayjs(holiday.value);
+          const isPast = holidayDate.isBefore(getToday(), 'day');
+          
+          return (
+            <li key={idx} className={`flex items-center ${isPast ? 'opacity-50 line-through' : ''}`}>
+              <span className={`w-2 h-2 rounded-full mr-2 ${
+                isPast ? 'bg-gray-400' : 
+                isAvailable ? 'bg-purple-500' : 'bg-purple-300'
+              }`}></span>
+              {holiday.label}
+              {isPast && <span className="ml-2 text-gray-500">(Past)</span>}
+              {!isPast && !isAvailable && <span className="ml-2 text-purple-400">(Beyond 3-month window)</span>}
+              {isAvailable && <span className="ml-2 text-green-600">✓ Available</span>}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs text-purple-600 mt-2 italic">
+        ℹ️ RH can only be planned up to 3 months in advance
+      </p>
+    </div>
+
+    {/* FORBIDDEN DATES WARNING */}
+    <div className="mt-3 p-3 bg-orange-50 border border-orange-200 rounded-lg">
+      <p className="text-xs font-bold text-orange-800">
+        ❌ FORBIDDEN DATES - Diwali Weekend Protection:
+      </p>
+      <ul className="text-xs text-orange-700 mt-1 space-y-1">
+        <li>• Nov 6, 2026 (Friday) - Before Diwali weekend</li>
+        <li>• Nov 10, 2026 (Tuesday) - After Diwali weekend</li>
+      </ul>
+      <p className="text-xs text-orange-600 mt-1 italic">
+        Diwali weekend (7-9 Nov) is already a 3-day break. Taking adjacent days would create a 5-day extended weekend.
+      </p>
+    </div>
+  </CardContent>
+</Card>
             </div>
           </div>
         </div>

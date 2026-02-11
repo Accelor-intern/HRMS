@@ -11,8 +11,11 @@ import ContentLayout from './ContentLayout';
 import * as XLSX from 'xlsx';
 
 const EXCEL_HEADERS = [
-  'employeeId', 'userId', 'name', 'email', 'password', 'gender', 'designation', 'department'
+  'employeeId', 'userId', 'name', 'email', 'password', 'gender', 'designation', 'department', 'managerId'
 ];
+
+// ✅ Helper to handle empty/null values in Select
+const NONE_VALUE = '_none_';
 
 function EmployeeForm() {
   const navigate = useNavigate();
@@ -38,6 +41,7 @@ function EmployeeForm() {
     emergencyContactNumber: '',
     dateOfJoining: '',
     reportingManager: '',
+    managerId: '',
     status: '',
     dateOfResigning: '',
     employeeType: '',
@@ -62,6 +66,7 @@ function EmployeeForm() {
     basic: '',
     inHand: '',
   });
+  
   const [files, setFiles] = useState({
     profilePicture: null,
     tenthTwelfthDocs: null,
@@ -75,12 +80,13 @@ function EmployeeForm() {
     medicalCertificate: null,
     backgroundVerification: null,
   });
+  
   const [departments, setDepartments] = useState([]);
-  const [managers, setManagers] = useState([]);
+  const [reportingManagers, setReportingManagers] = useState([]);
+  const [directManagers, setDirectManagers] = useState([]);
   const [errors, setErrors] = useState({});
   const [loading, setLoading] = useState(false);
 
-  // Excel upload state
   const [excelFile, setExcelFile] = useState(null);
   const [excelUploadResult, setExcelUploadResult] = useState(null);
   const [excelUploading, setExcelUploading] = useState(false);
@@ -88,20 +94,35 @@ function EmployeeForm() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [deptRes, empRes] = await Promise.all([
+        const [deptRes, allEmployeesRes] = await Promise.all([
           api.get('/departments'),
-          api.get('/employees')
+          api.get('/employees'),
         ]);
-        setDepartments(deptRes.data);
-        setManagers(empRes.data.filter(emp => ['HOD', 'Admin', 'CEO'].includes(emp.loginType)));
+        
+        setDepartments(deptRes.data.filter(d => d._id && d._id.trim() !== ''));
+        
+        const reportingMgrs = allEmployeesRes.data.filter(emp => 
+          ['HOD', 'Admin', 'CEO'].includes(emp.loginType) && emp._id && emp._id.trim() !== ''
+        );
+        setReportingManagers(reportingMgrs);
+        
+        // For direct managers - employees with isManager: true or specific roles
+        try {
+          const managersRes = await api.get('/employees/managers-list');
+          setDirectManagers(managersRes.data.filter(m => m._id && m.employeeId));
+        } catch (err) {
+          // Fallback: use all employees as potential managers
+          setDirectManagers(allEmployeesRes.data.filter(m => m._id && m.employeeId));
+        }
+        
       } catch (err) {
         console.error('Error fetching data:', err);
+        setErrors({ fetch: 'Failed to load departments or managers' });
       }
     };
     fetchData();
   }, []);
 
-  // Excel template download
   const handleDownloadTemplate = () => {
     const ws = XLSX.utils.aoa_to_sheet([EXCEL_HEADERS]);
     const wb = XLSX.utils.book_new();
@@ -109,7 +130,6 @@ function EmployeeForm() {
     XLSX.writeFile(wb, "employee_upload_template.xlsx");
   };
 
-  // Excel upload
   const handleExcelUpload = async () => {
     if (!excelFile) {
       setErrors({ excel: 'Please select an Excel file' });
@@ -151,18 +171,51 @@ function EmployeeForm() {
     }
   };
 
+  // ✅ FIXED: Handle select change with NONE_VALUE conversion
   const handleSelectChange = (name, value) => {
-    setForm({ ...form, [name]: value });
+    // Convert NONE_VALUE back to empty string for storage
+    const actualValue = value === NONE_VALUE ? '' : value;
+    
+    setForm({ ...form, [name]: actualValue });
     setErrors({ ...errors, [name]: '' });
 
-    if (name === 'status' && value !== 'Working') {
-      setForm(prev => ({ ...prev, employeeType: '', probationPeriod: '', confirmationDate: '', serviceAgreement: '' }));
-    } else if (name === 'employeeType' && value !== 'Probation') {
-      setForm(prev => ({ ...prev, probationPeriod: '', confirmationDate: '' }));
-      if (value !== 'OJT') {
+    if (name === 'status' && actualValue !== 'Working') {
+      setForm(prev => ({ 
+        ...prev, 
+        [name]: actualValue,
+        employeeType: '', 
+        probationPeriod: '', 
+        confirmationDate: '', 
+        serviceAgreement: '' 
+      }));
+    } else if (name === 'employeeType' && actualValue !== 'Probation') {
+      setForm(prev => ({ 
+        ...prev, 
+        [name]: actualValue,
+        probationPeriod: '', 
+        confirmationDate: '' 
+      }));
+      if (actualValue !== 'OJT') {
         setForm(prev => ({ ...prev, serviceAgreement: '' }));
       }
+    } else if (name === 'paymentType' && actualValue !== 'Bank Transfer') {
+      setForm(prev => ({ 
+        ...prev, 
+        [name]: actualValue,
+        bankName: '', 
+        bankBranch: '', 
+        accountNumber: '', 
+        ifscCode: '' 
+      }));
     }
+  };
+
+  // ✅ Helper to get Select value (converts empty string to NONE_VALUE for display)
+  const getSelectValue = (value, allowNone = false) => {
+    if (allowNone && (!value || value === '')) {
+      return NONE_VALUE;
+    }
+    return value || '';
   };
 
   const handleFileChange = (e) => {
@@ -202,9 +255,13 @@ function EmployeeForm() {
       if (form.status === 'Working' && form.employeeType === 'OJT' && (!form.serviceAgreement || form.serviceAgreement.trim() === '')) {
         newErrors.serviceAgreement = 'Service Agreement is required';
       }
-      if (form.email && !/\S+@\S+\.\S+/.test(form.email)) {
-        newErrors.email = 'Valid email is required';
-      }
+    if (!form.email || form.email.trim() === '') {
+  newErrors.email = 'Username is required';
+} else if (form.email.trim().length < 4) {
+  newErrors.email = 'Username must be at least 4 characters';
+} else if (form.email.trim().length > 30) {
+  newErrors.email = 'Username cannot exceed 30 characters';
+} 
       if (form.password && form.password.length < 6) {
         newErrors.password = 'Password must be at least 6 characters';
       }
@@ -322,11 +379,17 @@ function EmployeeForm() {
               { id: 'fatherName', label: 'Father Name', type: 'text' },
               { id: 'motherName', label: 'Mother Name', type: 'text' },
               { id: 'mobileNumber', label: 'Mobile Number', type: 'tel', pattern: '[0-9]{10}' },
+              { id: 'aadharNumber', label: 'Aadhar Number', type: 'text', pattern: '[0-9]{12}' },
               { id: 'permanentAddress', label: 'Permanent Address', type: 'text' },
               { id: 'currentAddress', label: 'Current Address', type: 'text' },
-              { id: 'email', label: 'Email', type: 'email' },
+            { 
+  id: 'email', 
+  label: 'Username', 
+  type: 'text',
+  placeholder: 'Enter username (e.g. john123, emp456)',
+  // no pattern or email-specific stuff
+},
               { id: 'password', label: 'Password', type: 'password', minLength: 6 },
-              { id: 'aadharNumber', label: 'Aadhar Number', type: 'text', pattern: '[0-9]{12}' },
             ].map((field, index) => (
               <motion.div
                 key={field.id}
@@ -350,9 +413,15 @@ function EmployeeForm() {
                 {errors[field.id] && <p className="mt-1 text-sm text-red-500">{errors[field.id]}</p>}
               </motion.div>
             ))}
+            
+            {/* Blood Group */}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.60 }}>
               <Label htmlFor="bloodGroup">Blood Group</Label>
-              <Select name="bloodGroup" value={form.bloodGroup} onValueChange={(value) => handleSelectChange('bloodGroup', value)} required>
+              <Select 
+                name="bloodGroup" 
+                value={form.bloodGroup || undefined} 
+                onValueChange={(value) => handleSelectChange('bloodGroup', value)}
+              >
                 <SelectTrigger className={errors.bloodGroup ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select blood group" />
                 </SelectTrigger>
@@ -364,9 +433,15 @@ function EmployeeForm() {
               </Select>
               {errors.bloodGroup && <p className="mt-1 text-sm text-red-500">{errors.bloodGroup}</p>}
             </motion.div>
+            
+            {/* Gender */}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.65 }}>
               <Label htmlFor="gender">Gender</Label>
-              <Select name="gender" value={form.gender} onValueChange={(value) => handleSelectChange('gender', value)} required>
+              <Select 
+                name="gender" 
+                value={form.gender || undefined} 
+                onValueChange={(value) => handleSelectChange('gender', value)}
+              >
                 <SelectTrigger className={errors.gender ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select gender" />
                 </SelectTrigger>
@@ -378,9 +453,15 @@ function EmployeeForm() {
               </Select>
               {errors.gender && <p className="mt-1 text-sm text-red-500">{errors.gender}</p>}
             </motion.div>
+            
+            {/* Marital Status */}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.70 }}>
               <Label htmlFor="maritalStatus">Marital Status</Label>
-              <Select name="maritalStatus" value={form.maritalStatus} onValueChange={(value) => handleSelectChange('maritalStatus', value)} required>
+              <Select 
+                name="maritalStatus" 
+                value={form.maritalStatus || undefined} 
+                onValueChange={(value) => handleSelectChange('maritalStatus', value)}
+              >
                 <SelectTrigger className={errors.maritalStatus ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select marital status" />
                 </SelectTrigger>
@@ -391,6 +472,7 @@ function EmployeeForm() {
               </Select>
               {errors.maritalStatus && <p className="mt-1 text-sm text-red-500">{errors.maritalStatus}</p>}
             </motion.div>
+            
             {form.maritalStatus === 'Married' && (
               <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.75 }}>
                 <Label htmlFor="spouseName">Spouse Name</Label>
@@ -407,6 +489,7 @@ function EmployeeForm() {
                 {errors.spouseName && <p className="mt-1 text-sm text-red-500">{errors.spouseName}</p>}
               </motion.div>
             )}
+            
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.80 }}>
               <Label htmlFor="emergencyContactName">Emergency Contact Name</Label>
               <Input
@@ -421,6 +504,7 @@ function EmployeeForm() {
               />
               {errors.emergencyContactName && <p className="mt-1 text-sm text-red-500">{errors.emergencyContactName}</p>}
             </motion.div>
+            
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.85 }}>
               <Label htmlFor="emergencyContactNumber">Emergency Contact Number</Label>
               <Input
@@ -435,6 +519,7 @@ function EmployeeForm() {
               />
               {errors.emergencyContactNumber && <p className="mt-1 text-sm text-red-500">{errors.emergencyContactNumber}</p>}
             </motion.div>
+            
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.90 }}>
               <Label htmlFor="dateOfJoining">Date of Joining</Label>
               <Input
@@ -448,23 +533,93 @@ function EmployeeForm() {
               />
               {errors.dateOfJoining && <p className="mt-1 text-sm text-red-500">{errors.dateOfJoining}</p>}
             </motion.div>
+            
+            {/* Reporting Manager */}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.95 }}>
-              <Label htmlFor="reportingManager">Reporting Manager</Label>
-              <Select name="reportingManager" value={form.reportingManager} onValueChange={(value) => handleSelectChange('reportingManager', value)} required>
+              <Label htmlFor="reportingManager">Reporting Manager (HOD/Admin/CEO)</Label>
+              <Select 
+                name="reportingManager" 
+                value={form.reportingManager || undefined} 
+                onValueChange={(value) => handleSelectChange('reportingManager', value)}
+              >
                 <SelectTrigger className={errors.reportingManager ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select reporting manager" />
                 </SelectTrigger>
                 <SelectContent>
-                  {managers.map(m => (
-                    <SelectItem key={m._id} value={m._id}>{m.name}</SelectItem>
+                  {reportingManagers.map(m => (
+                    <SelectItem key={m._id} value={m._id}>
+                      {m.name} - {m.loginType}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
               {errors.reportingManager && <p className="mt-1 text-sm text-red-500">{errors.reportingManager}</p>}
             </motion.div>
+
+            {/* ✅ FIXED: Direct Manager Selection with proper none handling */}
+            <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.97 }}>
+              <Label htmlFor="managerId">Direct Manager (Optional)</Label>
+              <Select 
+                name="managerId" 
+                value={form.managerId || NONE_VALUE} 
+                onValueChange={(value) => handleSelectChange('managerId', value)}
+              >
+                <SelectTrigger className={errors.managerId ? 'border-red-500' : ''}>
+                  <SelectValue placeholder="Select direct manager (optional)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE_VALUE}>None (No Manager)</SelectItem>
+                  {directManagers.map(mgr => (
+                    <SelectItem key={mgr._id} value={mgr.employeeId}>
+                      {mgr.name} ({mgr.employeeId}) - {mgr.designation || 'N/A'}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {errors.managerId && <p className="mt-1 text-sm text-red-500">{errors.managerId}</p>}
+              <p className="mt-1 text-xs text-gray-500">
+                Assign a direct manager who will oversee this employee's daily work
+              </p>
+            </motion.div>
+
+            {/* Show selected manager info */}
+            {form.managerId && form.managerId !== '' && (
+              <motion.div 
+                initial={{ opacity: 0, y: -10 }} 
+                animate={{ opacity: 1, y: 0 }}
+                className="md:col-span-2 p-3 bg-blue-50 border border-blue-200 rounded-md"
+              >
+                {(() => {
+                  const selectedManager = directManagers.find(m => m.employeeId === form.managerId);
+                  if (!selectedManager) return null;
+                  
+                  return (
+                    <div className="text-sm">
+                      <p className="font-semibold text-blue-900 mb-1">Selected Direct Manager:</p>
+                      <div className="flex items-center gap-4">
+                        <div>
+                          <p className="text-blue-700 font-medium">
+                            {selectedManager.name} ({selectedManager.employeeId})
+                          </p>
+                          <p className="text-blue-600">
+                            {selectedManager.designation || 'N/A'} • {selectedManager.department?.name || 'No Dept'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </motion.div>
+            )}
+            
+            {/* Status */}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.00 }}>
               <Label htmlFor="status">Status</Label>
-              <Select name="status" value={form.status} onValueChange={(value) => handleSelectChange('status', value)} required>
+              <Select 
+                name="status" 
+                value={form.status || undefined} 
+                onValueChange={(value) => handleSelectChange('status', value)}
+              >
                 <SelectTrigger className={errors.status ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select status" />
                 </SelectTrigger>
@@ -475,6 +630,7 @@ function EmployeeForm() {
               </Select>
               {errors.status && <p className="mt-1 text-sm text-red-500">{errors.status}</p>}
             </motion.div>
+            
             {form.status === 'Resigned' && (
               <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.05 }}>
                 <Label htmlFor="dateOfResigning">Date of Resigning</Label>
@@ -490,10 +646,15 @@ function EmployeeForm() {
                 {errors.dateOfResigning && <p className="mt-1 text-sm text-red-500">{errors.dateOfResigning}</p>}
               </motion.div>
             )}
+            
             {form.status === 'Working' && (
               <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.10 }}>
                 <Label htmlFor="employeeType">Employee Type</Label>
-                <Select name="employeeType" value={form.employeeType} onValueChange={(value) => handleSelectChange('employeeType', value)} required>
+                <Select 
+                  name="employeeType" 
+                  value={form.employeeType || undefined} 
+                  onValueChange={(value) => handleSelectChange('employeeType', value)}
+                >
                   <SelectTrigger className={errors.employeeType ? 'border-red-500' : ''}>
                     <SelectValue placeholder="Select employee type" />
                   </SelectTrigger>
@@ -504,12 +665,13 @@ function EmployeeForm() {
                     <SelectItem value="Contractual">Contractual</SelectItem>
                     <SelectItem value="Apprentice">Apprentice</SelectItem>
                     <SelectItem value="OJT">OJT</SelectItem>
-                    <SelectItem value="OJT">Notice Period</SelectItem>
+                    <SelectItem value="Notice Period">Notice Period</SelectItem>
                   </SelectContent>
                 </Select>
                 {errors.employeeType && <p className="mt-1 text-sm text-red-500">{errors.employeeType}</p>}
               </motion.div>
             )}
+            
             {form.status === 'Working' && form.employeeType === 'Probation' && (
               <>
                 <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.15 }}>
@@ -541,6 +703,7 @@ function EmployeeForm() {
                 </motion.div>
               </>
             )}
+            
             {form.status === 'Working' && form.employeeType === 'OJT' && (
               <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.25 }}>
                 <Label htmlFor="serviceAgreement">Service Agreement (Months)</Label>
@@ -557,6 +720,7 @@ function EmployeeForm() {
                 {errors.serviceAgreement && <p className="mt-1 text-sm text-red-500">{errors.serviceAgreement}</p>}
               </motion.div>
             )}
+            
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.30 }}>
               <Label htmlFor="referredBy">Referred By</Label>
               <Input
@@ -570,9 +734,15 @@ function EmployeeForm() {
               />
               {errors.referredBy && <p className="mt-1 text-sm text-red-500">{errors.referredBy}</p>}
             </motion.div>
-            <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.30 }}>
+            
+            {/* Login Type */}
+            <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 1.35 }}>
               <Label htmlFor="loginType">Login Type</Label>
-              <Select name="loginType" value={form.loginType} onValueChange={(value) => handleSelectChange('loginType', value)} required>
+              <Select 
+                name="loginType" 
+                value={form.loginType || undefined} 
+                onValueChange={(value) => handleSelectChange('loginType', value)}
+              >
                 <SelectTrigger className={errors.loginType ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select login type" />
                 </SelectTrigger>
@@ -587,6 +757,7 @@ function EmployeeForm() {
             </motion.div>
           </div>
         );
+        
       case 2:
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -616,7 +787,11 @@ function EmployeeForm() {
             ))}
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.10 }}>
               <Label htmlFor="department">Department</Label>
-              <Select name="department" value={form.department} onValueChange={(value) => handleSelectChange('department', value)} required>
+              <Select 
+                name="department" 
+                value={form.department || undefined} 
+                onValueChange={(value) => handleSelectChange('department', value)}
+              >
                 <SelectTrigger className={errors.department ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select department" />
                 </SelectTrigger>
@@ -630,6 +805,7 @@ function EmployeeForm() {
             </motion.div>
           </div>
         );
+        
       case 3:
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -662,6 +838,7 @@ function EmployeeForm() {
             ))}
           </div>
         );
+        
       case 4:
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -682,7 +859,6 @@ function EmployeeForm() {
                 initial={{ opacity: 0, x: -20 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ duration: 0.4, delay: index * 0.05 }}
-                className={field.id === 'salarySlips' && !files.experienceCertificate ? 'hidden' : ''}
               >
                 <Label htmlFor={field.id}>{field.label}</Label>
                 <Input
@@ -692,7 +868,6 @@ function EmployeeForm() {
                   accept="application/pdf"
                   onChange={handleFileChange}
                   className={errors[field.id] ? 'border-red-500' : ''}
-                  required={field.id !== 'postgraduationDocs' && field.id !== 'experienceCertificate' && field.id !== 'salarySlips'}
                 />
                 {errors[field.id] && <p className="mt-1 text-sm text-red-500">{errors[field.id]}</p>}
               </motion.div>
@@ -711,12 +886,17 @@ function EmployeeForm() {
             </motion.div>
           </div>
         );
+        
       case 5:
         return (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.4, delay: 0.05 }}>
               <Label htmlFor="paymentType">Payment Type</Label>
-              <Select name="paymentType" value={form.paymentType} onValueChange={(value) => handleSelectChange('paymentType', value)} required>
+              <Select 
+                name="paymentType" 
+                value={form.paymentType || undefined} 
+                onValueChange={(value) => handleSelectChange('paymentType', value)}
+              >
                 <SelectTrigger className={errors.paymentType ? 'border-red-500' : ''}>
                   <SelectValue placeholder="Select payment type" />
                 </SelectTrigger>
@@ -785,6 +965,7 @@ function EmployeeForm() {
             ))}
           </div>
         );
+        
       default:
         return null;
     }
@@ -808,14 +989,15 @@ function EmployeeForm() {
                 {step === 4 && 'Document Upload'}
                 {step === 5 && 'Payment Information'}
               </h2>
-              <div className="flex justify-between mt-2">
+              <div className="flex justify-between mt-2 gap-1">
                 {[1, 2, 3, 4, 5].map(s => (
-                  <div key={s} className={`h-2 w-1/5 rounded ${s <= step ? 'bg-blue-600' : 'bg-gray-200'}`} />
+                  <div key={s} className={`h-2 flex-1 rounded ${s <= step ? 'bg-blue-600' : 'bg-gray-200'}`} />
                 ))}
               </div>
             </div>
+            
             {/* Excel Upload Section */}
-            <div style={{ display: 'flex', alignItems: 'center', marginBottom: '1rem', gap: '1rem' }}>
+            <div className="flex flex-wrap items-center gap-4 mb-6 p-4 bg-gray-50 rounded-lg">
               <Button type="button" variant="outline" onClick={handleDownloadTemplate}>
                 Download Excel Template
               </Button>
@@ -823,7 +1005,7 @@ function EmployeeForm() {
                 type="file"
                 accept=".xlsx,.xls"
                 onChange={e => setExcelFile(e.target.files[0])}
-                style={{ width: 220 }}
+                className="max-w-xs"
               />
               <Button
                 type="button"
@@ -833,33 +1015,28 @@ function EmployeeForm() {
                 {excelUploading ? 'Uploading...' : 'Upload Excel'}
               </Button>
             </div>
+            
             {excelUploadResult && (
-              <div>
+              <div className="mb-6">
                 {excelUploadResult.success && excelUploadResult.success.length > 0 && (
-                  <div className="alert alert-success">
+                  <div className="p-3 bg-green-100 text-green-800 rounded mb-2">
                     {excelUploadResult.success.length} employees created successfully.
                   </div>
                 )}
                 {excelUploadResult.errors && excelUploadResult.errors.length > 0 && (
-                  <div className="alert alert-danger">
-                    <b>Errors:</b>
-                    <ul>
+                  <div className="p-3 bg-red-100 text-red-800 rounded">
+                    <strong>Errors:</strong>
+                    <ul className="list-disc list-inside mt-2">
                       {excelUploadResult.errors.map((err, idx) => (
-                        <li key={idx}>
-                          {err.error}
-                          {err.row && (
-                            <pre style={{ fontSize: '0.8em', background: '#f8f9fa', padding: '0.5em' }}>
-                              {JSON.stringify(err.row, null, 2)}
-                            </pre>
-                          )}
-                        </li>
+                        <li key={idx}>{err.error}</li>
                       ))}
                     </ul>
                   </div>
                 )}
               </div>
             )}
-            {errors.excel && <p className="mt-1 text-sm text-red-500">{errors.excel}</p>}
+            {errors.excel && <p className="mb-4 text-sm text-red-500">{errors.excel}</p>}
+            
             <form onSubmit={step === 5 ? handleSubmit : handleNext}>
               {renderStep()}
               {errors.submit && (

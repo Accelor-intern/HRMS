@@ -12,7 +12,7 @@ import XLSX from 'xlsx';
 import RawPunchlog from '../models/RawPunchlog.js';
 import ApologyCount from '../models/ApologyCount.js';
 import { sendPushNotification } from '../utils/fcmHelper.js';
-
+import { filterResignedEmployees } from '../utils/employeeQueryHelper.js';
 const router = express.Router();
 
 // ============================================
@@ -54,6 +54,29 @@ const SHIFT_CONFIG = {
     secondHalfStart: '02:00',
     secondHalfLateWindow: '02:10',
   },
+};
+
+const filterAttendanceByResignation = async (attendance, employeeIds) => {
+  const employeesWithResignation = await Employee.find({
+    employeeId: { $in: employeeIds },
+    status: 'Resigned',
+    dateOfResigning: { $exists: true, $ne: null }
+  }).select('employeeId dateOfResigning').lean();
+  
+  const resignationDates = {};
+  employeesWithResignation.forEach(emp => {
+    resignationDates[emp.employeeId] = new Date(emp.dateOfResigning);
+    resignationDates[emp.employeeId].setHours(23, 59, 59, 999);
+  });
+  
+  return attendance.filter(record => {
+    if (resignationDates[record.employeeId]) {
+      const recordDate = new Date(record.logDate);
+      recordDate.setHours(0, 0, 0, 0);
+      return recordDate <= resignationDates[record.employeeId];
+    }
+    return true;
+  });
 };
 
 const ELIGIBLE_DEPARTMENTS = ['Production', 'Mechanical', 'AMETL', 'Testing', 'Inspection'];
@@ -100,18 +123,14 @@ function calculateDetailedStatus(timeIn, timeOut, shift) {
   const shiftEndMins = toMinutes(config.shiftEnd);
   const afternoonStartMins = toMinutes(config.secondHalfStart);
 
-  // Morning punch rules
   if (timeIn) {
-    // Before or at 9:30 → Late Arrival
     if (inMins <= shiftStartMins + 30) {
       mainStatus = 'First Half: Late Arrival';
     }
-    // After 9:30 but before afternoon → Short Leave
     else if (inMins > shiftStartMins + 30 && inMins < afternoonStartMins) {
       shortLeaveMinutes = inMins - shiftStartMins;
       mainStatus = 'First Half: Present (Short Leave)';
     }
-    // After 13:00/13:30 → Half Day
     else if (inMins >= afternoonStartMins) {
       halfDayType = 'First Half Absent';
       mainStatus = 'Second Half: Present';
@@ -121,18 +140,14 @@ function calculateDetailedStatus(timeIn, timeOut, shift) {
     }
   }
 
-  // Evening punch rules
   if (timeOut) {
-    // Left after 13:00 but before shift end → Check if half day
     if (outMins > afternoonStartMins && outMins < shiftEndMins) {
-      // If left between 15:00-17:30 → Short Leave
       if (outMins >= toMinutes('15:00')) {
         shortLeaveMinutes += (shiftEndMins - outMins);
         if (mainStatus.includes('Present')) {
           mainStatus += ' (Short Leave)';
         }
       } else {
-        // Left before 15:00 → Half Day
         halfDayType = 'Second Half Absent';
         if (mainStatus.includes('First Half')) {
           mainStatus = mainStatus.replace('First Half: Present', 'Half Day');
@@ -141,14 +156,12 @@ function calculateDetailedStatus(timeIn, timeOut, shift) {
         }
       }
     }
-    // Left before 13:00 → Half Day
     else if (outMins <= afternoonStartMins) {
       halfDayType = 'Second Half Absent';
       mainStatus = 'First Half: Present';
     }
   }
 
-  // Combine status
   if (timeIn && timeOut) {
     const morningStatus = mainStatus.split(' & ')[0];
     
@@ -175,31 +188,31 @@ function calculateOT(timeIn, timeOut, config, shift) {
   const shiftStartMins = toMinutes(config.firstHalfStart);
   const shiftEndMins = toMinutes(config.shiftEnd);
 
-  // Handle overnight shifts (Shift C)
   if (shift.includes('Shift C') && outMins < 12 * 60) {
     outMins += 24 * 60;
   }
 
   let otMinutes = 0;
 
-  // Early arrival OT
   if (inMins < shiftStartMins) {
     otMinutes += (shiftStartMins - inMins);
   }
 
-  // Late departure OT
   if (outMins > shiftEndMins) {
     otMinutes += (outMins - shiftEndMins);
   }
 
-  // Round to nearest hour (minimum 1 hour)
-  return otMinutes >= 60 ? Math.floor(otMinutes / 60) * 60 : 0;
+  if (otMinutes >= 30) {
+    return Math.round(otMinutes / 30) * 30;
+  }
+  return 0;
 }
 
 // ============================================
-// ROUTES START HERE
+// ROUTES
 // ============================================
 
+// ✅ FIXED: Main GET / route - removed duplicate declarations
 router.get('/', auth, async (req, res) => {
   try {
     console.log('\n=== 🚀 ATTENDANCE FETCH REQUEST DEBUG START ===');
@@ -249,65 +262,153 @@ router.get('/', auth, async (req, res) => {
       }).select('employeeId');
       
       filter = { employeeId: { $in: employees.map(e => e.employeeId) } };
-      console.log('🎯 Final filter for HOD:', JSON.stringify(filter, null, 2));
     }
 
-    // Filter out hidden employees
-    if (filter.employeeId && Array.isArray(filter.employeeId.$in)) {
-      filter.employeeId.$in = filter.employeeId.$in.filter(
-        id => !HIDDEN_EMPLOYEE_IDS.includes(id)
-      );
-    } else if (!filter.employeeId) {
-      filter.employeeId = { $nin: HIDDEN_EMPLOYEE_IDS };
-    } else if (HIDDEN_EMPLOYEE_IDS.includes(filter.employeeId)) {
-      return res.json({ attendance: [], total: 0 });
+// ✅ Check if user wants to see resigned employees
+const showResigned = req.query.showResigned === 'true';
+const specificEmployeeId = req.query.employeeId?.trim();
+const specificName = req.query.name?.trim();
+const isSearchingSpecificEmployee = !!(specificEmployeeId || specificName);
+
+console.log('🔍 Request params:', { showResigned, specificEmployeeId, specificName, isSearchingSpecificEmployee });
+
+// ✅ STEP 1: Handle SPECIFIC employee ID search FIRST
+if (specificEmployeeId) {
+  const employee = await Employee.findOne({ employeeId: specificEmployeeId });
+  if (!employee) {
+    return res.status(404).json({ message: 'Employee ID not found' });
+  }
+  
+  // ✅ Check if employee matches the status filter
+  const isEmployeeResigned = employee.status === 'Resigned';
+  
+  if (showResigned && !isEmployeeResigned) {
+    console.log('📋 Employee is active, but viewing resigned tab - returning empty');
+    return res.json({ 
+      attendance: [], 
+      total: 0,
+      message: 'This employee is currently active. View their records in the Active Employees tab.'
+    });
+  }
+  
+  if (!showResigned && isEmployeeResigned) {
+    console.log('📋 Employee is resigned, but viewing active tab - returning empty');
+    return res.json({ 
+      attendance: [], 
+      total: 0,
+      message: 'This employee has resigned. View their records in the Resigned Employees tab.'
+    });
+  }
+  
+  // ✅ Set the filter to this specific employee (don't let it get overwritten later!)
+  filter.employeeId = specificEmployeeId;
+  console.log('🔍 Searching specific employee:', specificEmployeeId);
+}
+
+// ✅ STEP 2: Handle NAME search (only if no specific ID)
+if (specificName && !specificEmployeeId) {
+  filter.name = { $regex: new RegExp(specificName, 'i') };
+  
+  // Also filter by employee status for name searches
+  if (showResigned) {
+    const resignedEmployees = await Employee.find({ status: 'Resigned' }).select('employeeId');
+    const resignedIds = resignedEmployees.map(e => e.employeeId);
+    if (!filter.employeeId) {
+      filter.employeeId = { $in: resignedIds };
     }
-
-    // Apply other filters
-    if (req.query.employeeId && req.query.employeeId.trim() !== '') {
-      const employee = await Employee.findOne({ employeeId: req.query.employeeId });
-      if (!employee) {
-        return res.status(404).json({ message: 'Employee ID not found' });
-      }
-      filter.employeeId = req.query.employeeId;
+  } else {
+    const resignedEmployees = await Employee.find({ status: 'Resigned' }).select('employeeId');
+    const resignedIds = resignedEmployees.map(e => e.employeeId);
+    if (!filter.employeeId) {
+      filter.employeeId = { $nin: [...HIDDEN_EMPLOYEE_IDS, ...resignedIds] };
     }
+  }
+}
 
-    if (req.query.name && req.query.name.trim() !== '') {
-      filter.name = { $regex: new RegExp(req.query.name, 'i') };
+// ✅ STEP 3: Handle LIST VIEW (no specific search) - Apply resigned filtering
+if (!isSearchingSpecificEmployee) {
+  console.log('📋 List view mode, showResigned:', showResigned);
+  
+  if (filter.employeeId && Array.isArray(filter.employeeId.$in)) {
+    // Manager/HOD viewing their team
+    if (showResigned) {
+      const resignedEmployees = await Employee.find({
+        employeeId: { $in: filter.employeeId.$in },
+        status: 'Resigned'
+      }).select('employeeId');
+      filter.employeeId.$in = resignedEmployees.map(e => e.employeeId);
+      console.log(`📋 Filtered to ${filter.employeeId.$in.length} resigned team members`);
+    } else {
+      const activeEmployees = await Employee.find({
+        employeeId: { $in: filter.employeeId.$in },
+        status: { $ne: 'Resigned' }
+      }).select('employeeId');
+      filter.employeeId.$in = activeEmployees.map(e => e.employeeId);
+      console.log(`📋 Filtered to ${filter.employeeId.$in.length} active team members`);
     }
-
-    if (req.query.fromDate) {
-      const fromDate = new Date(req.query.fromDate);
-      if (isNaN(fromDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid fromDate format' });
-      }
-      fromDate.setHours(0, 0, 0, 0);
-      filter.logDate = { $gte: fromDate };
+  } else if (!filter.employeeId) {
+    // Admin/CEO viewing all
+    if (showResigned) {
+      const resignedEmployees = await Employee.find({ status: 'Resigned' }).select('employeeId');
+      filter.employeeId = { $in: resignedEmployees.map(e => e.employeeId) };
+      console.log(`📋 Showing ${filter.employeeId.$in.length} resigned employees`);
+    } else {
+      const resignedEmployees = await Employee.find({ status: 'Resigned' }).select('employeeId');
+      filter.employeeId = { $nin: [...HIDDEN_EMPLOYEE_IDS, ...resignedEmployees.map(e => e.employeeId)] };
+      console.log('📋 Excluding resigned and hidden employees');
     }
+  }
+}
 
-    if (req.query.toDate) {
-      const toDate = new Date(req.query.toDate);
-      if (isNaN(toDate.getTime())) {
-        return res.status(400).json({ message: 'Invalid toDate format' });
-      }
-      toDate.setHours(23, 59, 59, 999);
-      filter.logDate = filter.logDate 
-        ? { ...filter.logDate, $lte: toDate } 
-        : { $lte: toDate };
-    }
+// ✅ STEP 4: Apply date filters (keep existing code)
+if (req.query.fromDate) {
+  const fromDate = new Date(req.query.fromDate);
+  if (isNaN(fromDate.getTime())) {
+    return res.status(400).json({ message: 'Invalid fromDate format' });
+  }
+  fromDate.setHours(0, 0, 0, 0);
+  filter.logDate = { $gte: fromDate };
+}
 
-    if (req.query.status && req.query.status !== 'all') {
-      filter.status = req.query.status;
-    }
+if (req.query.toDate) {
+  const toDate = new Date(req.query.toDate);
+  if (isNaN(toDate.getTime())) {
+    return res.status(400).json({ message: 'Invalid toDate format' });
+  }
+  toDate.setHours(23, 59, 59, 999);
+  filter.logDate = filter.logDate 
+    ? { ...filter.logDate, $lte: toDate } 
+    : { $lte: toDate };
+}
 
-    console.log('\n✅ FINAL FILTER:', JSON.stringify(filter, null, 2));
+if (req.query.status && req.query.status !== 'all') {
+  filter.status = req.query.status;
+}
 
-    const attendance = await Attendance.find(filter)
+// ⚠️ REMOVE THIS BLOCK (it was causing the overwrite bug):
+// if (req.query.employeeId && req.query.employeeId.trim() !== '') {
+//   const employee = await Employee.findOne({ employeeId: req.query.employeeId });
+//   if (!employee) {
+//     return res.status(404).json({ message: 'Employee ID not found' });
+//   }
+//   filter.employeeId = req.query.employeeId;
+// }
+
+console.log('\n✅ FINAL FILTER:', JSON.stringify(filter, null, 2));
+
+    let attendance = await Attendance.find(filter)
       .select('employeeId name logDate timeIn timeOut status currentShift laApproval laReason approvalReason rejectionReason ot otEligible isManualEntry manualEntryBy hrRemarks shortLeaveMinutes halfDayType')
       .sort({ logDate: -1 })
       .lean()
       .maxTimeMS(5000);
-    
+
+    // Filter resigned employees' records by resignation date
+    if (isSearchingSpecificEmployee && attendance.length > 0) {
+      const employeeIdsInAttendance = [...new Set(attendance.map(r => r.employeeId))];
+      attendance = await filterAttendanceByResignation(attendance, employeeIdsInAttendance);
+      console.log(`📊 Filtered post-resignation records. Remaining: ${attendance.length}`);
+    }
+
     console.log(`📂 Fetched ${attendance.length} attendance records`);
 
     // Process attendance
@@ -581,6 +682,7 @@ router.post('/send-absence-notification', auth, role(['Admin']), async (req, res
   }
 });
 
+// ✅ FIXED: Removed duplicate calculateTotalTime function - now uses the one defined at top
 router.get('/download', auth, async (req, res) => {
   try {
     let filter = {};
@@ -652,20 +754,28 @@ router.get('/download', auth, async (req, res) => {
       return m;
     }, {});
 
+    // ✅ FIXED: Using the calculateTotalTime function defined at the top level
     const rows = attendance.map(r => {
       const e = employeeMap[r.employeeId] || {};
+      
+      const otDisplay = r.ot > 0 
+        ? `${Math.floor(r.ot / 60)}h ${r.ot % 60}m`
+        : '0h 0m';
       
       return {
         'Employee ID': r.employeeId,
         'Name': r.name,
         'Date': new Date(r.logDate).toLocaleDateString('en-GB'),
-        'Shift': e.shift || 'General (09:00-17:30)',
+        'Shift': (e.shift || 'General (09:00-17:30)').split(' (')[0],
         'Time In': r.timeIn || '-',
         'Time Out': r.timeOut || '-',
         'Status': r.status,
-        'Total': r.timeIn && r.timeOut 
-          ? `${Math.floor((toMins(r.timeOut) - toMins(r.timeIn)) / 60)}h` 
+        'OT': r.otEligible ? otDisplay : 'N/A',
+        'Total Time': r.timeIn && r.timeOut 
+          ? calculateTotalTime(r.timeIn, r.timeOut)
           : '-',
+        'Department': e.department || 'Unknown',
+        'Remarks': r.hrRemarks || '',
       };
     });
 
@@ -1130,7 +1240,7 @@ router.put('/:id', auth, async (req, res) => {
   }
 });
 
-// ✅ SINGLE apology route (removed duplicate)
+// ✅ SINGLE apology route
 router.post('/apology', auth, async (req, res) => {
   try {
     const { employeeId } = req.body;
@@ -1371,6 +1481,14 @@ router.put('/:id/add-punch', auth, role(['Admin', 'HR']), async (req, res) => {
   try {
     const { timeIn, timeOut, remarks } = req.body;
     
+    const timeRegex = /^([0-1][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])$/;
+    if (timeIn && !timeRegex.test(timeIn)) {
+      return res.status(400).json({ message: 'Invalid timeIn format. Use HH:MM:SS' });
+    }
+    if (timeOut && !timeRegex.test(timeOut)) {
+      return res.status(400).json({ message: 'Invalid timeOut format. Use HH:MM:SS' });
+    }
+    
     const attendance = await Attendance.findById(req.params.id);
     if (!attendance) {
       return res.status(404).json({ message: 'Attendance record not found' });
@@ -1393,18 +1511,42 @@ router.put('/:id/add-punch', auth, role(['Admin', 'HR']), async (req, res) => {
       }
     }
 
+    if (!attendance.editHistory) {
+      attendance.editHistory = [];
+    }
+
     let wasUpdated = false;
+    const oldTimeIn = attendance.timeIn;
+    const oldTimeOut = attendance.timeOut;
     
     if (!attendance.timeIn && timeIn) {
       attendance.timeIn = timeIn;
       wasUpdated = true;
       console.log(`✅ Added missing timeIn: ${timeIn}`);
+      
+      attendance.editHistory.push({
+        editedBy: req.user.employeeId,
+        editedAt: new Date(),
+        field: 'timeIn',
+        oldValue: null,
+        newValue: timeIn,
+        reason: remarks || 'Missing punch added'
+      });
     }
     
     if (!attendance.timeOut && timeOut) {
       attendance.timeOut = timeOut;
       wasUpdated = true;
       console.log(`✅ Added missing timeOut: ${timeOut}`);
+      
+      attendance.editHistory.push({
+        editedBy: req.user.employeeId,
+        editedAt: new Date(),
+        field: 'timeOut',
+        oldValue: null,
+        newValue: timeOut,
+        reason: remarks || 'Missing punch added'
+      });
     }
 
     if (!wasUpdated) {
@@ -1446,6 +1588,145 @@ router.put('/:id/add-punch', auth, role(['Admin', 'HR']), async (req, res) => {
 
   } catch (err) {
     console.error('Error adding missing punch:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+router.put('/:id/edit-punch', auth, role(['Admin', 'HR']), async (req, res) => {
+  try {
+    const { timeIn, timeOut, remarks } = req.body;
+    
+    if (!timeIn && !timeOut) {
+      return res.status(400).json({ message: 'At least one time field is required' });
+    }
+
+    const timeRegex = /^([0-1][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])$/;
+    if (timeIn && !timeRegex.test(timeIn)) {
+      return res.status(400).json({ message: 'Invalid timeIn format. Use HH:MM:SS' });
+    }
+    if (timeOut && !timeRegex.test(timeOut)) {
+      return res.status(400).json({ message: 'Invalid timeOut format. Use HH:MM:SS' });
+    }
+
+    const attendance = await Attendance.findById(req.params.id);
+    if (!attendance) {
+      return res.status(404).json({ message: 'Attendance record not found' });
+    }
+
+    const employee = await Employee.findOne({ employeeId: attendance.employeeId }).populate('department');
+    if (!employee) {
+      return res.status(404).json({ message: 'Employee not found' });
+    }
+
+    if (!attendance.editHistory) {
+      attendance.editHistory = [];
+    }
+
+    const oldTimeIn = attendance.timeIn;
+    const oldTimeOut = attendance.timeOut;
+    let hasChanges = false;
+    
+    if (timeIn && timeIn !== oldTimeIn) {
+      attendance.editHistory.push({
+        editedBy: req.user.employeeId,
+        editedAt: new Date(),
+        field: 'timeIn',
+        oldValue: oldTimeIn,
+        newValue: timeIn,
+        reason: remarks || 'Punch time edited'
+      });
+      attendance.timeIn = timeIn;
+      hasChanges = true;
+      console.log(`✅ Time In edited: ${oldTimeIn} → ${timeIn}`);
+    }
+    
+    if (timeOut && timeOut !== oldTimeOut) {
+      attendance.editHistory.push({
+        editedBy: req.user.employeeId,
+        editedAt: new Date(),
+        field: 'timeOut',
+        oldValue: oldTimeOut,
+        newValue: timeOut,
+        reason: remarks || 'Punch time edited'
+      });
+      attendance.timeOut = timeOut;
+      hasChanges = true;
+      console.log(`✅ Time Out edited: ${oldTimeOut} → ${timeOut}`);
+    }
+
+    if (!hasChanges) {
+      return res.status(400).json({ message: 'No changes detected' });
+    }
+
+    const logDate = new Date(attendance.logDate);
+    let currentShift = attendance.currentShift || 'General (09:00-17:30)';
+    
+    if (employee.shift && employee.shiftEffectiveFrom) {
+      const effectiveFrom = new Date(employee.shiftEffectiveFrom);
+      const validUpto = employee.shiftValidUpto ? new Date(employee.shiftValidUpto) : null;
+      
+      if (logDate >= effectiveFrom && (!validUpto || logDate <= validUpto)) {
+        currentShift = employee.shift;
+      }
+    }
+
+    const status = calculateDetailedStatus(
+      attendance.timeIn, 
+      attendance.timeOut, 
+      currentShift
+    );
+
+    attendance.status = status.mainStatus;
+    attendance.shortLeaveMinutes = status.shortLeaveMinutes;
+    attendance.halfDayType = status.halfDayType;
+    attendance.currentShift = currentShift;
+    attendance.isManualEntry = true;
+    attendance.manualEntryBy = req.user.employeeId;
+    attendance.manualEntryAt = new Date();
+    
+    if (remarks) {
+      attendance.hrRemarks = remarks;
+    }
+
+    await attendance.save();
+
+    console.log(`✅ Attendance edited for ${attendance.employeeId}:`, {
+      timeIn: attendance.timeIn,
+      timeOut: attendance.timeOut,
+      status: attendance.status,
+      editHistoryCount: attendance.editHistory.length
+    });
+
+    res.json({
+      message: 'Punch time edited successfully',
+      data: attendance
+    });
+
+  } catch (err) {
+    console.error('Error editing punch:', err);
+    res.status(500).json({ message: 'Server error', error: err.message });
+  }
+});
+
+router.get('/:id/edit-history', auth, role(['Admin', 'HR']), async (req, res) => {
+  try {
+    const attendance = await Attendance.findById(req.params.id)
+      .select('editHistory employeeId name logDate')
+      .lean();
+    
+    if (!attendance) {
+      return res.status(404).json({ message: 'Attendance record not found' });
+    }
+
+    res.json({
+      employeeId: attendance.employeeId,
+      employeeName: attendance.name,
+      logDate: attendance.logDate,
+      editHistory: attendance.editHistory || []
+    });
+
+  } catch (err) {
+    console.error('Error fetching edit history:', err);
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });

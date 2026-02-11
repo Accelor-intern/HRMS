@@ -104,7 +104,15 @@ const isYearlyHoliday = (dateObj) => {
 };
 
 /**
+ * ============================================
+ * FIXED OT CALCULATION LOGIC
+ * ============================================
  * Calculate OT from attendance record with Sunday and Holiday support
+ * 
+ * CRITICAL FIX:
+ * - For early arrivals (before shift start): Use shift start time (no credit for early arrival)
+ * - For late arrivals (after shift start): Floor to hour (avoid double penalty)
+ * 
  * Returns { otMinutes, otHours, totalWorkedMinutes, isSpecialDay, specialDayType }
  */
 const calculateOTFromAttendance = (attendance, user, dateObj) => {
@@ -160,7 +168,7 @@ const calculateOTFromAttendance = (attendance, user, dateObj) => {
   }
 
   // ============================================
-  // REGULAR DAY LOGIC
+  // REGULAR DAY LOGIC - FIXED
   // ============================================
   
   // Determine shift
@@ -180,12 +188,32 @@ const calculateOTFromAttendance = (attendance, user, dateObj) => {
   const config = SHIFT_CONFIG[currentShift] || SHIFT_CONFIG['General (09:00-17:30)'];
   const shiftDurationMinutes = config.shiftDurationMinutes || STANDARD_SHIFT_MINUTES;
 
-  // Floor the time-in to the hour (ignore late arrival minutes)
-  // This prevents double penalty since late arrival penalty already exists
-  const flooredInHour = Math.floor(inMins / 60);
-  const effectiveInMins = flooredInHour * 60;
+  // Parse shift start and end times
+  const shiftStartMins = timeToMinutes(config.shiftStart);
+  const shiftEndMins = timeToMinutes(config.shiftEnd);
+
+  // ============================================
+  // CRITICAL FIX: Handle early vs late arrivals
+  // ============================================
+  let effectiveInMins;
   
-  // Recalculate total worked minutes from floored time-in
+  if (inMins < shiftStartMins) {
+    // EARLY ARRIVAL: Use shift start time (no credit for arriving early)
+    effectiveInMins = shiftStartMins;
+    console.log(`📊 EARLY ARRIVAL DETECTED:`);
+    console.log(`   Actual Time In: ${attendance.timeIn} (${inMins} mins)`);
+    console.log(`   Shift Start: ${config.shiftStart} (${shiftStartMins} mins)`);
+    console.log(`   Effective Time In: ${config.shiftStart} (no credit for early arrival)`);
+  } else {
+    // LATE ARRIVAL: Floor to hour (avoid double penalty since late penalty exists)
+    const flooredHour = Math.floor(inMins / 60);
+    effectiveInMins = flooredHour * 60;
+    console.log(`📊 LATE/ON-TIME ARRIVAL:`);
+    console.log(`   Actual Time In: ${attendance.timeIn} (${inMins} mins)`);
+    console.log(`   Floored Time In: ${Math.floor(flooredHour)}:00 (${effectiveInMins} mins)`);
+  }
+  
+  // Recalculate total worked minutes from effective time-in
   let effectiveWorkedMinutes;
   if (outMins < effectiveInMins) {
     effectiveWorkedMinutes = (24 * 60 - effectiveInMins) + outMins;
@@ -198,7 +226,6 @@ const calculateOTFromAttendance = (attendance, user, dateObj) => {
   const wholeOTHours = Math.floor(otMinutesTotal / 60);
 
   console.log(`📊 REGULAR DAY OT Calculation:`);
-  console.log(`   Time In: ${attendance.timeIn} (${inMins} mins) → Floored to: ${flooredInHour}:00 (${effectiveInMins} mins)`);
   console.log(`   Time Out: ${attendance.timeOut} (${outMins} mins)`);
   console.log(`   Effective Worked: ${effectiveWorkedMinutes} mins`);
   console.log(`   Shift Duration: ${shiftDurationMinutes} mins`);
@@ -292,7 +319,7 @@ router.get('/unclaimed', auth, async (req, res) => {
     const unclaimedRecords = [];
 
     for (const record of attendanceRecords) {
-      // Calculate OT with date awareness
+      // Calculate OT with FIXED logic
       const otCalc = calculateOTFromAttendance(record, user, record.logDate);
       
       if (otCalc.otHours < 1) {
@@ -384,7 +411,7 @@ router.get('/claims/my-claims', auth, async (req, res) => {
 });
 
 // ============================================
-// POST /ot - Submit new OT claim (UPDATED WITH SUNDAY/HOLIDAY LOGIC)
+// POST /ot - Submit new OT claim (UPDATED WITH FIXED LOGIC)
 // ============================================
 router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
   try {
@@ -444,7 +471,7 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
     }
 
     // ============================================
-    // CALCULATE OT WITH SUNDAY/HOLIDAY SUPPORT
+    // CALCULATE OT WITH FIXED LOGIC
     // ============================================
     const otCalc = calculateOTFromAttendance(attendanceRecord, user, normalizedDate);
     const calculatedOtHours = otCalc.otHours;
@@ -597,6 +624,7 @@ router.post('/', auth, role(['Employee', 'HOD', 'Admin']), async (req, res) => {
     res.status(500).json({ message: 'Server error', error: err.message });
   }
 });
+
 
 // ============================================
 // GET /ot - Get all OT claims (UPDATED WITH SEARCH BY NAME)
@@ -1068,7 +1096,7 @@ router.post('/calculate-ot-from-punches', auth, async (req, res) => {
       });
     }
 
-    // Calculate OT with Sunday/Holiday awareness
+    // Calculate OT with FIXED logic (early arrival = use shift start time)
     const otCalc = calculateOTFromAttendance(attendance, user, normalizedDate);
     const isEligible = checkOTEligibility(user, normalizedDate);
     const paymentAmount = otCalc.otHours * 500 * 1.5;

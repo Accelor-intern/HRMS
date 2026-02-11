@@ -39,7 +39,6 @@ router.get('/test', (req, res) => {
 });
 
 // GET TODAY'S LEAVES
-// GET TODAY'S LEAVES
 router.get('/leaves/today', async (req, res) => {
   console.log('HIT /leaves/today');
 
@@ -106,25 +105,43 @@ router.get('/leaves/today', async (req, res) => {
 
     console.log(`Filtered todayLeaves: ${todayLeaves.length}`);
 
-    const formattedLeaves = todayLeaves.map(leave => ({
-      _id: leave._id,
-      employeeId: leave.employeeId,
-      name: leave.name || leave.employee?.name || 'N/A',
-      designation: leave.designation || leave.employee?.designation || 'N/A',
-      department: leave.department?.name || 'N/A',
-      genre: leave.genre,
-      leaveType: leave.leaveType,
-      from: leave.fullDay?.from || leave.from,
-      to: leave.fullDay?.to || leave.to,
-      fromSession: leave.fullDay?.fromSession || leave.fromSession || '',
-      toSession: leave.fullDay?.toSession || leave.toSession || '',
-      reason: leave.reason,
-      status: leave.status,
-      hrEntry: leave.hrEntry || false,
-      approvalChain: leave.approvalChain || [],
-      createdAt: leave.createdAt,
-    }));
+  const formattedLeaves = todayLeaves.map(leave => {
+  // ✨ Extract duration and session info properly
+  const fromDuration = leave.fullDay?.fromDuration || leave.fromDuration || '';
+  const fromSession = leave.fullDay?.fromSession || leave.fromSession || '';
+  const toDuration = leave.fullDay?.toDuration || leave.toDuration || '';
+  const toSession = leave.fullDay?.toSession || leave.toSession || '';
+  
+  console.log(`📋 Mapping leave for ${leave.employeeId} ${leave.name}:`, {
+    genre: leave.genre,
+    fromDuration,
+    fromSession,
+    fullDayObj: leave.fullDay
+  });
 
+  return {
+    _id: leave._id,
+    employeeId: leave.employeeId,
+    name: leave.name || leave.employee?.name || 'N/A',
+    designation: leave.designation || leave.employee?.designation || 'N/A',
+    department: leave.department?.name || 'N/A',
+    genre: leave.genre,
+    leaveType: leave.leaveType,
+    from: leave.fullDay?.from || leave.from,
+    to: leave.fullDay?.to || leave.to,
+    fromSession: fromSession, // ✨ Extracted value
+    toSession: toSession, // ✨ Extracted value
+    fromDuration: fromDuration, // ✨ Extracted value
+    toDuration: toDuration, // ✨ Extracted value
+    reason: leave.reason,
+    status: leave.status,
+    hrEntry: leave.hrEntry || false,
+    approvalChain: leave.approvalChain || [],
+    createdAt: leave.createdAt,
+  };
+});
+
+console.log(`📤 Sending ${formattedLeaves.length} formatted leaves`);
     res.setHeader('Content-Type', 'application/json');
     res.json(formattedLeaves);
   } catch (err) {

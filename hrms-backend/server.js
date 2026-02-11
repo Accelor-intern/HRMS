@@ -403,7 +403,7 @@ mongoose.connect(process.env.MONGO_URI)
         }, { timezone: 'Asia/Kolkata' });
 
 
-        cron.schedule('07 16 * * *', async () => {
+        cron.schedule('20 10 * * *', async () => {
           console.log('Running processLateArrivalStatus at 11:52 AM...');
           await processLateArrivalStatus();
           console.log('processLateArrivalStatus at 11:52 AM completed.');
@@ -432,8 +432,8 @@ mongoose.connect(process.env.MONGO_URI)
           console.log('  processUnclaimedOT at 11:52 AM completed.');
         }, { timezone: 'Asia/Kolkata' });
 
-        
-         cron.schedule('30 08 * * *', async () => {
+        // make this function call regularly after 1 hour each!!!
+        cron.schedule('0 * * * *', async () => {
           console.log('Running   processUnclaimedCompensatory at 11:52 AM...');
           await   processUnclaimedCompensatory();
           console.log('  processUnclaimedCompensatory at 11:52 AM completed.');
@@ -448,7 +448,7 @@ mongoose.connect(process.env.MONGO_URI)
         }, { timezone: 'Asia/Kolkata' });
 
         
-         cron.schedule('43 09 * * *', async () => {
+         cron.schedule('30 09 * * *', async () => {
           console.log('Running   updateAttendanceWithOD at 11:52 AM...');
           await  updateAttendanceWithOD();
           console.log('  updateAttendanceWithOD at 11:52 AM completed.');

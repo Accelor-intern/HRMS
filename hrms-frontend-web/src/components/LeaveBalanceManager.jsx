@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Search, Download, Plus, Minus, Check, X, Filter, ChevronDown, ChevronUp, RefreshCw, Users } from 'lucide-react';
+import { 
+  Search, Download, Plus, Minus, Check, X, Filter, 
+  ChevronDown, ChevronUp, RefreshCw, Users, ChevronLeft, ChevronRight 
+} from 'lucide-react';
 
 const LeaveBalanceManager = () => {
   const [employees, setEmployees] = useState([]);
@@ -18,6 +21,9 @@ const LeaveBalanceManager = () => {
   const [loading, setLoading] = useState(true);
   const [departments, setDepartments] = useState([]);
   const [error, setError] = useState(null);
+  // Pagination states
+  const [currentPage, setCurrentPage] = useState(1);
+  const ITEMS_PER_PAGE = 100;
 
   // Fetch departments
   const fetchDepartments = async () => {
@@ -73,6 +79,112 @@ const LeaveBalanceManager = () => {
     fetchEmployees();
   }, []);
 
+  // Filtering + Sorting
+  useEffect(() => {
+    let result = [...employees];
+
+    if (searchTerm) {
+      const term = searchTerm.toLowerCase();
+      result = result.filter(emp =>
+        emp.name?.toLowerCase().includes(term) ||
+        emp.employeeId?.toLowerCase().includes(term) ||
+        emp.email?.toLowerCase().includes(term)
+      );
+    }
+
+    if (departmentFilter !== 'all') {
+      result = result.filter(emp => emp.departmentName === departmentFilter);
+    }
+
+    result.sort((a, b) => {
+      let aVal = a[sortConfig.key];
+      let bVal = b[sortConfig.key];
+
+      if (sortConfig.key === 'name' || sortConfig.key === 'departmentName') {
+        aVal = (aVal || '').toLowerCase();
+        bVal = (bVal || '').toLowerCase();
+      } else {
+        aVal = Number(aVal) || 0;
+        bVal = Number(bVal) || 0;
+      }
+
+      if (aVal < bVal) return sortConfig.direction === 'asc' ? -1 : 1;
+      if (aVal > bVal) return sortConfig.direction === 'asc' ? 1 : -1;
+      return 0;
+    });
+
+    setFilteredEmployees(result);
+    setCurrentPage(1); // reset to first page when filters change
+  }, [employees, searchTerm, departmentFilter, sortConfig]);
+
+  const handleSort = (key) => {
+    setSortConfig(prev => ({
+      key,
+      direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
+    }));
+  };
+
+  const handleSelectAll = () => {
+    if (selectedEmployees.size === currentPageItems.length) {
+      setSelectedEmployees(new Set());
+    } else {
+      setSelectedEmployees(new Set(currentPageItems.map(emp => emp._id)));
+    }
+  };
+
+  const handleSelect = (id) => {
+    const newSet = new Set(selectedEmployees);
+    if (newSet.has(id)) newSet.delete(id);
+    else newSet.add(id);
+    setSelectedEmployees(newSet);
+  };
+
+  // Input validation helpers
+  const validateCL = (val) => {
+    const num = Number(val);
+    return val === '' || (Number.isInteger(num) && num >= 1 && num <= 12);
+  };
+
+  const validateRH = (val) => {
+    const num = Number(val);
+    return val === '' || num === 1;
+  };
+
+  const validateML = (val) => {
+    const num = Number(val);
+    return val === '' || [3, 4, 7].includes(num);
+  };
+
+  const handleBulkValueChange = (field, value) => {
+    if (field === 'paidLeaves' || field === 'compensatoryLeaves') {
+      if (!validateCL(value)) return;
+    }
+    if (field === 'restrictedHolidays') {
+      if (!validateRH(value)) return;
+    }
+    if (field === 'medicalLeaves') {
+      if (!validateML(value)) return;
+    }
+
+    setBulkUpdateValues(prev => ({
+      ...prev,
+      [field]: value
+    }));
+  };
+
+  // Pagination calculation
+  const totalPages = Math.ceil(filteredEmployees.length / ITEMS_PER_PAGE);
+  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+  const endIndex = startIndex + ITEMS_PER_PAGE;
+  const currentPageItems = filteredEmployees.slice(startIndex, endIndex);
+
+  const goToPage = (page) => {
+    if (page >= 1 && page <= totalPages) {
+      setCurrentPage(page);
+      setSelectedEmployees(new Set()); // clear selection on page change
+    }
+  };
+
   // Get unique departments from employees
   const uniqueDepartments = ['all', ...new Set(
     employees.map(emp => emp.departmentName).filter(Boolean)
@@ -118,34 +230,11 @@ const LeaveBalanceManager = () => {
     setFilteredEmployees(filtered);
   }, [employees, searchTerm, departmentFilter, sortConfig]);
 
-  // Handle sort
-  const handleSort = (key) => {
-    setSortConfig(prev => ({
-      key,
-      direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc'
-    }));
-  };
 
-  // Handle select all
-  const handleSelectAll = () => {
-    if (selectedEmployees.size === filteredEmployees.length) {
-      setSelectedEmployees(new Set());
-    } else {
-      setSelectedEmployees(new Set(filteredEmployees.map(emp => emp._id)));
-    }
-  };
 
-  // Handle individual selection
-  const handleSelect = (id) => {
-    const newSelected = new Set(selectedEmployees);
-    if (newSelected.has(id)) {
-      newSelected.delete(id);
-    } else {
-      newSelected.add(id);
-    }
-    setSelectedEmployees(newSelected);
-  };
+  
 
+  // Handle individual selectio
  // Handle bulk update
 const handleBulkUpdate = async () => {
   if (selectedEmployees.size === 0) {
@@ -276,7 +365,7 @@ const handleBulkUpdate = async () => {
     }, 250);
   };
 
-  if (loading && employees.length === 0) {
+if (loading && employees.length === 0) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-gray-50">
         <div className="text-center">
@@ -287,7 +376,7 @@ const handleBulkUpdate = async () => {
     );
   }
 
-  if (error) {
+ if (error) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-gray-50">
         <div className="text-center">
@@ -384,81 +473,71 @@ const handleBulkUpdate = async () => {
           </div>
         </div>
 
-        {/* Bulk Update Panel */}
-        {bulkUpdateMode && (
+      {bulkUpdateMode && (
           <div className="bg-blue-50 border border-blue-200 rounded-lg p-6 mb-6">
-            <h3 className="text-lg font-semibold text-blue-900 mb-4">
-              Bulk Update Leave Balances
-            </h3>
+            <h3 className="text-lg font-semibold text-blue-900 mb-4">Bulk Update Leave Balances</h3>
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Paid Leaves (CL)
-                </label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">CL (Paid/Compensatory)</label>
                 <input
                   type="number"
+                  min="1"
+                  max="12"
                   value={bulkUpdateValues.paidLeaves}
-                  onChange={(e) => setBulkUpdateValues(prev => ({
-                    ...prev,
-                    paidLeaves: e.target.value
-                  }))}
+                  onChange={(e) => handleBulkValueChange('paidLeaves', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="0"
+                  placeholder="1–12"
                 />
+                <p className="text-xs text-gray-500 mt-1">1 to 12 only</p>
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Medical Leaves
-                </label>
-                <input
-                  type="number"
+                <label className="block text-sm font-medium text-gray-700 mb-1">Medical Leaves (ML)</label>
+                <select
                   value={bulkUpdateValues.medicalLeaves}
-                  onChange={(e) => setBulkUpdateValues(prev => ({
-                    ...prev,
-                    medicalLeaves: e.target.value
-                  }))}
+                  onChange={(e) => handleBulkValueChange('medicalLeaves', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="0"
-                />
+                >
+                  <option value="">No change</option>
+                  <option value="3">3</option>
+                  <option value="4">4</option>
+                  <option value="7">7</option>
+                </select>
               </div>
+
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Restricted Holidays
-                </label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Restricted Holidays (RH)</label>
                 <input
                   type="number"
+                  min="1"
+                  max="1"
                   value={bulkUpdateValues.restrictedHolidays}
-                  onChange={(e) => setBulkUpdateValues(prev => ({
-                    ...prev,
-                    restrictedHolidays: e.target.value
-                  }))}
+                  onChange={(e) => handleBulkValueChange('restrictedHolidays', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="0"
+                  placeholder="1 only"
                 />
+                <p className="text-xs text-gray-500 mt-1">Only 1 allowed</p>
               </div>
+{/* 
               <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Compensatory Leaves
-                </label>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Compensatory Leaves</label>
                 <input
                   type="number"
+                  min="1"
+                  max="12"
                   value={bulkUpdateValues.compensatoryLeaves}
-                  onChange={(e) => setBulkUpdateValues(prev => ({
-                    ...prev,
-                    compensatoryLeaves: e.target.value
-                  }))}
+                  onChange={(e) => handleBulkValueChange('compensatoryLeaves', e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
-                  placeholder="0"
+                  placeholder="1–12"
                 />
-              </div>
+                <p className="text-xs text-gray-500 mt-1">1 to 12 only</p>
+              </div> */}
             </div>
-            <p className="text-sm text-gray-600 mb-4">
-              Note: Positive values will add to current balance, negative values will subtract. Values cannot go below 0.
-            </p>
+
             <button
               onClick={handleBulkUpdate}
               disabled={selectedEmployees.size === 0}
-              className="flex items-center gap-2 px-6 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 transition-colors disabled:bg-gray-300 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-6 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 disabled:bg-gray-300 disabled:cursor-not-allowed"
             >
               <Check className="w-4 h-4" />
               Apply to {selectedEmployees.size} Employee(s)
@@ -469,177 +548,92 @@ const handleBulkUpdate = async () => {
         {/* Table */}
         <div className="bg-white rounded-lg shadow-md overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead className="bg-gray-100 border-b border-gray-200">
+            <table className="w-full min-w-max">
+              <thead className="bg-gray-100">
                 <tr>
                   {bulkUpdateMode && (
-                    <th className="px-4 py-3 text-left">
+                    <th className="px-4 py-3">
                       <input
                         type="checkbox"
-                        checked={selectedEmployees.size === filteredEmployees.length}
+                        checked={selectedEmployees.size === currentPageItems.length && currentPageItems.length > 0}
                         onChange={handleSelectAll}
-                        className="w-4 h-4 rounded border-gray-300"
+                        className="w-4 h-4"
                       />
                     </th>
                   )}
-                  <th
-                    onClick={() => handleSort('employeeId')}
-                    className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center gap-2">
-                      Employee ID
-                      {sortConfig.key === 'employeeId' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('name')}
-                    className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center gap-2">
-                      Name
-                      {sortConfig.key === 'name' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('departmentName')}
-                    className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center gap-2">
-                      Department
-                      {sortConfig.key === 'departmentName' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">
-                    Designation
-                  </th>
-                  <th
-                    onClick={() => handleSort('paidLeaves')}
-                    className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center justify-center gap-2">
-                      CL
-                      {sortConfig.key === 'paidLeaves' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('medicalLeaves')}
-                    className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center justify-center gap-2">
-                      ML
-                      {sortConfig.key === 'medicalLeaves' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('unpaidLeavesTaken')}
-                    className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center justify-center gap-2">
-                      Unpaid
-                      {sortConfig.key === 'unpaidLeavesTaken' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('restrictedHolidays')}
-                    className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center justify-center gap-2">
-                      RH
-                      {sortConfig.key === 'restrictedHolidays' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
-                  <th
-                    onClick={() => handleSort('compensatoryLeaves')}
-                    className="px-4 py-3 text-center text-xs font-medium text-gray-700 uppercase tracking-wider cursor-pointer hover:bg-gray-200"
-                  >
-                    <div className="flex items-center justify-center gap-2">
-                      Comp
-                      {sortConfig.key === 'compensatoryLeaves' && (
-                        sortConfig.direction === 'asc' ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />
-                      )}
-                    </div>
-                  </th>
+                  <th onClick={() => handleSort('employeeId')} className="px-4 py-3 cursor-pointer">Employee ID</th>
+                  <th onClick={() => handleSort('name')} className="px-4 py-3 cursor-pointer">Name</th>
+                  <th onClick={() => handleSort('departmentName')} className="px-4 py-3 cursor-pointer">Department</th>
+                  <th className="px-4 py-3">Designation</th>
+                  <th onClick={() => handleSort('paidLeaves')} className="px-4 py-3 text-center cursor-pointer">CL</th>
+                  <th onClick={() => handleSort('medicalLeaves')} className="px-4 py-3 text-center cursor-pointer">ML</th>
+                  <th onClick={() => handleSort('unpaidLeavesTaken')} className="px-4 py-3 text-center cursor-pointer">Unpaid</th>
+                  <th onClick={() => handleSort('restrictedHolidays')} className="px-4 py-3 text-center cursor-pointer">RH</th>
+                  <th onClick={() => handleSort('compensatoryLeaves')} className="px-4 py-3 text-center cursor-pointer">Comp</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
-                {filteredEmployees.map((emp) => (
-                  <tr
-                    key={emp._id}
-                    className={`hover:bg-gray-50 transition-colors ${
-                      selectedEmployees.has(emp._id) ? 'bg-blue-50' : ''
-                    }`}
-                  >
+                {currentPageItems.map(emp => (
+                  <tr key={emp._id} className={`hover:bg-gray-50 ${selectedEmployees.has(emp._id) ? 'bg-blue-50' : ''}`}>
                     {bulkUpdateMode && (
                       <td className="px-4 py-3">
                         <input
                           type="checkbox"
                           checked={selectedEmployees.has(emp._id)}
                           onChange={() => handleSelect(emp._id)}
-                          className="w-4 h-4 rounded border-gray-300"
+                          className="w-4 h-4"
                         />
                       </td>
                     )}
-                    <td className="px-4 py-3 text-sm font-medium text-gray-900">
-                      {emp.employeeId || 'N/A'}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-900">
-                      {emp.name || 'N/A'}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
-                      {emp.departmentName || 'N/A'}
-                    </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
-                      {emp.designation || 'N/A'}
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">
-                        {emp.paidLeaves || 0}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-800">
-                        {emp.medicalLeaves || 0}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
-                        {emp.unpaidLeavesTaken || 0}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-800">
-                        {emp.restrictedHolidays || 0}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center">
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-yellow-100 text-yellow-800">
-                        {emp.compensatoryLeaves || 0}
-                      </span>
-                    </td>
+                    <td className="px-4 py-3">{emp.employeeId || 'N/A'}</td>
+                    <td className="px-4 py-3">{emp.name || 'N/A'}</td>
+                    <td className="px-4 py-3">{emp.departmentName || 'N/A'}</td>
+                    <td className="px-4 py-3">{emp.designation || 'N/A'}</td>
+                    <td className="px-4 py-3 text-center font-medium">{emp.paidLeaves || 0}</td>
+                    <td className="px-4 py-3 text-center font-medium">{emp.medicalLeaves || 0}</td>
+                    <td className="px-4 py-3 text-center font-medium">{emp.unpaidLeavesTaken || 0}</td>
+                    <td className="px-4 py-3 text-center font-medium">{emp.restrictedHolidays || 0}</td>
+                    <td className="px-4 py-3 text-center font-medium">{emp.compensatoryLeaves || 0}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
 
+          {/* Pagination Controls */}
+          {filteredEmployees.length > 0 && (
+            <div className="px-6 py-4 flex items-center justify-between border-t">
+              <div className="text-sm text-gray-700">
+                Showing {startIndex + 1} to {Math.min(endIndex, filteredEmployees.length)} of {filteredEmployees.length} entries
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => goToPage(currentPage - 1)}
+                  disabled={currentPage === 1}
+                  className="p-2 rounded-md border disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+
+                <span className="text-sm font-medium">
+                  Page {currentPage} of {totalPages || 1}
+                </span>
+
+                <button
+                  onClick={() => goToPage(currentPage + 1)}
+                  disabled={currentPage === totalPages}
+                  className="p-2 rounded-md border disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {filteredEmployees.length === 0 && (
-            <div className="text-center py-12">
-              <Users className="w-16 h-16 text-gray-300 mx-auto mb-4" />
-              <p className="text-gray-500">No employees found</p>
+            <div className="text-center py-12 text-gray-500">
+              No employees found
             </div>
           )}
         </div>

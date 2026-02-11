@@ -6,6 +6,7 @@ import OD from '../models/OD.js';
 import Employee from '../models/Employee.js';
 import ApologyCount from '../models/ApologyCount.js';
 
+
 // Add this near the top with other helpers
 const isShiftBOutPunch = (logTime, currentShift) => {
   if (currentShift !== 'Shift B (14:00-22:30)') return false;
@@ -1040,86 +1041,120 @@ async function updateAttendanceWithLeaves() {
     console.error('❌ Error updating attendance with leaves:', err);
   }
 }
+
 async function updateAttendanceWithOD() {
   try {
+    // Use UTC midnight to match most DB date storage patterns
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    today.setUTCHours(0, 0, 0, 0);
 
-    const employees = await Employee.find();
-    for (const employee of employees) {
-      const employeeId = employee.employeeId;
-      const attendance = await Attendance.findOne({ employeeId, logDate: today });
+    console.log(`=== OD Attendance Update started for ${today.toISOString().split('T')[0]} (UTC midnight) ===`);
+    console.log(`Server local time: ${new Date().toISOString()}`);
 
-      if (!attendance) continue;
+    const attendances = await Attendance.find({ logDate: today }).lean();
+    console.log(`Found ${attendances.length} attendance records for today`);
 
-      // Check leave records
-      const leave = await Leave.findOne({
-        employeeId,
-        $or: [
-          { 'fullDay.from': { $lte: today }, 'fullDay.to': { $gte: today } },
-          { 'halfDay.date': today },
-        ],
-        'status.ceo': 'Approved',
+    if (attendances.length === 0) {
+      console.log('No attendances to process today.');
+
+      // Debug: check if records exist around this date
+      const nearby = await Attendance.find({
+        logDate: {
+          $gte: new Date(today.getTime() - 2 * 24 * 60 * 60 * 1000),
+          $lte: new Date(today.getTime() + 2 * 24 * 60 * 60 * 1000),
+        }
+      }).lean().limit(5);
+      console.log(`Sample nearby attendance records (for debug): ${nearby.length}`);
+      if (nearby.length > 0) {
+        console.log(JSON.stringify(nearby.map(a => ({
+          employeeId: a.employeeId,
+          logDate: a.logDate?.toISOString?.(),
+          status: a.status
+        })), null, 2));
+      }
+
+      return;
+    }
+
+    const odsCollection = mongoose.connection.collection('ods');
+
+    for (const attendance of attendances) {
+      const employeeId = attendance.employeeId?.toString();
+      const currentStatus = attendance.status || 'Unknown';
+
+      console.log(`\nProcessing employee: ${employeeId} | Current status: ${currentStatus}`);
+
+      if (currentStatus.includes('OD') || currentStatus.includes('Present (OD)')) {
+        console.log('→ Already has OD status, skipping');
+        continue;
+      }
+
+      // Removed leave check - let updateAttendanceWithLeaves handle it
+
+      const odQuery = {
+        employeeId: employeeId,
+        dateOut: { $lte: today },
+        dateIn: { $gte: today },
+        initialStatus: { $nin: ['Rejected', 'Cancelled'] }
+      };
+
+      console.log('OD query:', JSON.stringify(odQuery, null, 2));
+
+      const od = await odsCollection.findOne(odQuery, { sort: { createdAt: -1 } });
+
+      if (!od) {
+        console.log('→ No matching OD found');
+        // Only set AWI if it was Absent/AWI and no OD
+        if (currentStatus === 'Absent' || currentStatus === 'AWI') {
+          console.log('→ Setting status to AWI');
+          await Attendance.updateOne(
+            { _id: attendance._id },
+            { $set: { status: 'AWI' } }
+          );
+        }
+        continue;
+      }
+
+      console.log('→ OD FOUND!', {
+        _id: od._id.toString(),
+        employeeId: od.employeeId,
+        dateOut: new Date(od.dateOut).toISOString().split('T')[0],
+        dateIn: new Date(od.dateIn).toISOString().split('T')[0],
+        odType: od.odType,
+        initialStatus: od.initialStatus,
+        numberOfDays: od.numberOfDays
       });
 
-      if (leave) continue;
+      let odStatus = 'Present (OD)';
+      if (od.initialStatus === 'Pending') {
+        odStatus = 'Present (OD - Pending)';
+      }
 
-      // Get OD record from 'ods' collection
-      const odRecord = await mongoose.connection.db.collection('ods').findOne({ employeeId });
-
-      if (!odRecord) {
-        if (attendance.status === 'Absent' && !leave) {
-          attendance.status = 'AWI';
-          await attendance.save();
+      if (od.odType === 'hour') {
+        const timeOut = od.timeOut || '??:??';
+        const timeIn = od.timeIn || '??:??';
+        odStatus = `OD: ${timeOut} to ${timeIn}`;
+        if (od.initialStatus === 'Pending') {
+          odStatus += ' (Pending)';
         }
-        continue;
       }
 
-      const odDateOut = new Date(odRecord.dateOut);
-      odDateOut.setHours(0, 0, 0, 0);
-      const odDateIn = new Date(odRecord.dateIn);
-      odDateIn.setHours(0, 0, 0, 0);
+      const finalStatus =
+        (currentStatus === 'Absent' || currentStatus === 'AWI')
+          ? odStatus
+          : `${currentStatus} & ${odStatus}`;
 
-      if (odDateOut.toDateString() !== attendance.logDate.toDateString()) {
-        if (attendance.status === 'Absent' && !leave) {
-          attendance.status = 'AWI';
-          await attendance.save();
-        }
-        continue;
-      }
+      await Attendance.updateOne(
+        { _id: attendance._id },
+        { $set: { status: finalStatus } }
+      );
 
-      // ✅ SKIP if OD already present
-if (attendance.status.includes('OD:') || attendance.status.includes('Present (OD')) {
-  continue;
-}
-      // Extract OD timing logic
-      const [outHours, outMinutes] = odRecord.timeOut.split(':').map(Number);
-      const [inHours, inMinutes] = odRecord.timeIn.split(':').map(Number);
-
-      // Pull actual OD timings
-      const actualTimeIn = odRecord.actualTimeIn || odRecord.timeIn;
-      const actualTimeOut = odRecord.actualTimeOut || odRecord.timeOut;
-
-      let odStatus = '';
-      if (odDateOut.toDateString() !== odDateIn.toDateString()) {
-        odStatus = 'Present (OD: 9:00 to 5:30)';
-      } else if (outHours * 60 + outMinutes <= 13.5 * 60) {
-        odStatus = `- & OD: ${actualTimeIn} to ${actualTimeOut}`;
-      } else if (inHours * 60 + inMinutes >= 13 * 60) {
-        odStatus = `OD: ${actualTimeIn} to ${actualTimeOut} & -`;
-      }
-
-      // Final status assignment
-      if (attendance.status === 'Absent') {
-        attendance.status = odStatus;
-      } else if (odStatus) {
-        attendance.status += ` & ${odStatus}`;
-      }
-
-      await attendance.save();
+      console.log(`→ Updated status → ${finalStatus}`);
     }
+
+    console.log('=== OD attendance update completed successfully ===');
   } catch (err) {
-    console.error('Error updating attendance with OD:', err);
+    console.error('Error in updateAttendanceWithOD:', err.stack || err);
   }
 }
 

@@ -15,29 +15,49 @@ import CompensatoryClaim from "../models/CompensatoryClaim.js";
 
 const router = express.Router();
 const FIXED_HOLIDAYS = [
-  new Date(2025, 9, 2), // Gandhi Jayanti
-  new Date(2025, 9, 21), // Vishwakarma Jayanti
-  new Date(2025, 9, 22), // Diwali
-  new Date(2025, 10, 5), // Guru Nanak Jayanti
+  new Date(2026, 0, 26),  // Republic Day (Jan 26)
+  new Date(2026, 2, 4),   // Holi (Mar 4) - month is 0-indexed
+  new Date(2026, 7, 15),  // Independence Day (Aug 15)
+  new Date(2026, 9, 2),   // Gandhi Jayanti (Oct 2)
+  new Date(2026, 10, 7),  // Diwali (Nov 7 - Saturday)
+  new Date(2026, 10, 9),  // Vishwakarma Jayanti (Nov 9 - Monday)
+  new Date(2026, 10, 24), // Guru Nanak Jayanti (Nov 24)
+];
+const RH_DATES = [
+  new Date("2026-02-16T00:00:00Z"), // Maha Shivratri
+  new Date("2026-03-21T00:00:00Z"), // Id-ul-Fitr
+  new Date("2026-08-28T00:00:00Z"), // Rakshabandhan
+  new Date("2026-09-04T00:00:00Z"), // Janmashtami
+  new Date("2026-10-29T00:00:00Z"), // Karva Chauth
+  new Date("2026-12-25T00:00:00Z"), // Christmas
+];
+const FIXED_HOLIDAYS_STR = [
+  "2026-01-26", // Republic Day
+  "2026-03-04", // Holi
+  "2026-08-15", // Independence Day
+  "2026-10-02", // Gandhi Jayanti
+  "2026-11-07", // Diwali (Saturday)
+  "2026-11-09", // Vishwakarma Jayanti (Monday)
+  "2026-11-24", // Guru Nanak Jayanti
 ];
 
-const RH_DATES = [
-  new Date(2025, 9, 9), // Karva Chauth
-  new Date(2025, 11, 25), // Christmas
+const RH_DATES_STR = [
+  "2026-02-16", // Maha Shivratri
+  "2026-03-21", // Id-ul-Fitr
+  "2026-08-28", // Rakshabandhan
+  "2026-09-04", // Janmashtami
+  "2026-10-29", // Karva Chauth
+  "2026-12-25", // Christmas
 ];
+
+const FORBIDDEN_DIWALI_WEEKEND_EXTENSION = ["2026-11-06", "2026-11-10"];
 
 const isHoliday = (date) => {
   const dateStr = date.toISOString().split("T")[0];
-  const FIXED_HOLIDAYS = [
-    "2025-01-26", // Republic Day
-    "2025-03-14", // Holi
-    "2025-08-15", // Independence Day
-    "2025-10-02", // Gandhi Jayanti
-    "2025-10-21", // Diwali
-    "2025-10-22", // Vishwakarma Jayanti
-    "2025-11-05", // Guru Nanak Jayanti
-  ];
-  return date.getDay() === 0 || FIXED_HOLIDAYS.includes(dateStr);
+  return date.getUTCDay() === 0 || FIXED_HOLIDAYS_STR.includes(dateStr);
+};
+const isValidRHDate = (dateStr) => {
+  return RH_DATES_STR.includes(dateStr);
 };
 
 // Make sure you have this helper function defined at the top of your file (after the other helpers):
@@ -200,10 +220,14 @@ router.post(
       const savedLeaves = [];
       let totalWorkingDays = 0;
 
-      const RH_DATES = [
-        new Date("2025-10-09T00:00:00Z"),
-        new Date("2025-12-25T00:00:00Z"),
-      ];
+     const RH_DATES = [
+  new Date("2026-02-16T00:00:00Z"), // Maha Shivratri
+  new Date("2026-03-21T00:00:00Z"), // Id-ul-Fitr
+  new Date("2026-08-28T00:00:00Z"), // Rakshabandhan
+  new Date("2026-09-04T00:00:00Z"), // Janmashtami
+  new Date("2026-10-29T00:00:00Z"), // Karva Chauth
+  new Date("2026-12-25T00:00:00Z"), // Christmas
+];
 
       for (const [index, segment] of leaveSegments.entries()) {
         try {
@@ -262,13 +286,11 @@ if (segment.fullDay.to) {
     }
 
     // Normalize dates
-    leaveStart.setHours(0, 0, 0, 0);
-    leaveEnd.setHours(0, 0, 0, 0);
-
-    // Multi-day leave calculation
-    let current = new Date(leaveStart);
-
-    while (current <= leaveEnd) {
+    leaveStart.setUTCHours(0, 0, 0, 0);
+leaveEnd.setUTCHours(0, 0, 0, 0);
+let current = new Date(leaveStart);
+while (current <= leaveEnd) {
+  const currentDateStr = current.toISOString().split("T")[0];
       totalDays += 1;
       
       const isWorkingDay = !isHoliday(current);
@@ -390,16 +412,41 @@ if (segment.leaveType === "Medical") {
     throw new Error("Maximum 3 working days allowed for leave deduction");
   }
   
-  // Check forbidden consecutive patterns (only if not a valid 4-day scenario)
-  if (calendarDaysSpan === 3 && !isValidFourDayScenario && !isHoliday(leaveStart) && !isHoliday(leaveEnd)) {
-    const startDay = leaveStart.getDay();
-    if (
-      (startDay === 1 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0]) ||
-      (startDay === 4 && leaveEnd.toISOString().split("T")[0] === new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0])
-    ) {
-      throw new Error("Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch");
-    }
+if (calendarDaysSpan === 3 && !isValidFourDayScenario && !isHoliday(leaveStart) && !isHoliday(leaveEnd)) {
+  const startDay = leaveStart.getUTCDay();
+  const expectedThirdDay = new Date(leaveStart.getTime() + 2 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+  const actualToDay = leaveEnd.toISOString().split("T")[0];
+  if (
+    (startDay === 1 && actualToDay === expectedThirdDay) ||
+    (startDay === 4 && actualToDay === expectedThirdDay)
+  ) {
+    throw new Error("Cannot take Monday-Tuesday-Wednesday or Thursday-Friday-Saturday in a stretch");
   }
+}
+
+// IMMEDIATELY AFTER THE ABOVE CODE, ADD THIS NEW BLOCK:
+
+// ============================================
+// NEW: DIWALI WEEKEND RESTRICTION CHECK
+// ============================================
+const forbiddenDatesInRange = [];
+let currentCheck = new Date(leaveStart);
+while (currentCheck <= leaveEnd) {
+  const dateStr = currentCheck.toISOString().split("T")[0];
+  if (FORBIDDEN_DIWALI_WEEKEND_EXTENSION.includes(dateStr)) {
+    forbiddenDatesInRange.push(dateStr);
+  }
+  currentCheck.setDate(currentCheck.getDate() + 1);
+}
+
+if (forbiddenDatesInRange.length > 0) {
+  throw new Error(
+    `❌ FORBIDDEN: Cannot take leave on ${forbiddenDatesInRange.join(", ")}. ` +
+    `Diwali weekend (7-9 Nov) is already a 3-day break (Sat-Sun-Mon). ` +
+    `Taking Friday (6th) or Tuesday (10th) would create a 5-day extended weekend, which is not allowed.`
+  );
+}
+
   
   // Add this debug logging before the calendarDaysSpan validation
 console.log("Leave Validation Debug:", {
@@ -413,36 +460,57 @@ console.log("Leave Validation Debug:", {
   isValidFourDayScenario: isValidFourDayScenario,
   workingDays: workingDays
 });
-  // Special check for October forbidden dates
-  if (calendarDaysSpan >= 3) {
-    const forbiddenDates = [];
-    let current = new Date(leaveStart);
-    while (current <= leaveEnd) {
-      const dateStr = current.toISOString().split("T")[0];
-      if (["2025-10-22", "2025-10-23", "2025-10-24"].includes(dateStr)) {
-        forbiddenDates.push(dateStr);
-      }
-      current.setDate(current.getDate() + 1);
-    }
-    
-    if (forbiddenDates.length === 3) {
-      throw new Error("Cannot take 22, 23, and 24 October in a stretch. These dates are restricted.");
-    }
-  }
+
 }
 
-          if (segment.leaveType === "Restricted Holidays") {
-            const restrictedHolidayDate = segment.restrictedHoliday;
-            if (!RH_DATES.some((d) => d.toISOString().split("T")[0] === restrictedHolidayDate)) {
-              throw new Error("Selected date is not a valid restricted holiday (Karva Chauth or Christmas)");
-            }
-            if (segment.fullDay.from !== restrictedHolidayDate) {
-              throw new Error("Restricted holiday date must match the selected holiday");
-            }
-            if (segment.fullDay.to && segment.fullDay.to !== segment.fullDay.from) {
-              throw new Error("Restricted Holidays must be for a single day");
-            }
-          }
+// Find this block and REPLACE it:
+if (segment.leaveType === "Restricted Holidays") {
+  const restrictedHolidayDate = segment.restrictedHoliday;
+  
+  console.log("🔍 RH Validation:", {
+    restrictedHolidayDate: restrictedHolidayDate,
+    fromDate: segment.fullDay.from,
+    leaveType: segment.leaveType
+  });
+  
+  // Check if restrictedHoliday field is provided
+  if (!restrictedHolidayDate) {
+    throw new Error("Restricted Holiday date must be selected from the dropdown");
+  }
+  
+  // Check if date is a valid RH
+  if (!isValidRHDate(restrictedHolidayDate)) {
+    throw new Error(`Selected date "${restrictedHolidayDate}" is not a valid restricted holiday. Valid dates: ${RH_DATES_STR.join(", ")}`);
+  }
+  
+  // Check 3-month planning window
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  const threeMonthsFromToday = new Date(today);
+  threeMonthsFromToday.setMonth(today.getMonth() + 3);
+  
+  const rhDate = new Date(restrictedHolidayDate + "T00:00:00.000Z");
+  
+  if (rhDate <= today) {
+    throw new Error("Restricted Holiday must be a future date");
+  }
+  
+  if (rhDate > threeMonthsFromToday) {
+    throw new Error("Restricted Holiday can only be planned up to 3 months in advance");
+  }
+  
+  // Ensure from date matches the selected RH
+  if (segment.fullDay.from !== restrictedHolidayDate) {
+    throw new Error(`From date (${segment.fullDay.from}) must match the selected Restricted Holiday (${restrictedHolidayDate})`);
+  }
+  
+  // Ensure it's a single day
+  if (segment.fullDay.to && segment.fullDay.to !== segment.fullDay.from) {
+    throw new Error("Restricted Holidays must be for a single day only");
+  }
+  
+  console.log("✅ RH Validation PASSED");
+}
 
 // Check for overlapping leaves - MODIFIED to exclude rejected AND cancelled leaves
 const overlappingLeaves = await Leave.find({
@@ -641,92 +709,167 @@ if (genre === "multiple") {
   }
 }
 
-          switch (segment.leaveType) {
-            case "Casual or LWP":
-            case "Emergency":
-              if (employee.paidLeaves >= daysToDeduct) {
-                await employee.deductPaidLeaves(leaveStart, leaveEnd, segment.leaveType, daysToDeduct);
-              } else {
-                const remainingPaid = employee.paidLeaves || 0;
-                await employee.deductPaidLeaves(leaveStart, leaveEnd, segment.leaveType, remainingPaid);
-                const unpaidDays = daysToDeduct - remainingPaid;
-                if (isNaN(unpaidDays)) {
-                  throw new Error(`Invalid unpaid days calculation: ${daysToDeduct} - ${remainingPaid}`);
-                }
-                await employee.incrementUnpaidLeaves(leaveStart, leaveEnd, segment.leaveType, unpaidDays);
-              }
-              break;
-              // routes/leaves.js - UPDATE the POST route compensatory handling
+       // Find this line in your code:
+// switch (segment.leaveType) {
 
-// Find this section in your router.post("/", ...) route:
-case "Compensatory":
-  if (segment.compensatoryEntryId) {
-    const employee = await Employee.findById(user._id);
-    const entry = employee.compensatoryAvailable.id(segment.compensatoryEntryId);
-    
-    if (!entry) {
-      throw new Error("Compensatory entry not found");
-    }
-    
-    if (entry.status !== "Used") {
-      throw new Error("This compensatory entry is not yet approved by HR");
-    }
-    
-    // ✅ Validate hours vs leave duration
-    if (daysToDeduct === 0.5 && entry.hours < 5) {
-      throw new Error("Minimum 5 hours required for half day compensatory leave");
-    }
-    if (daysToDeduct === 1 && entry.hours < 8) {
-      throw new Error("Minimum 8 hours required for full day compensatory leave");
-    }
-    
-    // ✅ Store usage details in the leave record
-    newLeave.compensatoryUsed = {
-      hours: entry.hours,
-      originalDate: entry.date,
-      usedForLeaveDate: new Date(segment.fullDay.from + "T00:00:00.000Z") // FIXED: Use from date instead of undefined normalizedCompDate
-    };
-    
-    // ✅ REMOVE the entry from compensatoryAvailable (it's been consumed)
-    employee.compensatoryAvailable.pull(entry._id);
-    
-    // ✅ Decrement compensatoryLeaves balance
-    employee.compensatoryLeaves = Math.max(0, (employee.compensatoryLeaves || 0) - entry.hours);
-    
-    await employee.save();
-    
-    console.log(`✅ Compensatory leave applied: ${entry.hours}h entry removed, Balance: ${employee.compensatoryLeaves}`);
-  } else {
-    throw new Error("Compensatory entry ID required");
-  }
-  break;
+// REPLACE the ENTIRE switch block with this:
 
-            case "Medical":
-              if (employee.medicalLeaves >= daysToDeduct) {
-                await employee.deductMedicalLeaves(newLeave, daysToDeduct);
-              } else {
-                throw new Error("Insufficient medical leave balance");
-              }
-              break;
-            case "Restricted Holidays":
-              if (employee.restrictedHolidays > 0) {
-                await employee.deductRestrictedHolidays();
-              } else {
-                await employee.incrementUnpaidLeaves(leaveStart, leaveEnd, "LWP", daysToDeduct);
-              }
-              break;
-            case "Maternity":
-              await employee.recordMaternityClaim();
-              break;
-            case "Paternity":
-              await employee.recordPaternityClaim();
-              break;
-            case "Leave Without Pay(LWP)":
-            default:
-              await employee.incrementUnpaidLeaves(leaveStart, leaveEnd, segment.leaveType || "Leave Without Pay(LWP)", daysToDeduct);
-              break;
-          }
+// ========================================
+// DEBUG: Log segment details before processing
+// ========================================
+console.log("🔍 Processing Leave Segment:", {
+  leaveType: segment.leaveType,
+  restrictedHoliday: segment.restrictedHoliday,
+  from: segment.fullDay?.from,
+  to: segment.fullDay?.to,
+  daysToDeduct: daysToDeduct,
+  segmentDays: segmentDays
+});
 
+// Fetch employee ONCE before switch (ensures fresh data)
+const employeeForDeduction = await Employee.findById(user._id);
+if (!employeeForDeduction) {
+  throw new Error("Employee not found for balance deduction");
+}
+
+console.log("📊 Current Balances BEFORE deduction:", {
+  paidLeaves: employeeForDeduction.paidLeaves,
+  restrictedHolidays: employeeForDeduction.restrictedHolidays,
+  medicalLeaves: employeeForDeduction.medicalLeaves,
+  compensatoryLeaves: employeeForDeduction.compensatoryLeaves,
+  unpaidLeavesTaken: employeeForDeduction.unpaidLeavesTaken
+});
+
+switch (segment.leaveType) {
+  case "Casual or LWP":
+  case "Emergency":
+    if (employeeForDeduction.paidLeaves >= daysToDeduct) {
+      employeeForDeduction.paidLeaves = Math.max(0, employeeForDeduction.paidLeaves - daysToDeduct);
+      breakdown.clDays = daysToDeduct;
+      breakdown.lwpDays = 0;
+      console.log(`✅ CL Deducted: ${daysToDeduct} days`);
+    } else {
+      const remainingPaid = employeeForDeduction.paidLeaves || 0;
+      employeeForDeduction.paidLeaves = 0;
+      const unpaidDays = daysToDeduct - remainingPaid;
+      employeeForDeduction.unpaidLeavesTaken = (employeeForDeduction.unpaidLeavesTaken || 0) + unpaidDays;
+      breakdown.clDays = remainingPaid;
+      breakdown.lwpDays = unpaidDays;
+      console.log(`✅ CL Deducted: ${remainingPaid} days, LWP: ${unpaidDays} days`);
+    }
+    await employeeForDeduction.save();
+    break;
+
+  case "Compensatory":
+    if (segment.compensatoryEntryId) {
+      const entry = employeeForDeduction.compensatoryAvailable.id(segment.compensatoryEntryId);
+      
+      if (!entry) {
+        throw new Error("Compensatory entry not found");
+      }
+      
+      if (entry.status !== "Used") {
+        throw new Error("This compensatory entry is not yet approved by HR");
+      }
+      
+      // Validate hours vs leave duration
+      if (daysToDeduct === 0.5 && entry.hours < 5) {
+        throw new Error("Minimum 5 hours required for half day compensatory leave");
+      }
+      if (daysToDeduct === 1 && entry.hours < 8) {
+        throw new Error("Minimum 8 hours required for full day compensatory leave");
+      }
+      
+      // Store usage details in the leave record
+      newLeave.compensatoryUsed = {
+        hours: entry.hours,
+        originalDate: entry.date,
+        usedForLeaveDate: leaveStart
+      };
+      
+      // Remove the entry from compensatoryAvailable
+      employeeForDeduction.compensatoryAvailable.pull(entry._id);
+      
+      // Decrement compensatoryLeaves balance
+      employeeForDeduction.compensatoryLeaves = Math.max(0, (employeeForDeduction.compensatoryLeaves || 0) - entry.hours);
+      
+      await employeeForDeduction.save();
+      
+      console.log(`✅ Compensatory leave applied: ${entry.hours}h entry removed, Balance: ${employeeForDeduction.compensatoryLeaves}`);
+    } else {
+      throw new Error("Compensatory entry ID required");
+    }
+    break;
+
+  case "Medical":
+    if (employeeForDeduction.medicalLeaves >= daysToDeduct) {
+      employeeForDeduction.medicalLeaves = Math.max(0, employeeForDeduction.medicalLeaves - daysToDeduct);
+      await employeeForDeduction.save();
+      console.log(`✅ Medical leave deducted: ${daysToDeduct} days, New Balance: ${employeeForDeduction.medicalLeaves}`);
+    } else {
+      throw new Error("Insufficient medical leave balance");
+    }
+    break;
+
+  case "Restricted Holidays":
+    console.log("🎯 Processing RESTRICTED HOLIDAY leave");
+    console.log("   - restrictedHoliday field:", segment.restrictedHoliday);
+    console.log("   - Current RH Balance:", employeeForDeduction.restrictedHolidays);
+    
+    // Validate that restrictedHoliday is set
+    if (!segment.restrictedHoliday) {
+      throw new Error("Restricted Holiday date not specified");
+    }
+    
+    // Validate against allowed RH dates
+    if (!isValidRHDate(segment.restrictedHoliday)) {
+      throw new Error(`Invalid Restricted Holiday date: ${segment.restrictedHoliday}. Valid dates are: ${RH_DATES_STR.join(", ")}`);
+    }
+    
+    if (employeeForDeduction.restrictedHolidays > 0) {
+      employeeForDeduction.restrictedHolidays = Math.max(0, employeeForDeduction.restrictedHolidays - 1);
+      await employeeForDeduction.save();
+      console.log(`✅ RH Deducted: 1 day, New RH Balance: ${employeeForDeduction.restrictedHolidays}`);
+    } else {
+      console.log("⚠️ No RH balance available, converting to LWP");
+      employeeForDeduction.unpaidLeavesTaken = (employeeForDeduction.unpaidLeavesTaken || 0) + daysToDeduct;
+      await employeeForDeduction.save();
+      breakdown.lwpDays = daysToDeduct;
+      console.log(`⚠️ LWP Deducted (no RH balance): ${daysToDeduct} days`);
+    }
+    break;
+
+  case "Maternity":
+    // Record maternity claim if method exists
+    if (typeof employeeForDeduction.recordMaternityClaim === 'function') {
+      await employeeForDeduction.recordMaternityClaim();
+    }
+    break;
+
+  case "Paternity":
+    // Record paternity claim if method exists
+    if (typeof employeeForDeduction.recordPaternityClaim === 'function') {
+      await employeeForDeduction.recordPaternityClaim();
+    }
+    break;
+
+  case "Leave Without Pay(LWP)":
+  default:
+    console.log(`⚠️ Processing as LWP (leaveType: "${segment.leaveType}")`);
+    employeeForDeduction.unpaidLeavesTaken = (employeeForDeduction.unpaidLeavesTaken || 0) + daysToDeduct;
+    await employeeForDeduction.save();
+    breakdown.lwpDays = daysToDeduct;
+    console.log(`✅ LWP Deducted: ${daysToDeduct} days`);
+    break;
+}
+
+console.log("📊 Balances AFTER deduction:", {
+  paidLeaves: employeeForDeduction.paidLeaves,
+  restrictedHolidays: employeeForDeduction.restrictedHolidays,
+  medicalLeaves: employeeForDeduction.medicalLeaves,
+  compensatoryLeaves: employeeForDeduction.compensatoryLeaves,
+  unpaidLeavesTaken: employeeForDeduction.unpaidLeavesTaken
+});
           const savedLeave = await newLeave.save();
           savedLeaves.push(savedLeave);
         } catch (error) {
@@ -2058,9 +2201,26 @@ async function restoreLeaveBalance(leave, rejectedDates) {
     breakdown.clDays -= clToRestore;
   }
 
+  // ✅ ADD THIS: Restore RH balance if needed
+  if (leave.leaveType === "Restricted Holidays") {
+    employee.restrictedHolidays = (employee.restrictedHolidays || 0) + 1;
+    console.log(`✅ RH Restored: Employee ${employee.employeeId}, New Balance: ${employee.restrictedHolidays}`);
+  }
+
+  // ✅ ADD THIS: Restore Compensatory if needed
+  if (leave.leaveType === "Compensatory" && leave.compensatoryEntryId) {
+    const entry = employee.compensatoryAvailable.id(leave.compensatoryEntryId);
+    if (entry) {
+      entry.status = "Available";
+      employee.compensatoryLeaves = (employee.compensatoryLeaves || 0) + 1;
+      console.log(`✅ Comp Restored: Employee ${employee.employeeId}, Entry ${entry._id}`);
+    }
+  }
+
   leave.leaveBalanceBreakdown = breakdown;
   await employee.save();
 }
+
 
 // router.put("/:id/approve", auth, role(["HOD", "Admin", "CEO"]), async (req, res) => {
 //   try {
@@ -2315,7 +2475,8 @@ function getLeaveDays(leave) {
     
     // NEW: Only include working days for regular leaves
     // Exclude Sundays and holidays unless it's Medical or Restricted Holiday type
-    const isWorkingDay = !isHoliday(current);
+   // In the loop, current.getDay() needs UTC day:
+const isWorkingDay = current.getUTCDay() !== 0 && !FIXED_HOLIDAYS_STR.includes(current.toISOString().split("T")[0]);
     const allowNonWorkingDay = ["Medical", "Restricted Holidays"].includes(leave.leaveType);
     
     if (isWorkingDay || (allowNonWorkingDay && isFromOrToDate)) {

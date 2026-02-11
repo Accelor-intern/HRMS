@@ -906,31 +906,46 @@ router.get('/attendance', auth, async (req, res) => {
     const attendanceRecords = await Attendance.find({
       logDate: { $gte: startOfDayUTC, $lte: endOfDayUTC, $gte: twentyHoursAgo },
     }).select('employeeId timeIn status logDate');
+  // ✅ ADD THIS SECTION AFTER FETCHING ATTENDANCE:
+    // Filter out resigned employees
+    const resignedEmployees = await Employee.find({ 
+      status: 'Resigned' 
+    }).select('employeeId');
+    
+    const resignedEmployeeIds = resignedEmployees.map(e => e.employeeId);
+    
+    // ✅ FILTER ATTENDANCE RECORDS:
+    const filteredAttendanceRecords = attendanceRecords.filter(
+      record => !resignedEmployeeIds.includes(record.employeeId)
+    );
 
+    // ✅ MODIFY NEXT LINE TO USE filteredAttendanceRecords:
     const employeeDetails = await Employee.find({
-      employeeId: { $in: attendanceRecords.map(record => record.employeeId) },
+      employeeId: { $in: filteredAttendanceRecords.map(record => record.employeeId) },
+      status: { $ne: 'Resigned' } // ✅ EXTRA SAFETY CHECK
     }).select('employeeId name department').populate('department', 'name');
 
- const attendanceData = attendanceRecords.map(record => {
-  const employee = employeeDetails.find(emp => emp.employeeId === record.employeeId);
+    // ✅ USE filteredAttendanceRecords INSTEAD OF attendanceRecords:
+    const attendanceData = filteredAttendanceRecords.map(record => {
+      const employee = employeeDetails.find(emp => emp.employeeId === record.employeeId);
 
-  // 👇 Extract department name from FIRST item in department array
-  let departmentName = 'N/A';
-  if (Array.isArray(employee?.department) && employee.department.length > 0) {
-    departmentName = employee.department[0]?.name || 'N/A';
-  }
+      // Extract department name from FIRST item in department array
+      let departmentName = 'N/A';
+      if (Array.isArray(employee?.department) && employee.department.length > 0) {
+        departmentName = employee.department[0]?.name || 'N/A';
+      }
 
-  return {
-    employeeId: record.employeeId,
-    name: employee ? employee.name : 'Unknown',
-    department: departmentName, // 👈 Now always a string
-    logInTime: record.timeIn,
-    status: record.status,
-    logDate: record.logDate,
-  };
-});
+      return {
+        employeeId: record.employeeId,
+        name: employee ? employee.name : 'Unknown',
+        department: departmentName,
+        logInTime: record.timeIn,
+        status: record.status,
+        logDate: record.logDate,
+      };
+    });
 
-    console.log('Fetched attendance data:', attendanceData);
+    console.log('✅ Fetched attendance data (resigned filtered):', attendanceData.length);
     res.json(attendanceData);
   } catch (err) {
     console.error('Error fetching attendance records:', err);

@@ -7,6 +7,7 @@ import { AuthContext } from "../context/AuthContext";
 import logo from "../assets/logo.png";
 import io from "socket.io-client";
 import { Menu as MenuIcon, ChevronDown } from "lucide-react";
+import api from '../services/api';
 
 function Navbar() {
   const { user, logout, loading } = useContext(AuthContext);
@@ -14,6 +15,36 @@ function Navbar() {
   const location = useLocation();
   const socketRef = useRef(null);
   const [isHodMode, setIsHodMode] = useState(true); // Toggle state for HOD/User mode
+  const [isUserManager, setIsUserManager] = useState(false);
+
+  // Manager-specific module restrictions
+  const managerModuleRestrictions = {
+    23001: ['odApproval'], // Manminder - hide OD Approval
+    23004: ['odApproval', 'employeeList', 'shiftManagement'], // Vicky - hide OD Approval, Employee List, Shift Management
+    24001: ['odApproval'], // Shehzad - hide OD Approval
+    17001: ['shiftManagement'], // JatinderPal - hide Shift Management
+    26022: ['shiftManagement'], // Surender Pal Sharma - hide Shift Management
+    24024: ['shiftManagement'], // Jagvir Singh - hide Shift Management
+    25018: ['shiftManagement'], // Karan Kumar - hide Shift Management
+  };
+
+  // Default restrictions for all managers (unless overridden above)
+  const defaultManagerRestrictions = ['shiftManagement'];
+
+  // Function to check if a module should be shown for a manager
+  const shouldShowModule = (moduleName) => {
+    if (!isUserManager || user?.loginType !== 'Employee') {
+      return false; // Not a manager, don't show any manager modules
+    }
+
+    const employeeId = Number(user?.employeeId);
+    
+    // Get restrictions for this specific employee, or use defaults
+    const restrictions = managerModuleRestrictions[employeeId] || defaultManagerRestrictions;
+    
+    // Show module if it's NOT in the restrictions list
+    return !restrictions.includes(moduleName);
+  };
 
   // Define menu items with categorized Apply and Approve dropdowns
   const menuItems = {
@@ -39,7 +70,7 @@ function Navbar() {
       { text: "Shift Viewer", path: "/admin/shift-viewer" },
       { text: "Leave Balance Updations", path: "/admin/leave-count" },
       { text: "Leave Management", path: "/admin/hr-leave-entry" },
-      { text: "Attendance Compilation", path: "/admin/salary-compilation" },
+      { text: "Manager Management", path: "/admin/manager-management" },
          
         ],
 
@@ -157,47 +188,36 @@ Employee: [
     subItems: [
       { text: "Applied Leave", path: "/employee/leave-list" },
       { text: "Applied OD", path: "/employee/od-list" },
-        { text: "Applied Compensatory", path: "/employee/compensatory-list" },
+      { text: "Applied Compensatory", path: "/employee/compensatory-list" },
       ...(user?.department?.name &&
       ["Production", "Mechanical", "AMETL","Testing","Inspection"].includes(user.department.name) ||
       user?.designation &&
       ["Technician", "Sr. Technician", "Junior Engineer"].includes(user.designation)
-        ? [{ text: "Applied OT", path: "/employee/approve-ot" },
-        { text: "Manual OT Addition", path: "/employee/manual-ot-page" },
-
-        ]
+        ? [
+            { text: "Applied OT", path: "/employee/approve-ot" },
+            { text: "Manual OT Addition", path: "/employee/manual-ot-page" },
+          ]
         : []),
     ],
   },
 
-  // 👇 Conditionally show approval modules only for specific employee IDs
-  ...(
-    [25012, 24004, 23004, 24024, 17001,23001,23008, 24001].includes(Number(user?.employeeId)) 
-      ? [
-          { text: "Approve Leave", path: "/employee/approval-page" },
-          // ✅ CONDITIONALLY SHOW OD APPROVAL — exclude for 24001, 23008, 23001
-          ...(![24001, 23008, 23001, 23004].includes(Number(user?.employeeId)) ? [
-            { text: "OD Approval", path: "/employee/od-approval-page" }
-          ] : []),
-
-          //conditionally show the employees page also
-        ...(![23004].includes(Number(user?.employeeId)) ? [
-            { text: "Employees", path: "/employee/employees" },
-          ] : []),
-  
-          ...(![23004, 25012, 24004, 24024, 17001].includes(Number(user?.employeeId)) ? [
-    { text: "Shift Management", path: "/employee/shift-management" },
+  // Manager-specific modules with permissions
+  ...(isUserManager ? [
+    ...(shouldShowModule('leaveApproval') ? [
+      { text: "Approve Leave", path: "/employee/approval-page" }
+    ] : []),
+    ...(shouldShowModule('odApproval') ? [
+      { text: "OD Approval", path: "/employee/od-approval-page" }
+    ] : []),
+    ...(shouldShowModule('employeeList') ? [
+      { text: "Employees", path: "/employee/employees" }
+    ] : []),
+    ...(shouldShowModule('shiftManagement') ? [
+      { text: "Shift Management", path: "/employee/shift-management" }
+    ] : []),
   ] : []),
 
-        ]
-      : []
-  ),
-
-  // ✅ CONDITIONALLY SHOW Shift Management — exclude for 23004, 25012, 24004, 24024, 17001
- 
-
   { text: "Attendance", path: "/employee/attendance" },
-  //{ text: "Leader Board", path: "/employee/department-leaderboard" },
 ],
   };
 
@@ -254,6 +274,25 @@ Employee: [
       socketRef.current = null;
     };
   }, [user]);
+
+  // Check if user is a manager
+useEffect(() => {
+  const checkManagerStatus = async () => {
+    if (user?.loginType === 'Employee' && user?.id) {
+      try {
+        const response = await api.get(`/employees/${user.id}`);
+        setIsUserManager(response.data.isManager || false);
+      } catch (err) {
+        console.error('Error fetching manager status:', err);
+        setIsUserManager(false);
+      }
+    } else {
+      setIsUserManager(false);
+    }
+  };
+
+  checkManagerStatus();
+}, [user]);
 
   const userInitial = user?.name?.charAt(0)?.toUpperCase() || "G";
 

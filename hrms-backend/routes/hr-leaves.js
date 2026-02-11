@@ -486,7 +486,8 @@ router.get(
         return res.json({ employees: [] });
       }
 
-      const employees = await Employee.find({
+     const employees = await Employee.find({
+        status: 'Working',  // 👈 ADD THIS LINE - ONLY WORKING EMPLOYEES
         $or: [
           { name: { $regex: query, $options: 'i' } },
           { employeeId: { $regex: query, $options: 'i' } }

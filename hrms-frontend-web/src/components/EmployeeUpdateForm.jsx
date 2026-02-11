@@ -102,6 +102,7 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
   const [documentMetadata, setDocumentMetadata] = useState([]);
 
   const submitButtonRef = useRef(null);
+  const dialogContentRef = useRef(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -145,6 +146,13 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
         button.removeEventListener('focus', handleFocus);
         button.removeEventListener('click', handleClick);
       };
+    }
+  }, [step]);
+
+  // ✅ SCROLL TO TOP WHEN STEP CHANGES
+  useEffect(() => {
+    if (dialogContentRef.current) {
+      dialogContentRef.current.scrollTop = 0;
     }
   }, [step]);
 
@@ -231,24 +239,28 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
     }
   };
 
+  // ✅ UPDATED VALIDATION - PASSWORD IS NOW OPTIONAL
   const validateStep = () => {
     const newErrors = {};
     if (step === 1) {
       if (!form.employeeId) newErrors.employeeId = 'Employee No. is required';
       if (!form.userId) newErrors.userId = 'User ID is required';
       if (!form.email) newErrors.email = 'Email is required';
-      if (!form.password) newErrors.password = 'Password is required';
+      // Password is optional for updates - only validate if provided
+      // Removed: if (!form.password) newErrors.password = 'Password is required';
     }
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
+  // ✅ UPDATED NEXT HANDLER WITH SCROLL
   const handleNext = () => {
     if (validateStep()) {
       setStep((prevStep) => prevStep + 1);
     }
   };
 
+  // ✅ UPDATED PREVIOUS HANDLER WITH SCROLL
   const handlePrevious = () => {
     setStep((prevStep) => prevStep - 1);
   };
@@ -333,6 +345,7 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
     const { handleViewFile } = useFileHandler(fileId);
     return (
       <button
+      type="button"
         onClick={handleViewFile}
         className="text-blue-600 hover:underline"
       >
@@ -451,13 +464,14 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
             {errors.email && <p className="mt-1 text-sm text-red-500">{errors.email}</p>}
           </div>
           <div className="flex flex-col">
-            <strong className="mb-1">Password:</strong>
+            <strong className="mb-1">Password (optional):</strong>
             <Input
               name="password"
               type="password"
               value={form.password}
               onChange={handleChange}
               className={errors.password ? 'border-red-500' : ''}
+              placeholder="Leave blank to keep current password"
             />
             {errors.password && <p className="mt-1 text-sm text-red-500">{errors.password}</p>}
           </div>
@@ -976,7 +990,10 @@ function EmployeeUpdateForm({ employee, onUpdate }) {
         closeOnOverlayClick={false}
         closeOnEsc={false}
       >
-        <DialogContent className="max-w-4xl">
+        <DialogContent 
+          className="max-w-4xl max-h-[90vh] overflow-y-auto"
+          ref={dialogContentRef}
+        >
           <DialogTitle>Update Employee Information</DialogTitle>
           <DialogDescription>
             Update the details of the employee below. Navigate through the steps to edit all sections.
